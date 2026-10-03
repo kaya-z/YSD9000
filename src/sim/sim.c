@@ -1,0 +1,953 @@
+/* ============================================================
+ * YSD9000_poc  src/sim/sim.c
+ * Version : 0.1.0
+ * Date    : 2026-10-03
+ * History :
+ *   0.1.0  2026-10-03  Initial release.
+ * ============================================================ */
+/* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
+ *
+ * Models: CPU (docs/ISA.md), MMU, RAM/ROM map, and the peripherals YSD8001 (UART),
+ * YSD8002 (timer, incl. the Dhrystone SW_START/SW_STOP/SCORE/SW_RUNS registers) and
+ * YSD8004 (interrupt controller) following the reference RTL in ref/.
+ *
+ * Dhrystone: the simulator counts clocks exactly as defined in ISA.md section 9; the
+ * program brackets the measured loop with the YSD8002 SW_START/SW_STOP strobes (or reads
+ * CYCLO), and at exit the simulator reports Dhrystones/s and DMIPS from SCORE and SW_RUNS.
+ */
+#include "../common/yof.h"
+#include "../common/ysd_isa.h"
+#include <setjmp.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <ctype.h>
+#include <time.h>
+
+#define CPU_HZ 4000000u
+
+/* ------------------------------------------------------------ machine state */
+static uint8_t mem[0x100000];
+static uint16_t r[16];
+static uint16_t sp_bank[2];            /* [0]=kernel [1]=user : value of the *inactive* bank */
+static uint16_t pc, psw, vbr, mmuctl, irqmask = 3;
+static uint16_t kmap[16], umap[16];
+static uint16_t faddr, fcause;
+static uint16_t cychi_lat;
+static uint64_t cycles, insns, kcycles, kinsns;   /* kernel-mode share */
+static uint16_t insn_pc;
+static int halted, waiting, exit_code;
+static int in_exc;
+
+/* options */
+static int opt_uart_trace;
+static int opt_watch = -1;
+static int opt_pwatch = -1;              /* -X PA : report writes to a physical address (any mode) */               /* -W LA : report writes to a logical address (user mode) */
+static int opt_prof_user;               /* -pu : profile user-mode instructions only, -pk : kernel mode only */
+static int opt_trace, opt_regs, opt_quiet, opt_prof, opt_nomem;
+static uint64_t opt_maxcycles;
+static uint64_t opt_trace_from;
+static int opt_break = -1;
+static uint32_t dumpaddr, dumplen;
+static uint64_t opt_dhry_runs;
+static uint64_t opt_rx_pace = 4167;      /* clocks between received characters (-P) */
+
+static jmp_buf jb;
+static int exc_vec;
+
+static inline int user_mode(void) { return (psw & PSW_U) != 0; }
+
+/* ------------------------------------------------------------------ devices */
+/* YSD8001 UART */
+static struct {
+    uint8_t stat, rx_buf;
+    uint16_t baud;
+    uint64_t tx_done;
+    int tx_busy;
+    uint64_t next_rx;
+} uart = { .stat = 1, .baud = 416 };
+#define TX_CYCLES 4167
+static int rx_pulse;
+
+/* YSD8002 timer */
+static struct {
+    int timer_en, irq_en, armed, irq_req, sw_busy;
+    uint32_t period, cnt, score, sw_start;
+    uint16_t sw_runs, cyc_hi_lat, score_hi_lat;
+} tmr = { 1, 1, 1, 0, 0, 40000, 40000, 0, 0, 0, 0, 0 };
+
+/* YSD8004 INTC */
+static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
+
+/* host input */
+static uint8_t *in_buf; static size_t in_len, in_pos;
+static int in_from_stdin = 1, stdin_eof;
+
+static int host_getc(void)
+{
+    if (in_buf) { if (in_pos < in_len) return in_buf[in_pos++]; return -1; }
+    if (!in_from_stdin || stdin_eof) return -1;
+    struct pollfd p = { 0, POLLIN, 0 };
+    if (poll(&p, 1, 0) <= 0) return -1;
+    uint8_t c;
+    ssize_t n = read(0, &c, 1);
+    if (n == 0) { stdin_eof = 1; return -1; }
+    if (n < 0) return -1;
+    return c;
+}
+
+static void dev_tick(void)
+{
+    uint32_t cyc32 = (uint32_t)cycles;
+    if (uart.tx_busy && cycles >= uart.tx_done) { uart.tx_busy = 0; uart.stat |= 1; }
+    /* RX arrival (paced at one 8N1 frame per 4167 clocks) */
+    static unsigned poll_div;
+    if (!(uart.stat & 2) && cycles >= uart.next_rx && (++poll_div & 0x3F) == 0) {
+        int c = host_getc();
+        if (c >= 0) {
+            uart.rx_buf = c; uart.stat |= 2; rx_pulse = 1;
+            if (opt_uart_trace) fprintf(stderr, "[uart %llu: rx accept %02X]\n", (unsigned long long)cycles, c);
+            uart.next_rx = cycles + opt_rx_pace;
+        }
+    }
+    if (tmr.armed && tmr.timer_en && tmr.irq_en && cyc32 >= tmr.cnt) { tmr.armed = 0; tmr.irq_req = 1; }
+    /* YSD8004: latch allowed sources */
+    uint8_t src = (rx_pulse ? 1 : 0) | ((uart.stat & 1) ? 4 : 0);
+    rx_pulse = 0;
+    intc.stat |= src & ~intc.mask;
+}
+
+static inline int irq1_line(void) { return intc.stat != 0; }
+
+static uint8_t io_read8(uint32_t pa)
+{
+    if (pa >= UART_BASE && pa < UART_BASE + 8) {
+        switch (pa - UART_BASE) {
+        case 2: if (opt_uart_trace) fprintf(stderr, "[uart %llu: read RX %02X]\n", (unsigned long long)cycles, uart.rx_buf); return uart.rx_buf;
+        case 4: return uart.stat;
+        case 6: return uart.baud & 0xFF;
+        case 7: return uart.baud >> 8;
+        default: return 0;
+        }
+    }
+    if (pa >= TIMER_BASE && pa < TIMER_BASE + 16) {
+        uint32_t cyc = (uint32_t)cycles;
+        switch (pa - TIMER_BASE) {
+        case 0: return (tmr.sw_busy << 4) | (tmr.irq_en << 1) | tmr.timer_en;
+        case 2: return (tmr.period >> 16) & 0xFF;
+        case 3: return (tmr.period >> 24) & 0xFF;
+        case 4: return tmr.period & 0xFF;
+        case 5: return (tmr.period >> 8) & 0xFF;
+        case 6: tmr.cyc_hi_lat = cyc >> 16; return cyc & 0xFF;
+        case 7: return (cyc >> 8) & 0xFF;
+        case 8: return tmr.cyc_hi_lat & 0xFF;
+        case 9: return tmr.cyc_hi_lat >> 8;
+        case 10: return tmr.sw_runs & 0xFF;
+        case 11: return tmr.sw_runs >> 8;
+        case 12: tmr.score_hi_lat = tmr.score >> 16; return tmr.score & 0xFF;
+        case 13: return (tmr.score >> 8) & 0xFF;
+        case 14: return tmr.score_hi_lat & 0xFF;
+        case 15: return tmr.score_hi_lat >> 8;
+        default: return 0;
+        }
+    }
+    if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
+        switch (pa - INTC_BASE) {
+        case 0: return intc.stat;
+        case 2: return intc.mask;
+        default: return 0;
+        }
+    }
+    if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return 0;
+    exc_vec = VEC_BUS;
+    longjmp(jb, 1);
+}
+
+static void io_write8(uint32_t pa, uint8_t v)
+{
+    if (pa >= UART_BASE && pa < UART_BASE + 8) {
+        switch (pa - UART_BASE) {
+        case 0:
+            if (opt_uart_trace) fprintf(stderr, "[uart %llu: TX %02X stat=%02X]\n", (unsigned long long)cycles, v, uart.stat);
+            putchar(v);
+            if (v == '\n') fflush(stdout);
+            uart.stat &= ~1; uart.tx_busy = 1; uart.tx_done = cycles + TX_CYCLES;
+            break;
+        case 4: if (v & 2) { uart.stat &= ~2; if (opt_uart_trace) fprintf(stderr, "[uart %llu: W2C RX_READY]\n", (unsigned long long)cycles); } break;
+        case 6: uart.baud = (uart.baud & 0xFF00) | v; break;
+        case 7: uart.baud = (uart.baud & 0x00FF) | (v << 8); break;
+        }
+        return;
+    }
+    if (pa >= TIMER_BASE && pa < TIMER_BASE + 16) {
+        uint32_t cyc = (uint32_t)cycles;
+        switch (pa - TIMER_BASE) {
+        case 0:
+            tmr.timer_en = v & 1; tmr.irq_en = (v >> 1) & 1;
+            if (v & 0x20) { tmr.cnt = cyc + tmr.period; tmr.armed = 1; tmr.irq_req = 0; }
+            if (v & 0x04) { tmr.sw_start = cyc; tmr.sw_busy = 1; }
+            if ((v & 0x08) && tmr.sw_busy) { tmr.score = cyc - tmr.sw_start; tmr.sw_busy = 0; }
+            break;
+        case 2: tmr.period = (tmr.period & ~0x00FF0000u) | ((uint32_t)v << 16); break;
+        case 3: tmr.period = (tmr.period & ~0xFF000000u) | ((uint32_t)v << 24); break;
+        case 4: tmr.period = (tmr.period & ~0x000000FFu) | v; break;
+        case 5: tmr.period = (tmr.period & ~0x0000FF00u) | ((uint32_t)v << 8); break;
+        case 10: tmr.sw_runs = (tmr.sw_runs & 0xFF00) | v; break;
+        case 11: tmr.sw_runs = (tmr.sw_runs & 0x00FF) | (v << 8); break;
+        }
+        return;
+    }
+    if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
+        switch (pa - INTC_BASE) {
+        case 0: if (opt_uart_trace) fprintf(stderr, "[intc %llu: W2C %02X (stat was %02X)]\n", (unsigned long long)cycles, v, intc.stat); intc.stat &= ~v; break;
+        case 2: intc.mask = v; break;
+        }
+        return;
+    }
+    if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) {
+        switch (pa - SIMCTL_BASE) {
+        case 0: exit_code = v; halted = 1; break;          /* exit(code) */
+        case 2: fputc(v, stderr); break;   /* debug console (stderr) */
+        }
+        return;
+    }
+    exc_vec = VEC_BUS;
+    longjmp(jb, 1);
+}
+
+/* ------------------------------------------------------------------- memory */
+enum { RG_NONE, RG_RAM, RG_ROM, RG_IO };
+static inline int region(uint32_t pa)
+{
+    if (pa < RAM_BASE + RAM_SIZE) return RG_RAM;
+    if (pa < PROM_END) return RG_ROM;
+    if (pa < BROM_BASE + BROM_SIZE) return RG_ROM;
+    if (pa >= BRAM_BASE && pa < BRAM_BASE + BRAM_SIZE) return RG_RAM;
+    if (pa >= 0xFFC80 && pa < 0xFFD00) return RG_IO;
+    if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return RG_IO;
+    return RG_NONE;
+}
+
+static void throw_fault(int vec, uint16_t la, int acc)
+{
+    faddr = la;
+    fcause = (acc == 1 ? FC_WRITE : 0) | (acc == 2 ? FC_FETCH : 0) | (user_mode() ? FC_USER : 0);
+    exc_vec = vec;
+    longjmp(jb, 1);
+}
+
+/* acc: 0 read, 1 write, 2 fetch.  forceuser: LDU/STU */
+static uint32_t xlate(uint16_t la, int acc, int forceuser)
+{
+    if (!mmuctl) return 0xF0000u | la;
+    uint16_t e = (forceuser || user_mode() ? umap : kmap)[la >> 12];
+    if (!(e & PE_V)) throw_fault(VEC_PFAULT, la, acc);
+    if (acc == 1 && !(e & PE_W)) throw_fault(VEC_PROT, la, acc);
+    if (acc == 2 && !(e & PE_X)) throw_fault(VEC_PROT, la, acc);
+    return ((uint32_t)(e & PE_PPN) << 12) | (la & 0xFFF);
+}
+
+static uint16_t rd16(uint16_t la, int acc, int fu)
+{
+    if (la & 1) throw_fault(VEC_ADDR, la, acc);
+    uint32_t pa = xlate(la, acc, fu);
+    cycles += 2;
+    switch (region(pa)) {
+    case RG_RAM: case RG_ROM: return mem[pa] | (mem[pa + 1] << 8);
+    case RG_IO: { uint16_t lo = io_read8(pa), hi = io_read8(pa + 1); return lo | (hi << 8); }
+    }
+    throw_fault(VEC_BUS, la, acc);
+    return 0;
+}
+static uint8_t rd8(uint16_t la, int fu)
+{
+    uint32_t pa = xlate(la, 0, fu);
+    cycles += 2;
+    switch (region(pa)) {
+    case RG_RAM: case RG_ROM: return mem[pa];
+    case RG_IO: return io_read8(pa);
+    }
+    throw_fault(VEC_BUS, la, 0);
+    return 0;
+}
+static void wr16(uint16_t la, uint16_t v, int fu)
+{
+    if (opt_watch >= 0 && user_mode() && ((la & ~1) == (opt_watch & ~1))) fprintf(stderr, "[watch %llu: pc=%04X write16 %04X -> %04X (umap=%04X)]\n", (unsigned long long)cycles, insn_pc, v, la, umap[la >> 12]);
+    if (la & 1) throw_fault(VEC_ADDR, la, 1);
+    uint32_t pa = xlate(la, 1, fu);
+    cycles += 2;
+    switch (region(pa)) {
+    case RG_RAM:
+        if (opt_pwatch >= 0 && (pa & ~1u) == ((unsigned)opt_pwatch & ~1u)) fprintf(stderr, "[pwatch %llu: pc=%04X %c write16 %04X -> %05X]\n", (unsigned long long)cycles, insn_pc, user_mode() ? 'U' : 'K', v, pa);
+        mem[pa] = v & 0xFF; mem[pa + 1] = v >> 8; return;
+    case RG_IO: io_write8(pa, v & 0xFF); io_write8(pa + 1, v >> 8); return;
+    }
+    throw_fault(VEC_BUS, la, 1);
+}
+static void wr8(uint16_t la, uint8_t v, int fu)
+{
+    if (opt_watch >= 0 && user_mode() && ((la & ~1) == (opt_watch & ~1))) fprintf(stderr, "[watch %llu: pc=%04X write8 %02X -> %04X]\n", (unsigned long long)cycles, insn_pc, v, la);
+    uint32_t pa = xlate(la, 1, fu);
+    cycles += 2;
+    switch (region(pa)) {
+    case RG_RAM:
+        if (opt_pwatch >= 0 && (pa & ~1u) == ((unsigned)opt_pwatch & ~1u)) fprintf(stderr, "[pwatch %llu: pc=%04X %c write8 %02X -> %05X]\n", (unsigned long long)cycles, insn_pc, user_mode() ? 'U' : 'K', v, pa);
+        mem[pa] = v; return;
+    case RG_IO: io_write8(pa, v); return;
+    }
+    throw_fault(VEC_BUS, la, 1);
+}
+static uint16_t fetch16(uint16_t la) { return rd16(la, 2, 0); }
+
+/* side-effect free read for tracing */
+static int peek16(uint16_t la, uint16_t *out)
+{
+    uint32_t pa;
+    if (!mmuctl) pa = 0xF0000u | la;
+    else {
+        uint16_t e = (user_mode() ? umap : kmap)[la >> 12];
+        if (!(e & PE_V)) return -1;
+        pa = ((uint32_t)(e & PE_PPN) << 12) | (la & 0xFFF);
+    }
+    int rg = region(pa);
+    if (rg != RG_RAM && rg != RG_ROM) return -1;
+    *out = mem[pa] | (mem[pa + 1] << 8);
+    return 0;
+}
+
+/* ---------------------------------------------------------- exception entry */
+static void set_mode(int user)
+{
+    int cur = user_mode();
+    if (cur == user) return;
+    sp_bank[cur] = r[15];
+    r[15] = sp_bank[user];
+    if (user) psw |= PSW_U; else psw &= ~PSW_U;
+}
+
+static void enter_exception(int vec, uint16_t push_pc)
+{
+    uint64_t c0 = cycles;
+    uint16_t oldpsw = psw;
+    in_exc = 1;
+    set_mode(0);
+    uint16_t sp = r[15];
+    sp -= 2; wr16(sp, oldpsw, 0);
+    sp -= 2; wr16(sp, push_pc, 0);
+    r[15] = sp;
+    psw &= ~PSW_IE;
+    pc = rd16(vbr + 2 * vec, 0, 0);
+    in_exc = 0;
+    cycles = c0 + 20;
+    waiting = 0;
+}
+
+/* ------------------------------------------------------------------- ALU */
+static inline void setnz(uint16_t v)
+{
+    psw &= ~(PSW_N | PSW_Z);
+    if (v & 0x8000) psw |= PSW_N;
+    if (!v) psw |= PSW_Z;
+}
+static uint16_t addc(uint16_t a, uint16_t b, int cin)
+{
+    uint32_t s = (uint32_t)a + b + cin;
+    uint16_t res = s & 0xFFFF;
+    psw &= ~(PSW_C | PSW_V);
+    if (s > 0xFFFF) psw |= PSW_C;
+    if (~(a ^ b) & (a ^ res) & 0x8000) psw |= PSW_V;
+    setnz(res);
+    return res;
+}
+static inline uint16_t subc(uint16_t a, uint16_t b, int cin) { return addc(a, (uint16_t)~b, cin); }
+
+static int cond_true(int cc)
+{
+    int C = !!(psw & PSW_C), V = !!(psw & PSW_V), Z = !!(psw & PSW_Z), N = !!(psw & PSW_N);
+    switch (cc) {
+    case CC_AL: return 1; case CC_EQ: return Z; case CC_NE: return !Z; case CC_CS: return C; case CC_CC: return !C;
+    case CC_MI: return N; case CC_PL: return !N; case CC_VS: return V; case CC_VC: return !V;
+    case CC_HI: return C && !Z; case CC_LS: return !C || Z;
+    case CC_GE: return N == V; case CC_LT: return N != V; case CC_GT: return !Z && N == V; case CC_LE: return Z || N != V;
+    }
+    return 0;
+}
+
+static uint16_t do_shift(int op, uint16_t v, unsigned c)
+{
+    uint16_t res = v;
+    if (c == 0) { setnz(v); return v; }
+    int cflag = 0;
+    if (op == OP_SHL) {
+        if (c > 16) { res = 0; cflag = 0; } else { cflag = (v >> (16 - c)) & 1; res = c == 16 ? 0 : (uint16_t)(v << c); }
+    } else if (op == OP_SHR) {
+        if (c > 16) { res = 0; cflag = 0; } else { cflag = (v >> (c - 1)) & 1; res = c == 16 ? 0 : (uint16_t)(v >> c); }
+    } else {
+        if (c >= 16) { res = (v & 0x8000) ? 0xFFFF : 0; cflag = (v >> 15) & 1; }
+        else { cflag = (v >> (c - 1)) & 1; res = (uint16_t)((int16_t)v >> c); }
+    }
+    psw = (psw & ~PSW_C) | (cflag ? PSW_C : 0);
+    setnz(res);
+    return res;
+}
+
+/* --------------------------------------------------------------- operands */
+typedef struct { int kind; /*0 reg-value 1 imm 2 mem*/ uint16_t val, addr; int upd, ureg; uint16_t unew; } ea_t;
+
+static inline int needs_ext(int x) { return ysd_mode_has_ext(x); }
+
+static void priv(void) { if (user_mode()) { exc_vec = VEC_PRIV; longjmp(jb, 1); } }
+static void illegal(void) { exc_vec = VEC_ILLEGAL; longjmp(jb, 1); }
+
+/* build an effective-address descriptor; size = 1 or 2 */
+static void make_ea(ea_t *e, int x, int b, uint16_t ext, int size)
+{
+    e->upd = 0; e->kind = 2;
+    switch (x) {
+    case M_REG:  e->kind = 0; e->val = r[b]; break;
+    case M_IMM16: e->kind = 1; e->val = ext; break;
+    case M_IMM4: e->kind = 1; e->val = (uint16_t)(int16_t)((b ^ 8) - 8); break;
+    case M_IND:  e->addr = r[b]; break;
+    case M_IDX:  e->addr = r[b] + ext; break;
+    case M_POSTINC: e->addr = r[b]; e->upd = 1; e->ureg = b; e->unew = r[b] + size; break;
+    case M_PREDEC:  e->addr = r[b] - size; e->upd = 1; e->ureg = b; e->unew = e->addr; break;
+    case M_ABS:  e->addr = ext; break;
+    }
+}
+static uint16_t ea_read(ea_t *e, int size, int sgn)
+{
+    if (e->kind != 2) {
+        if (size == 1) return sgn ? (uint16_t)(int16_t)(int8_t)(e->val & 0xFF) : (e->val & 0xFF);
+        return e->val;
+    }
+    if (size == 1) { uint8_t v = rd8(e->addr, 0); return sgn ? (uint16_t)(int16_t)(int8_t)v : v; }
+    return rd16(e->addr, 0, 0);
+}
+static inline void ea_commit(ea_t *e) { if (e->upd) r[e->ureg] = e->unew; }
+
+static const uint8_t cyc_md[7] = { 9, 9, 9, 18, 18, 18, 18 };
+
+static void sys_ctl(int a, uint16_t pcn);
+
+static void step(void)
+{
+    /* interrupts */
+    if (waiting) {
+        if (((irqmask & 1) && tmr.irq_req) || ((irqmask & 2) && irq1_line())) waiting = 0;
+        else { cycles += 1; return; }
+    }
+    if (psw & PSW_IE) {
+        if ((irqmask & 1) && tmr.irq_req) {
+            tmr.irq_req = 0;                    /* irq0_ack */
+            insn_pc = pc;
+            enter_exception(VEC_IRQ0, pc);
+            return;
+        }
+        if ((irqmask & 2) && irq1_line()) {
+            insn_pc = pc;
+            enter_exception(VEC_IRQ1, pc);
+            return;
+        }
+    }
+    insn_pc = pc;
+    uint16_t w = fetch16(pc);
+    uint16_t pcn = pc + 2;
+    int E = 1;
+    insns++;
+
+    if (I_ISBCC(w)) {
+        if (cond_true(I_BCOND(w))) { pc = pcn + 2 * I_BDISP(w); E = 3; } else pc = pcn;
+        cycles += E;
+        return;
+    }
+    int op = I_OP5(w), a = I_A(w), b = I_B(w), x = I_X(w);
+    int nw = ysd_insn_words(w);
+    uint16_t ext = 0;
+    if (nw == 2) { ext = fetch16(pcn); pcn += 2; }
+    ea_t e;
+    uint16_t v, t;
+
+    switch (op) {
+    case OP_SYS:
+        switch (x) {
+        case SYS_CTL: sys_ctl(a, pcn); return;
+        case SYS_TRAP: enter_exception(VEC_TRAP0 + a, pcn); return;
+        case SYS_MFSR: {
+            switch (b) {
+            case SR_CYCLO: v = (uint16_t)cycles; cychi_lat = (uint16_t)(cycles >> 16); break;
+            case SR_CYCHI: v = cychi_lat; break;
+            case SR_CPUID: v = YSD_CPUID; break;
+            default:
+                priv();
+                switch (b) {
+                case SR_PSW: v = psw; break;
+                case SR_USP: v = user_mode() ? r[15] : sp_bank[1]; break;
+                case SR_KSP: v = user_mode() ? sp_bank[0] : r[15]; break;
+                case SR_VBR: v = vbr; break;
+                case SR_MMUCTL: v = mmuctl; break;
+                case SR_FADDR: v = faddr; break;
+                case SR_FCAUSE: v = fcause; break;
+                case SR_IRQMASK: v = irqmask; break;
+                case SR_IRQSTAT: v = (tmr.irq_req ? 1 : 0) | (irq1_line() ? 2 : 0); break;
+                default: v = 0;
+                }
+            }
+            r[a] = v;
+            break;
+        }
+        case SYS_MTSR:
+            priv();
+            v = r[a];
+            switch (b) {
+            case SR_PSW: psw = (psw & ~(PSW_C | PSW_V | PSW_Z | PSW_N | PSW_IE)) | (v & (PSW_C | PSW_V | PSW_Z | PSW_N | PSW_IE)); break;
+            case SR_USP: if (user_mode()) r[15] = v; else sp_bank[1] = v; break;
+            case SR_KSP: if (user_mode()) sp_bank[0] = v; else r[15] = v; break;
+            case SR_VBR: vbr = v & ~1; break;
+            case SR_MMUCTL: mmuctl = v & 1; break;
+            case SR_IRQMASK: irqmask = v & 3; break;
+            default: break;
+            }
+            break;
+        case SYS_MAPW: {
+            priv();
+            uint16_t sel = r[a], ent = r[b] & (PE_V | PE_W | PE_X | PE_PPN);
+            ((sel & 16) ? kmap : umap)[sel & 15] = ent;
+            break;
+        }
+        case SYS_MAPR: {
+            priv();
+            uint16_t sel = r[b];
+            r[a] = ((sel & 16) ? kmap : umap)[sel & 15];
+            break;
+        }
+        case SYS_LDU: priv(); r[a] = rd16(r[b], 0, 1); break;
+        case SYS_STU: priv(); wr16(r[b], r[a], 1); break;
+        }
+        break;
+
+    case OP_MOV: case OP_ADD: case OP_ADC: case OP_SUB: case OP_SBC: case OP_AND:
+    case OP_OR: case OP_XOR: case OP_CMP: case OP_TST:
+        make_ea(&e, x, b, ext, 2);
+        t = ea_read(&e, 2, 0);
+        v = r[a];
+        switch (op) {
+        case OP_MOV: v = t; break;
+        case OP_ADD: v = addc(v, t, 0); break;
+        case OP_ADC: v = addc(v, t, !!(psw & PSW_C)); break;
+        case OP_SUB: v = subc(v, t, 1); break;
+        case OP_SBC: v = subc(v, t, !!(psw & PSW_C)); break;
+        case OP_AND: v &= t; psw &= ~PSW_V; setnz(v); break;
+        case OP_OR:  v |= t; psw &= ~PSW_V; setnz(v); break;
+        case OP_XOR: v ^= t; psw &= ~PSW_V; setnz(v); break;
+        case OP_CMP: subc(v, t, 1); break;
+        case OP_TST: setnz(v & t); psw &= ~PSW_V; break;
+        }
+        ea_commit(&e);
+        if (op != OP_CMP && op != OP_TST) r[a] = v;
+        break;
+
+    case OP_SHL: case OP_SHR: case OP_SAR:
+        make_ea(&e, x, b, ext, 2);
+        if (x == M_IMM4) e.val = b;
+        t = ea_read(&e, 2, 0);
+        v = do_shift(op, r[a], t & 31);
+        ea_commit(&e);
+        r[a] = v;
+        break;
+
+    case OP_MULDIV: {
+        uint16_t p = r[a], q = r[b];
+        if (x > MD_MODU) illegal();
+        if (x >= MD_DIV && q == 0) { exc_vec = VEC_DIV0; longjmp(jb, 1); }
+        switch (x) {
+        case MD_MUL: v = (uint16_t)((uint32_t)p * q); break;
+        case MD_MULH: v = (uint16_t)(((int32_t)(int16_t)p * (int16_t)q) >> 16); break;
+        case MD_MULHU: v = (uint16_t)(((uint32_t)p * q) >> 16); break;
+        case MD_DIV: v = (uint16_t)((int32_t)(int16_t)p / (int32_t)(int16_t)q); break;
+        case MD_DIVU: v = p / q; break;
+        case MD_MOD: v = (uint16_t)((int32_t)(int16_t)p % (int32_t)(int16_t)q); break;
+        default: v = p % q; break;
+        }
+        setnz(v);
+        r[a] = v;
+        E = cyc_md[x];
+        break;
+    }
+
+    case OP_UNARY:
+        v = r[a];
+        switch (b) {
+        case U_NOT: v = ~v; setnz(v); break;
+        case U_NEG: v = subc(0, v, 1); break;
+        case U_SXT: v = (uint16_t)(int16_t)(int8_t)(v & 0xFF); setnz(v); break;
+        case U_ZXT: v &= 0xFF; setnz(v); break;
+        case U_SWAB: v = (v >> 8) | (v << 8); setnz(v); break;
+        case U_ROL: t = v >> 15; v = (v << 1) | t; psw = (psw & ~PSW_C) | (t ? PSW_C : 0); setnz(v); break;
+        case U_ROR: t = v & 1; v = (v >> 1) | (t << 15); psw = (psw & ~PSW_C) | (t ? PSW_C : 0); setnz(v); break;
+        case U_RCL: t = v >> 15; v = (v << 1) | !!(psw & PSW_C); psw = (psw & ~PSW_C) | (t ? PSW_C : 0); setnz(v); break;
+        case U_RCR: t = v & 1; v = (v >> 1) | ((psw & PSW_C) ? 0x8000 : 0); psw = (psw & ~PSW_C) | (t ? PSW_C : 0); setnz(v); break;
+        case U_INC: v = addc(v, 1, 0); break;
+        case U_DEC: v = subc(v, 1, 1); break;
+        default: illegal();
+        }
+        r[a] = v;
+        break;
+
+    case OP_LDB: case OP_LDBS:
+        make_ea(&e, x, b, ext, 1);
+        if (x == M_IMM4) illegal();
+        t = ea_read(&e, 1, op == OP_LDBS);
+        ea_commit(&e);
+        r[a] = t;
+        break;
+
+    case OP_ST: case OP_STB: {
+        int sz = op == OP_ST ? 2 : 1;
+        if (x == M_REG || x == M_IMM16 || x == M_IMM4) illegal();
+        make_ea(&e, x, b, ext, sz);
+        v = r[a];
+        if (sz == 2) wr16(e.addr, v, 0); else wr8(e.addr, v & 0xFF, 0);
+        ea_commit(&e);
+        break;
+    }
+
+    case OP_JMP: case OP_CALL: {
+        uint16_t tgt = 0;
+        int take = cond_true(a);
+        if (take) {
+            switch (x) {
+            case M_REG: tgt = r[b]; break;
+            case M_IMM16: tgt = ext; break;
+            case M_IND: tgt = rd16(r[b], 0, 0); break;
+            case M_IDX: tgt = rd16(r[b] + ext, 0, 0); break;
+            case M_POSTINC: tgt = rd16(r[b], 0, 0); break;
+            case M_PREDEC: tgt = rd16(r[b] - 2, 0, 0); break;
+            case M_PCREL: tgt = pcn + ext; break;
+            case M_ABS: tgt = rd16(ext, 0, 0); break;
+            }
+            if (tgt & 1) throw_fault(VEC_ADDR, tgt, 2);
+            if (op == OP_CALL) wr16(r[15] - 2, pcn, 0);
+            /* commit register effects */
+            if (x == M_POSTINC) r[b] += 2;
+            else if (x == M_PREDEC) r[b] -= 2;
+            if (op == OP_CALL) r[15] -= 2;
+            pc = tgt;
+            E = 3;
+            cycles += E;
+            return;
+        }
+        break;
+    }
+
+    case OP_LEA:
+        switch (x) {
+        case M_IND: v = r[b]; break;
+        case M_IDX: v = r[b] + ext; break;
+        case M_PCREL: v = pcn + ext; break;
+        case M_ABS: case M_IMM16: v = ext; break;
+        default: illegal(); v = 0;
+        }
+        r[a] = v;
+        break;
+
+    case OP_XCHG:
+        if (x == M_REG) { v = r[a]; r[a] = r[b]; r[b] = v; break; }
+        if (x == M_IMM16 || x == M_IMM4) illegal();
+        make_ea(&e, x, b, ext, 2);
+        t = rd16(e.addr, 0, 0);
+        wr16(e.addr, r[a], 0);
+        ea_commit(&e);
+        r[a] = t;
+        break;
+
+    case OP_SCC:
+        r[a] = cond_true(b) ? 1 : 0;
+        break;
+
+    case OP_PUSHM: {
+        uint16_t sp = r[15];
+        int n = 0;
+        for (int i = 14; i >= 0; i--) if (ext & (1 << i)) { sp -= 2; wr16(sp, r[i], 0); n++; }
+        r[15] = sp;
+        E = 1 + n;
+        break;
+    }
+    case OP_POPM: {
+        uint16_t sp = r[15], tmp[15];
+        int n = 0;
+        for (int i = 0; i < 15; i++) if (ext & (1 << i)) { tmp[i] = rd16(sp, 0, 0); sp += 2; n++; }
+        for (int i = 0; i < 15; i++) if (ext & (1 << i)) r[i] = tmp[i];
+        r[15] = sp;
+        E = 1 + n;
+        break;
+    }
+    default:
+        illegal();
+    }
+    pc = pcn;
+    cycles += E;
+}
+
+static void sys_ctl(int a, uint16_t pcn)
+{
+    int E = 1;
+    switch (a) {
+    case CTL_NOP: break;
+    case CTL_HALT: priv(); halted = 1; exit_code = 0; break;
+    case CTL_RET: {
+        uint16_t t = rd16(r[15], 0, 0);
+        r[15] += 2;
+        pc = t; cycles += 3;
+        return;
+    }
+    case CTL_RETI: {
+        priv();
+        uint16_t sp = r[15];
+        uint16_t npc = rd16(sp, 0, 0), npsw = rd16(sp + 2, 0, 0);
+        r[15] = sp + 4;
+        pc = npc;
+        npsw &= (PSW_C | PSW_V | PSW_Z | PSW_N | PSW_IE | PSW_U);
+        int nu = (npsw & PSW_U) != 0;
+        psw = npsw & ~PSW_U;                      /* replace the whole PSW (flags, IE) ... */
+        if (nu) set_mode(1);                      /* ... and switch the SP bank / mode bit last */
+        cycles += 3;
+        return;
+    }
+    case CTL_EI: priv(); psw |= PSW_IE; break;
+    case CTL_DI: priv(); psw &= ~PSW_IE; break;
+    case CTL_BRK: enter_exception(VEC_BRK, pcn); return;
+    case CTL_WAIT: waiting = 1; break;
+    case CTL_CLC: psw &= ~PSW_C; break;
+    case CTL_SEC: psw |= PSW_C; break;
+    case CTL_CLV: psw &= ~PSW_V; break;
+    default: illegal();
+    }
+    pc = pcn;
+    cycles += E;
+}
+
+/* ----------------------------------------------------------- symbols/profile */
+typedef struct { uint16_t addr; char *name; uint64_t cyc, cnt; } msym_t;
+static msym_t *msyms; static int nmsyms;
+static int cmp_msym(const void *a, const void *b) { return (int)((const msym_t *)a)->addr - (int)((const msym_t *)b)->addr; }
+
+static void load_map(const char *path)
+{
+    size_t n;
+    char *t = read_file(path, &n);
+    if (!t) die("cannot read map %s", path);
+    for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+        unsigned a; char nm[128], ty = 'T';
+        if (sscanf(l, "%x %c %127s", &a, &ty, nm) == 3 || sscanf(l, "%x %127s", &a, nm) == 2) {
+            if (ty == 'D' || ty == 'B' || ty == 'd' || ty == 'b') continue;   /* only code symbols for profile */
+            if (nm[0] == '.' || (nm[0] == '_' && nm[1] == '_')) continue;
+            msyms = xrealloc(msyms, sizeof(msym_t) * (nmsyms + 1));
+            msyms[nmsyms].addr = a; msyms[nmsyms].name = xstrdup(nm); msyms[nmsyms].cyc = msyms[nmsyms].cnt = 0;
+            nmsyms++;
+        }
+    }
+    qsort(msyms, nmsyms, sizeof(msym_t), cmp_msym);
+}
+static msym_t *sym_for(uint16_t a)
+{
+    int lo = 0, hi = nmsyms - 1, best = -1;
+    while (lo <= hi) { int m = (lo + hi) / 2; if (msyms[m].addr <= a) { best = m; lo = m + 1; } else hi = m - 1; }
+    return best >= 0 ? &msyms[best] : NULL;
+}
+
+/* --------------------------------------------------------------------- load */
+static int hexv(const char *p, int n)
+{
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        int c = p[i];
+        if (!isxdigit(c)) return -1;
+        v = v * 16 + (isdigit(c) ? c - '0' : tolower(c) - 'a' + 10);
+    }
+    return v;
+}
+static void load_hex(const char *path)
+{
+    size_t n;
+    char *t = read_file(path, &n);
+    if (!t) die("cannot read %s", path);
+    uint32_t upper = 0;
+    int lineno = 0;
+    for (char *l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {
+        lineno++;
+        if (l[0] != ':') continue;
+        int len = hexv(l + 1, 2), addr = hexv(l + 3, 4), type = hexv(l + 7, 2);
+        if (len < 0 || addr < 0 || type < 0) die("%s:%d: bad hex record", path, lineno);
+        if (type == 0) {
+            for (int i = 0; i < len; i++) {
+                uint32_t pa = (upper + addr + i) & PHYS_MASK;
+                mem[pa] = hexv(l + 9 + 2 * i, 2);
+            }
+        } else if (type == 4) upper = (uint32_t)hexv(l + 9, 4) << 16;
+        else if (type == 2) upper = (uint32_t)hexv(l + 9, 4) << 4;
+        else if (type == 1) break;
+    }
+}
+
+/* ---------------------------------------------------------------- reporting */
+static void report(void)
+{
+    if (opt_regs) {
+        fprintf(stderr, "PC=%04X PSW=%04X [%c%c%c%c %s IE=%d] SP=%04X\n", pc, psw,
+                psw & PSW_N ? 'N' : '-', psw & PSW_Z ? 'Z' : '-', psw & PSW_V ? 'V' : '-', psw & PSW_C ? 'C' : '-',
+                user_mode() ? "U" : "K", !!(psw & PSW_IE), r[15]);
+        for (int i = 0; i < 16; i++) fprintf(stderr, "r%-2d=%04X%s", i, r[i], i % 8 == 7 ? "\n" : " ");
+        fprintf(stderr, "UART stat=%02X rx=%02X | INTC stat=%02X mask=%02X irq1=%d | TIMER en=%d ien=%d armed=%d req=%d | cpu irqmask=%d vbr=%04X mmu=%d\n",
+                uart.stat, uart.rx_buf, intc.stat, intc.mask, irq1_line(), tmr.timer_en, tmr.irq_en, tmr.armed, tmr.irq_req, irqmask, vbr, mmuctl);
+    }
+    if (dumplen) {
+        for (uint32_t a = dumpaddr; a < dumpaddr + dumplen; a += 16) {
+            fprintf(stderr, "%05X:", a);
+            for (uint32_t k = a; k < a + 16 && k < dumpaddr + dumplen; k++) fprintf(stderr, " %02X", mem[k & PHYS_MASK]);
+            fprintf(stderr, "\n");
+        }
+    }
+    if (opt_quiet) return;
+    double secs = (double)cycles / CPU_HZ;
+    fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
+            (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
+            secs > 0 ? insns / secs / 1e6 : 0.0);
+    if (kcycles) fprintf(stderr, "--- kernel mode: %llu clocks (%.1f%%), %llu instructions\n", (unsigned long long)kcycles, 100.0 * kcycles / cycles, (unsigned long long)kinsns);
+    if (tmr.score && (tmr.sw_runs || opt_dhry_runs)) {
+        double runs = opt_dhry_runs ? (double)opt_dhry_runs : (double)tmr.sw_runs;
+        double t = (double)tmr.score / CPU_HZ;
+        double dps = runs / t;
+        fprintf(stderr, "--- Dhrystone (YSD8002 SW_START..SW_STOP): runs=%.0f clocks=%u time=%.6f s\n", runs, tmr.score, t);
+        fprintf(stderr, "---   Dhrystones/second = %.2f   DMIPS = %.4f   DMIPS/MHz = %.4f   (1 DMIPS = 1757 Dhrystones/s)\n",
+                dps, dps / 1757.0, dps / 1757.0 / (CPU_HZ / 1e6));
+    }
+    if (opt_prof && nmsyms) {
+        fprintf(stderr, "--- profile (by symbol, clocks):\n");
+        for (int k = 0; k < 25; k++) {
+            int best = -1;
+            for (int i = 0; i < nmsyms; i++) if (msyms[i].cyc && (best < 0 || msyms[i].cyc > msyms[best].cyc)) best = i;
+            if (best < 0) break;
+            fprintf(stderr, "  %-28s %10llu clk  %5.1f%%  %llu insns\n", msyms[best].name, (unsigned long long)msyms[best].cyc,
+                    100.0 * msyms[best].cyc / cycles, (unsigned long long)msyms[best].cnt);
+            msyms[best].cyc = 0;
+        }
+    }
+}
+
+static void trace_insn(void)
+{
+    uint16_t w, e2 = 0;
+    char dis[96];
+    uint8_t code[4];
+    if (peek16(pc, &w)) { fprintf(stderr, "%9llu %c %04X: <unmapped>\n", (unsigned long long)cycles, user_mode() ? 'U' : 'K', pc); return; }
+    peek16(pc + 2, &e2);
+    code[0] = w & 0xFF; code[1] = w >> 8; code[2] = e2 & 0xFF; code[3] = e2 >> 8;
+    int n = ysd_disasm(code, pc, dis, sizeof dis);
+    fprintf(stderr, "%9llu %c %04X: %04X ", (unsigned long long)cycles, user_mode() ? 'U' : 'K', pc, w);
+    if (n == 4) fprintf(stderr, "%04X ", e2); else fprintf(stderr, "     ");
+    msym_t *sy = nmsyms ? sym_for(pc) : NULL;
+    fprintf(stderr, "%-26s", dis);
+    fprintf(stderr, " |");
+    for (int i = 0; i < 16; i++) fprintf(stderr, " %04X", r[i]);
+    fprintf(stderr, " %c%c%c%c", psw & PSW_N ? 'N' : '-', psw & PSW_Z ? 'Z' : '-', psw & PSW_V ? 'V' : '-', psw & PSW_C ? 'C' : '-');
+    if (sy) fprintf(stderr, "  <%s+%u>", sy->name, pc - sy->addr);
+    fprintf(stderr, "\n");
+}
+
+static void usage(void)
+{
+    fprintf(stderr,
+        "usage: ysd-sim [options] image.hex       (-V: print version)\n"
+        "  -c N        stop after N clocks\n"
+        "  -t          trace every instruction (stderr)\n"
+        "  -T N        trace only from clock N\n"
+        "  -b ADDR     stop when PC reaches ADDR (hex)\n"
+        "  -r          print registers at exit\n"
+        "  -U          trace UART RX / INTC events\n"
+        "  -W LA       report user-mode writes to the word at logical address LA (hex)\n"
+        "  -d ADDR,LEN dump physical memory at exit\n"
+        "  -i FILE     feed FILE to the UART receiver instead of stdin\n"
+        "  -R CLK      do not deliver the first received character before clock CLK\n"
+        "  -P CLK      clocks between received characters (default 4167 = 9600 baud)\n"
+        "  -m FILE     symbol map (from ysd-ld -m) for profile\n"
+        "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0x80000:rom.bin)\n"
+        "  -p          profile by symbol\n"
+        "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
+        "  -q          no statistics\n");
+}
+
+int main(int argc, char **argv)
+{
+    ysd_version_check(argc, argv, "ysd-sim");
+    const char *hex = NULL;
+    const char *infile = NULL, *mapf = NULL;
+    const char *bins[8]; int nbins = 0;
+    for (int i = 1; i < argc; i++) {
+        char *a = argv[i];
+        if (!strcmp(a, "-c") && i + 1 < argc) opt_maxcycles = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "-t")) opt_trace = 1;
+        else if (!strcmp(a, "-T") && i + 1 < argc) { opt_trace = 1; opt_trace_from = strtoull(argv[++i], NULL, 0); }
+        else if (!strcmp(a, "-b") && i + 1 < argc) opt_break = (int)strtol(argv[++i], NULL, 16);
+        else if (!strcmp(a, "-r")) opt_regs = 1;
+        else if (!strcmp(a, "-U")) opt_uart_trace = 1;
+        else if (!strcmp(a, "-X") && i + 1 < argc) opt_pwatch = (int)strtol(argv[++i], NULL, 16);
+        else if (!strcmp(a, "-W") && i + 1 < argc) opt_watch = (int)strtol(argv[++i], NULL, 16);
+        else if (!strcmp(a, "-q")) opt_quiet = 1;
+        else if (!strcmp(a, "-p")) opt_prof = 1;
+        else if (!strcmp(a, "-pk")) { opt_prof = 1; opt_prof_user = 2; }
+        else if (!strcmp(a, "-pu")) { opt_prof = 1; opt_prof_user = 1; }
+        else if (!strcmp(a, "-i") && i + 1 < argc) infile = argv[++i];
+        else if (!strcmp(a, "-P") && i + 1 < argc) opt_rx_pace = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "-R") && i + 1 < argc) uart.next_rx = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "-m") && i + 1 < argc) mapf = argv[++i];
+        else if (!strcmp(a, "-L") && i + 1 < argc) { if (nbins < 8) bins[nbins++] = argv[++i]; else die("too many -L"); }
+        else if (!strcmp(a, "-D") && i + 1 < argc) opt_dhry_runs = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "-d") && i + 1 < argc) { sscanf(argv[++i], "%x,%x", &dumpaddr, &dumplen); }
+        else if (a[0] == '-') { usage(); return 2; }
+        else hex = a;
+    }
+    if (!hex) { usage(); return 2; }
+    memset(mem, 0, sizeof mem);
+    load_hex(hex);
+    for (int k = 0; k < nbins; k++) {                       /* -L 0xADDR:file : raw binary into physical memory */
+        char *colon = strchr(bins[k], ':');
+        if (!colon) die("-L expects ADDR:FILE");
+        uint32_t addr = strtoul(bins[k], NULL, 0);
+        size_t n;
+        char *d = read_file(colon + 1, &n);
+        if (!d) die("cannot read %s", colon + 1);
+        for (size_t j = 0; j < n; j++) mem[(addr + j) & PHYS_MASK] = (uint8_t)d[j];
+    }
+    if (infile) { size_t n; in_buf = (uint8_t *)read_file(infile, &n); if (!in_buf) die("cannot read %s", infile); in_len = n; }
+    if (mapf) load_map(mapf);
+
+    /* reset */
+    psw = 0; vbr = 0; mmuctl = 0; irqmask = 3;
+    pc = rd16(0, 0, 0);
+    cycles = 0;
+    uint16_t last_sym_pc = 0;
+    if (opt_maxcycles == 0) opt_maxcycles = ~0ull;
+    setvbuf(stdout, NULL, _IOFBF, 4096);
+    if (setjmp(jb)) {
+        /* fault: deliver exception (a fault while entering an exception is fatal) */
+        if (in_exc) {
+            fprintf(stderr, "ysd-sim: double fault (vector %d) at pc=%04X cycles=%llu\n", exc_vec, insn_pc, (unsigned long long)cycles);
+            halted = 1; exit_code = 255;
+        } else enter_exception(exc_vec, insn_pc);
+    }
+    while (!halted && cycles < opt_maxcycles) {
+        if (opt_break >= 0 && pc == opt_break) { fprintf(stderr, "break at %04X\n", pc); break; }
+        if (opt_trace && cycles >= opt_trace_from && !waiting) trace_insn();
+        uint64_t c0 = cycles;
+        uint16_t ipc = pc;
+        int kmode = !user_mode();
+        step();
+        if (kmode) { kcycles += cycles - c0; kinsns++; }
+        if (opt_prof && nmsyms && (opt_prof_user == 0 || (opt_prof_user == 1) == !kmode)) { msym_t *s = sym_for(ipc); if (s) { s->cyc += cycles - c0; s->cnt++; } }
+        dev_tick();
+        (void)last_sym_pc;
+    }
+    fflush(stdout);
+    report();
+    return exit_code;
+}

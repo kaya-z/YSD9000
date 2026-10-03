@@ -1,0 +1,77 @@
+section 0 .text      size=189   align=2 X
+  0000: 0808       mov r0,r1
+  0002: 092E       mov r2,#5
+  0004: 0946       mov r2,#-8
+  0006: 0901 0008  mov r2,#0x0008
+  000A: 0981 1234  mov r3,#0x1234
+  000E: 0A2A       mov r4,[r5]
+  0010: 0A2B 0002  mov r4,[r5+2]
+  0014: 0A2B FFFE  mov r4,[r5-2]
+  0018: 0A2C       mov r4,[r5]+
+  001A: 0A2D       mov r4,-[r5]
+  001C: 0A07 4000  mov r4,[0x4000]
+  0020: 93B2       st r7,[r6]
+  0022: 93B3 0004  st r7,[r6+4]
+  0026: 947D       st r8,-[sp]
+  0028: 9CD3 0001  stb r9,[r10+1]
+  002C: 8094       ldb r1,[r2]+
+  002E: 8887 0100  ldbs r1,[0x0100]
+  0032: 1090       add r1,r2
+  0034: 188E       adc r1,#1
+  0036: 2092       sub r1,[r2]
+  0038: 2893 0006  sbc r1,[r2+6]
+  003C: 3081 00FF  and r1,#0x00FF
+  0040: 389E       or r1,#3
+  0042: 4088       xor r1,r1
+  0044: 4886       cmp r1,#0
+  0046: 5088       tst r1,r1
+  0048: 58A6       shl r1,#4
+  004A: 6090       shr r1,r2
+  004C: 68FE       sar r1,#15
+  004E: 7090       mul r1,r2
+  0050: 7092       mulhu r1,r2
+  0052: 7093       div r1,r2
+  0054: 7096       modu r1,r2
+  0056: 7880       not r1
+  0058: 7908       neg r2
+  005A: 7990       sxt r3
+  005C: 7A20       swab r4
+  005E: 7AC8       inc r5
+  0060: 7B50       dec r6
+  0062: 7BB8       rcl r7
+  0064: A001 0000  jmp 0x0000
+  0068: A008       jmp r1
+  006A: A06C       jmp [r13]+
+  006C: A801 0000  call 0x0000
+  0070: A806 0012  call pc+18 (0x0086)
+  0074: A828       call r5
+  0076: A081 0000  jeq 0x0000
+  007A: A101 0000  jne 0x0000
+  007E: A60B 0008  jlt [r1+8]
+  0082: B0FB 0004  lea r1,[sp+4]
+  0086: E3FF       beq 0x0086
+  0088: E1FE       bra 0x0086
+  008A: E615       bcs 0x00B6
+  008C: C110       setne r2
+  008E: C1A0       setcc r3
+  0090: B890       xchg r1,r2
+  0092: B89A       xchg r1,[r3]
+  0094: C800 0FF0  pushm #0x0FF0
+  0098: D000 0FF0  popm #0x0FF0
+  009C: 90FD       st r1,-[sp]
+  009E: 08FC       mov r1,[sp]+
+  00A0: 0000       nop
+  00A2: 0100       ret
+  00A4: 0180       reti
+  00A6: 0080       halt
+  00A8: 0380       wait
+  00AA: 0381       trap #7
+  00AC: 00AA       mfsr r1,cyclo
+  00AE: 011B       mtsr vbr,r2
+  00B0: 0094       mapw r1,r2
+  00B2: 0096       ldu r1,[r2]
+  00B4: 0097       stu r1,[r2]
+  00B6: 1234       add r4,[r6]+
+  00B8: 0000       nop
+  00BA: 0201       trap #4
+section 1 .data      size=0     align=2 W
