@@ -8,6 +8,7 @@
 #   0.1.0  2026-10-03  ysd-mkdisk, sdboot.o, disk.img, run-dos.
 #   0.1.0  2026-10-03  build/gen/version.fs from version.h.
 #   0.1.0  2026-10-04  pm, pmtest, libos os_pm, DOS_PPN 0x40.
+#   0.1.0  2026-10-04  mm, mmtest, memuse/memhog/memwild, libos os_mm.
 # ============================================================
 # YSD9000_poc toolchain / libraries / OS
 CC      ?= gcc
@@ -80,8 +81,8 @@ $(BUILD)/lib/libc.a: $(LIBC_OBJ) $(YAR)
 $(BUILD)/lib/os_ipc.o: lib/os_ipc.s $(YAS)
 	@mkdir -p $(BUILD)/lib
 	$(YAS) -o $@ $<
-$(BUILD)/lib/libos.a: $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o $(BUILD)/lib/os_pm.o $(YAR)
-	$(YAR) rc $@ $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o $(BUILD)/lib/os_pm.o
+$(BUILD)/lib/libos.a: $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o $(BUILD)/lib/os_pm.o $(BUILD)/lib/os_mm.o $(YAR)
+	$(YAR) rc $@ $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o $(BUILD)/lib/os_pm.o $(BUILD)/lib/os_mm.o
 $(BUILD)/lib/libbare.a: $(LIBBARE_OBJ) $(YAR)
 	$(YAR) rc $@ $(LIBBARE_OBJ)
 
@@ -146,7 +147,7 @@ $(BUILD)/u/%.yxe: $(BUILD)/u/%.o $(UFORTH_RT) os/ld/user.ld $(YLD)
 
 # ---- complete system image: kernel + program ROM ------------------------------------------
 # program ids: 0 init, 1 console, 2 shell, then user programs (C or Forth)
-C_PROGS    = hello dhrystone sieve ipcsrv ipccli ipcdrv sdrv fs fstest pm pmtest
+C_PROGS    = hello dhrystone sieve ipcsrv ipccli ipcdrv sdrv fs fstest pm pmtest mm mmtest
 ROMPROGS  ?= init=$(BUILD)/u/init.yxe console=$(BUILD)/u/console.yxe shell=$(BUILD)/u/shell.yxe \
              $(foreach p,$(C_PROGS),$(patsubst dhrystone,dhry,$(p))=$(BUILD)/uc/$(p).yxe)
 ROMDEPS    = $(BUILD)/u/init.yxe $(BUILD)/u/console.yxe $(BUILD)/u/shell.yxe $(foreach p,$(C_PROGS),$(BUILD)/uc/$(p).yxe)
@@ -160,9 +161,9 @@ $(BUILD)/rom_dos.bin: $(YMKROM) $(ROMDEPS)
 $(BUILD)/pat3k.bin: $(YMKDISK)
 	@mkdir -p $(BUILD)
 	$(YMKDISK) -o $@ -p 6
-SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe \
+SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe \
           -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
-SDDEPS  = $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+SDDEPS  = $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
 $(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
 	$(YMKDISK) -o $@ $(SDFILES)
 $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDEPS)

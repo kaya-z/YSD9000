@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  TCB serial numbers.
 \   0.1.0  2026-10-04  svc_table for 8 services, new-tcb hands out slots round-robin.
 \   0.1.0  2026-10-03  tcbs for 16 tasks.
 \ ============================================================
@@ -13,6 +14,7 @@
 2048 BYTES tcbs                       \ NTASKS * TCB_SIZE
 8 BYTES rq_head                       \ ready queues, one per priority class (4)
 8 BYTES rq_tail
+VARIABLE serial_ctr                   \ source of TCB_SERIAL numbers
 VARIABLE next_slot                     \ where new-tcb starts looking
 VARIABLE ticks
 VARIABLE ready_mask             \ bit p set <=> ready queue p is not empty
@@ -115,6 +117,7 @@ VARIABLE bp
             dup 1+ dup NTASKS < 0= if drop 1 then  next_slot !
             dup tcb dup TCB_SIZE 2/ 0 wfill
             swap over TCB_TID + !
+            serial_ctr @ 1+ dup serial_ctr !  over TCB_SERIAL + !
             unloop exit
         then drop
     loop 0 ;

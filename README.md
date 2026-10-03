@@ -33,7 +33,7 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 - 当初 Python でプロトタイプ→最終 C の指示でしたが、設計が固まっていたため最初から C で実装しています。
 - C コンパイラの未対応: float/double、long long、構造体の値渡し/返却、ビットフィールド。`-O2` は IR 上に拡張点のみ予約。
 
-プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
+プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
 詳細: [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
@@ -46,3 +46,4 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 | 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): SD ブート(make run-dos)を追加 |
 | 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): SD カード上のアプリの起動 |
 | 0.1.0 | 2026-10-04 | プロセスサーバ |
+| 0.1.0 | 2026-10-04 | メモリサーバ |

@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Page faults of the lazy heap go to the pager; dispatch of the pager calls.
 \   0.1.0  2026-10-04  Dispatch of SETPM/REAP.
 \   0.1.0  2026-10-03  Boot banner (logo, version, mode, memory).
 \   0.1.0  2026-10-03  rx_flag check, um_mask.
@@ -22,6 +23,7 @@ include task.fs
 include ipc.fs
 include syscall.fs
 include loader.fs
+include pager.fs
 include version.fs                 \ generated from src/common/version.h: : .ver ( -- ) prints the version
 
 : bye ( code -- )  hal-halt ;
@@ -98,11 +100,18 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_GETDATA    of sys-getdata   endof
         SYS_SETPM      of sys-setpm     endof
         SYS_REAP       of sys-reap      endof
+        SYS_SETPAGER   of sys-setpager  endof
+        SYS_NEXTFAULT  of sys-nextfault endof
+        SYS_MAPNEW     of sys-mapnew    endof
+        SYS_RESUME     of sys-resume    endof
+        SYS_MEMINFO    of sys-meminfo   endof
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;
 
-: user-fault ( -- )                       \ exception in user mode: report and terminate the task
+\ A not-present page in a task's lazy heap goes to the pager (memory server); any other fault kills the task.
+: user-fault ( -- )
+    pageable-fault? if forward-fault exit then
     k-fault-report
     me -1 kill-task ;
 
@@ -148,7 +157,7 @@ include version.fs                 \ generated from src/common/version.h: : .ver
     init-pages  init-rxring  init-tasks
     banner-memory
     make-idle
-    0  F_SPAWN F_IO or F_IRQ or F_EXEC or  P_NORMAL  spawn-task
+    0  F_SPAWN F_IO or F_IRQ or F_EXEC or F_MEM or  P_NORMAL  spawn-task
     dup 0< abort" cannot start init"
     drop
     1 um_mask !                          \ IRQ0 (timer) only; IRQ1 is enabled by the driver that attaches to it (applied by hal-resume)

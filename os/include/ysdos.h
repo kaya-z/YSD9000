@@ -7,6 +7,7 @@
  *   0.1.0  2026-10-03  SYS_EXEC/PUTDATA/GETDATA, block and file system protocols, fs client API.
  *   0.1.0  2026-10-03  Added SYS_SHUTDOWN (20) to match os/kernel/defs.fs.
  *   0.1.0  2026-10-04  Process server protocol, SYS_SETPM/SYS_REAP, F_EXEC.
+ *   0.1.0  2026-10-04  Memory server protocol, pager calls, F_MEM.
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
@@ -41,6 +42,11 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SYS_GETDATA 23
 #define SYS_SETPM 24
 #define SYS_REAP 25
+#define SYS_SETPAGER 26
+#define SYS_NEXTFAULT 27
+#define SYS_MAPNEW 28
+#define SYS_RESUME 29
+#define SYS_MEMINFO 30
 
 #define YSD_ANY (-1)
 #define SVC_CONSOLE 0
@@ -48,10 +54,12 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SVC_BLOCK 2
 #define SVC_FS 3
 #define SVC_PM 4
+#define SVC_MM 5
 #define F_IO 1
 #define F_SPAWN 2
 #define F_IRQ 4
 #define F_EXEC 8
+#define F_MEM 16
 #define P_SERVER 0
 #define P_NORMAL 1
 #define P_LOW 2
@@ -66,6 +74,16 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
  * BLK_INFO: -> reply tag = 0 (card initialised) / <0 (no card), w1/w2 = sector count low/high               */
 #define BLK_READ 1
 #define BLK_INFO 2
+
+/* ---- memory server (os/user/mm.c; docs/MM.md) -----------------------------------------------------------
+ * The kernel forwards page faults inside a task's lazy heap to the memory server (the pager).  The server applies
+ * the policy (per-task quota, out of memory) and asks the kernel to map a zeroed frame and retry, or to kill.
+ * Requests are plain calls: tag = operation, w1 = argument; reply tag = status, w1..w3 = results.              */
+#define MM_INFO 1                /* -> w1 free frames, w2 total frames, w3 reserved frames (kernel, archive, RX ring)   */
+#define MM_USAGE 2               /* w1 = tid -> w1 frames the task holds, w2 its quota (pages), w3 pages served to it   */
+#define MM_STATS 3               /* -> w1 faults served, w2 denied (quota), w3 refused (out of memory)                  */
+#define MM_EQUOTA (-4)           /* exit code of a task killed because its quota or the memory ran out                  */
+#define MM_TAG_FAULT ((int)0xF200)  /* kernel -> memory server notification: page faults are waiting (SYS_NEXTFAULT)    */
 
 /* ---- process server (os/user/pm.c; docs/PM.md) --------------------------------------------------------
  * Requests are calls with tag = operation and w1 = address of a pm_req_t in the caller's memory; reply tag = status
@@ -130,6 +148,15 @@ int ysd_pm_wait(int tid, int *code);
 int ysd_pm_kill(int tid);
 int ysd_pm_list(unsigned slot, pm_ent_t *ent);
 int ysd_pm_shutdown(int code);
+int ysd_setpager(void);                                                            /* become the memory server (F_MEM) */
+int ysd_nextfault(unsigned *serial, unsigned *addr, unsigned *cause, unsigned *tag);   /* tid / 0 none */
+int ysd_mapnew(int tid, unsigned serial, unsigned vpage);
+int ysd_resume(int tid, unsigned serial, int code);
+int ysd_meminfo(int tid, unsigned *a, unsigned *b, unsigned *c);                    /* tid 0: free, total, reserved; else frames, heap pages, serial */
+/* memory server client (lib/os_mm.c) */
+int ysd_mm_info(unsigned *freef, unsigned *total, unsigned *reserved);
+int ysd_mm_usage(int tid, unsigned *frames, unsigned *quota, unsigned *served);
+int ysd_mm_stats(unsigned *served, unsigned *denied, unsigned *refused);
 int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag);       /* new task from a YXE image in memory -> tid / <0 */
 int ysd_putdata(int to_tid, unsigned remote, const void *local, unsigned len);     /* local -> memory of a task blocked in a call to us */
 int ysd_getdata(int from_tid, unsigned remote, void *local, unsigned len);         /* memory of that task -> local */

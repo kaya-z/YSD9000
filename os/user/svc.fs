@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Memory server protocol constants.
 \   0.1.0  2026-10-04  Process server protocol constants.
 \   0.1.0  2026-10-03  File system protocol constants.
 \ ============================================================
@@ -26,3 +27,6 @@
 4 CONSTANT PM_KILL
 5 CONSTANT PM_LIST        \ arg = slot, buf = 20-byte entry -> 0 filled, 1 empty slot, 2 past the end
 6 CONSTANT PM_SHUTDOWN
+\ memory server (os/user/mm.c): tag = operation, w1 = argument; reply tag = status, w1..w3 = results
+1 CONSTANT MM_INFO        \ -> free frames, total frames, reserved frames
+2 CONSTANT MM_USAGE       \ w1 = tid -> frames held, quota (pages), pages served

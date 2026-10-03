@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Starts the memory server first.
 \   0.1.0  2026-10-04  Starts the process server; the shell has no SPAWN right.
 \   0.1.0  2026-10-03  Status lines through the console.
 \   0.1.0  2026-10-03  Starts the sdrv and fs servers.
@@ -15,10 +16,13 @@ include conclient.fs
 : svc-wait ( svc -- tid )  begin dup getsvc ?dup 0= while 2 sleep repeat nip ;
 : main
     ['] debug-emit 'emit !  10 base !
+    14 F_SPAWN F_MEM or  P_SERVER  spawn dup 0< abort" init: cannot start mm"   \ memory server (program 14): first, so every later task gets a lazy heap
+    drop
     1  F_IO F_IRQ or  P_SERVER  spawn dup 0< abort" init: cannot start console"
     drop
     SVC_CONSOLE svc-wait drop
     ['] shell-emit 'emit !                        \ from here on init talks to the console (the UART), not the debug port
+    ."   [ ok ] memory server (pager)" cr
     ."   [ ok ] console server" cr
     9  F_IO  P_SERVER  spawn dup 0< abort" init: cannot start sdrv"      \ SD card block driver (program 9)
     drop

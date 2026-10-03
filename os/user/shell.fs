@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  free command.
 \   0.1.0  2026-10-04  run/kill/ps/shutdown through the process server.
 \   0.1.0  2026-10-03  Console client moved to conclient.fs; new banner.
 \   0.1.0  2026-10-03  ls, cat, run from the SD card; ps shows (sd).
@@ -59,6 +60,26 @@ VARIABLE fs-tid  VARIABLE fr1  VARIABLE fr2  VARIABLE fr3  VARIABLE li
     while  dup >r  0 do fdata i + c@ emit loop  r> li +!
     repeat
     0< if ." cannot read" cr then ;
+\ ---- memory server client ----------------------------------------------------------------------
+VARIABLE mm-tid  VARIABLE cur
+: mm-call ( op arg -- status tag w1 w2 w3 )
+    mm-tid @ 0= if begin SVC_MM getsvc dup mm-tid ! until then
+    0 0 mm-tid @ call ;
+: kb ( pages -- )  4 * . ." KB" ;
+: mm-row ( slot -- )
+    cur !
+    cur @ pment 0 pm-req!  PM_LIST pm-call 0= if
+        MM_USAGE cur @ mm-call  fr3 ! fr2 ! fr1 !  0= swap 0< 0= and if
+            cur @ . space fr1 @ kb space fr2 @ . space fr3 @ . space
+            12 0 do pment 8 + i + c@ ?dup if emit else leave then loop cr
+        then
+    then ;
+: free ( -- )                   \ memory: system totals and what each task holds
+    MM_INFO 0 mm-call  fr3 ! fr2 ! fr1 !  0<> swap 0< or if ." no memory server" cr exit then
+    ." memory: " fr2 @ kb ."  total, " fr1 @ kb ."  free, " fr3 @ kb ."  reserved" cr
+    ." tid frames quota served program" cr
+    16 1 do i mm-row loop ;
+
 \ ---- commands -------------------------------------------------------------------------------
 \ ---- process server client (the pm server decides names, privileges and who may be killed) -----------
 8 BYTES pmreq                   \ pm_req_t: name arg buf tid
@@ -81,7 +102,7 @@ VARIABLE pm-tid  VARIABLE pr1
     else drop then ;
 : .state   ( s -- )
     case 1 of ." ready" endof 2 of ." run  " endof 3 of ." send " endof 4 of ." recv " endof
-         5 of ." reply" endof 6 of ." sleep" endof 7 of ." dead " endof
+         5 of ." reply" endof 6 of ." sleep" endof 7 of ." dead " endof 8 of ." fault" endof
          dup . endcase ;
 : ps-row   ( slot -- )
     pment 0 pm-req!  PM_LIST pm-call 0= if
@@ -92,7 +113,7 @@ VARIABLE pm-tid  VARIABLE pr1
 : uptime   ticks drop . ." ticks (100 Hz)" cr ;
 : shutdown  0 0 0 pm-req!  PM_SHUTDOWN pm-call drop ;
 : help
-    ." commands: ps  progs  run <prog|/path>  ls [/path]  cat <path>  uptime  kill  words  shutdown" cr
+    ." commands: ps  progs  run <prog|/path>  ls [/path]  cat <path>  free  uptime  kill  words  shutdown" cr
     ." plus standard Forth: 1 2 + .   : sq dup * ;   5 sq .   see 'words'" cr ;
 : kill     ( tid -- )          \ only applications started through the process server
     0 0 rot pm-req!  PM_KILL pm-call

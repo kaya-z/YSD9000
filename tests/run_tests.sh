@@ -11,6 +11,7 @@
 #   0.1.0  2026-10-03  Line-rate UART receive tests.
 #   0.1.0  2026-10-03  Boot banner checks.
 #   0.1.0  2026-10-04  Process server tests.
+#   0.1.0  2026-10-04  Memory server tests.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -247,6 +248,23 @@ for mode in dos romfs; do
     echo "$out" | grep -q "no such program (try: progs, ls /bin)" && ok "$mode: shell run reports an unknown program" || bad "$mode: unknown program" "$out"
     echo "$out" | grep -q "^[0-9]*  [a-z]* *[0-9]*  [0-9]*  pm$" && echo "$out" | grep -q "console$" && ok "$mode: ps lists names and parents from the process server" || bad "$mode: ps rows" "$out"
 done
+
+echo "== memory server (mm): demand paging, quotas, statistics"
+cat > $B/mm_in.txt <<'EOT'
+free
+run mmtest
+free
+shutdown
+EOT
+for mode in dos romfs; do
+    if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    echo "$out" | grep -q "mmtest: PASS" && ok "$mode: mmtest (lazy heap, zero fill, quota kill, frames returned, kernel prefault, privileges)" || bad "$mode: mmtest" "$out"
+    echo "$out" | grep -q "^memory: 512 KB total, [0-9]* KB free, [0-9]* KB reserved" && echo "$out" | grep -q " mm$" && ok "$mode: free shows the system totals and per-task usage" || bad "$mode: free" "$out"
+    echo "$out" | grep -q "\[ ok \] memory server (pager)" && ok "$mode: boot status line for the memory server" || bad "$mode: mm status line" "$out"
+done
+out=$(bin/ysd-sim -q -I A5 -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
+echo "$out" | grep -q "mmtest: PASS" && ok "dos: memory server with -I A5" || bad "dos: mmtest -I A5" "$out"
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

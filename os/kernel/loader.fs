@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  HEAPLO at spawn/exec; prefault in GETDATA/PUTDATA.
 \   0.1.0  2026-10-03  SYS_EXEC, cross-address-space copy (SYS_GETDATA/PUTDATA).
 \   0.1.0  2026-10-03  Program archive location from prog_ppn.
 \ ============================================================
@@ -87,7 +88,7 @@ VARIABLE cp-off
     r> ld-tcb @ TCB_FLAGS + !
     r> ld-tcb @ >prio !
     map-text map-data copy-data map-stack
-    h-dvma @ h-dmem @ + $FFF + -4096 and ld-tcb @ TCB_BRK + !
+    h-dvma @ h-dmem @ + $FFF + -4096 and dup ld-tcb @ TCB_BRK + !  ld-tcb @ TCB_HEAPLO + !
     map-io
     h-entry @ USTACK_TOP ld-tcb @ init-frame
     ld-tcb @ enq
@@ -139,6 +140,7 @@ VARIABLE ur-t  VARIABLE ur-need  VARIABLE ur-ok
 : sys-getdata ( -- )       \ r1 = peer tid, r2 = peer address, r3 = my address, r4 = bytes: peer memory -> mine
     me 1 reg@ peer-waiting? ?dup 0= if E_PERM ret! exit then          ( ptcb )
     >r
+    r@ me 2 reg@ me 4 reg@ prefault   me me 3 reg@ me 4 reg@ prefault   me hal-load-umap
     r@ me 2 reg@  me 4 reg@  PE_V   urange-ok?
     me me 3 reg@  me 4 reg@  PE_RW  urange-ok?  and 0= if r> drop E_INVAL ret! exit then
     r> me 2 reg@  me me 3 reg@  me 4 reg@  xcopy
@@ -146,6 +148,7 @@ VARIABLE ur-t  VARIABLE ur-need  VARIABLE ur-ok
 : sys-putdata ( -- )       \ same registers: my memory -> peer memory (the peer's pages must be writable)
     me 1 reg@ peer-waiting? ?dup 0= if E_PERM ret! exit then
     >r
+    r@ me 2 reg@ me 4 reg@ prefault   me me 3 reg@ me 4 reg@ prefault   me hal-load-umap
     me me 3 reg@  me 4 reg@  PE_V   urange-ok?
     r@ me 2 reg@  me 4 reg@  PE_RW  urange-ok?  and 0= if r> drop E_INVAL ret! exit then
     me me 3 reg@  r> me 2 reg@  me 4 reg@  xcopy
@@ -195,7 +198,7 @@ VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
     me ex-buf @ 16 +  ld-tcb @ h-tvma @  h-tsize @  xcopy
     h-dfile @ if  me ex-buf @ 16 + h-tsize @ +  ld-tcb @ h-dvma @  h-dfile @  xcopy  then
     map-stack
-    h-dvma @ h-dmem @ + $FFF + -4096 and ld-tcb @ TCB_BRK + !
+    h-dvma @ h-dmem @ + $FFF + -4096 and dup ld-tcb @ TCB_BRK + !  ld-tcb @ TCB_HEAPLO + !
     map-io
     h-entry @ USTACK_TOP ld-tcb @ init-frame
     ld-tcb @ enq

@@ -6,6 +6,7 @@
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  ysd_exec, ysd_putdata, ysd_getdata.
  *   0.1.0  2026-10-04  ysd_setpm, ysd_reap, ysd_kill, ysd_shutdown.
+ *   0.1.0  2026-10-04  ysd_setpager, ysd_nextfault, ysd_mapnew, ysd_resume, ysd_meminfo.
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -119,6 +120,42 @@ int ysd_shutdown(int code)
     ysd_msg_t m;
     m.tag = m.w1 = m.w2 = m.w3 = 0;
     return _ipc(SYS_SHUTDOWN, code, &m);
+}
+int ysd_setpager(void)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_SETPAGER, 0, &m);
+}
+int ysd_nextfault(unsigned *serial, unsigned *addr, unsigned *cause, unsigned *tag)
+{
+    ysd_msg_t m;
+    int tid;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    tid = _ipc(SYS_NEXTFAULT, 0, &m);
+    if (tid > 0) { *serial = (unsigned)m.tag; *addr = (unsigned)m.w1; *cause = (unsigned)m.w2; *tag = (unsigned)m.w3; }
+    return tid;
+}
+int ysd_mapnew(int tid, unsigned serial, unsigned vpage)
+{
+    ysd_msg_t m;
+    m.tag = (int)serial; m.w1 = (int)vpage; m.w2 = m.w3 = 0;
+    return _ipc(SYS_MAPNEW, tid, &m);
+}
+int ysd_resume(int tid, unsigned serial, int code)
+{
+    ysd_msg_t m;
+    m.tag = (int)serial; m.w1 = code; m.w2 = m.w3 = 0;
+    return _ipc(SYS_RESUME, tid, &m);
+}
+int ysd_meminfo(int tid, unsigned *a, unsigned *b, unsigned *c)
+{
+    ysd_msg_t m;
+    int r;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    r = _ipc(SYS_MEMINFO, tid, &m);
+    if (r >= 0) { *a = (unsigned)r; *b = (unsigned)m.tag; *c = (unsigned)m.w1; return 0; }
+    return r;
 }
 int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag)
 {

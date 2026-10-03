@@ -52,6 +52,11 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | 22 | PUTDATA | r1=相手 tid, r2=相手のアドレス, r3=自分のアドレス, r4=長さ | 自分のメモリを、自分への CALL で待っている相手へコピー | – |
 | 23 | GETDATA | 同上 | 待っている相手のメモリを自分へコピー | – |
 | 24 | SETPM | – | 呼び出し側をプロセスサーバとして登録(終了通知を受ける) | F_SPAWN |
+| 26 | SETPAGER | – | 呼び出し側をページャ(メモリサーバ)として登録 | F_MEM |
+| 27 | NEXTFAULT | – | ページフォルトの記録を 1 件取り出す(ページャのみ) | – |
+| 28 | MAPNEW | r1=tid, r2=通し番号, r3=ページ | 止まっているタスクのヒープにゼロ埋めのフレームを入れる | F_MEM |
+| 29 | RESUME | r1=tid, r2=通し番号, r3=コード | 命令を再実行(0)または終了(0 以外) | F_MEM |
+| 30 | MEMINFO | r1=tid(0=システム) | フレームの統計 | – |
 | 25 | REAP | – | 終了記録を 1 件取り出す(tid、終了コード、タグ)。プロセスサーバだけ | – |
 
 エラー値: E_NOTASK −1(存在しない tid/id)、E_DEAD −2(相手が死んでいる)、E_PERM −3、E_NOMEM −4、E_INVAL −5(未定義番号など)。
@@ -87,6 +92,7 @@ YSD9000_poc boot ROM
   boot mode : DOS  (OS and programs loaded from the SD card)
   memory    : 512 KB RAM, 324 KB free
 
+  [ ok ] memory server (pager)
   [ ok ] console server
   [ ok ] SD card block driver
   [ ok ] file system server (YFS)
@@ -105,7 +111,7 @@ YMK shell  --  Forth in user mode.  Type 'help' for the commands.
 カーネル(`boot.s` → Forth 変数 `boot_mode`/`kbase_ppn`/`kframes`/`prog_ppn`/`prog_frames`)は、受け取った値で KMAP(論理 0000-7FFF)を作り、カーネルとプログラムのフレームをフリープールから除外し、ローダ(`loader.fs`)はプログラムアーカイブの場所として `prog_ppn` を使う。以降は ROMFS モードと同じ: HAL init → kernel 初期化 → init(prog 0)→ console(prog 1)→ shell(prog 2)。
 
 **DOS モードの RAM 配置**(既定): カーネル = フレーム 00-04(物理 00000-04FFF)、プログラムアーカイブ = フレーム 40-70(物理 40000-)、残りがユーザのデータ/スタック用のフリープール。ブート時間は、SD からの読込み(約 270 セクタ)で約 680 万クロック(4 MHz で約 1.7 秒)。
-**サーバ**: console(UART)、sdrv(SD ブロック)、fs(YFS)、**pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)**。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
+**サーバ**: **mm(メモリサーバ。遅延ヒープのページャ、割当上限、`free`。`docs/MM.md`)**、console(UART)、sdrv(SD ブロック)、fs(YFS)、pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
 **SD カードの扱い(実行時)**: ブート後は、`sdrv`(ブロックドライバ)と `fs`(YFS ファイルシステムサーバ)が SD カードを読み、**カード上のアプリケーションを `run` で起動できる**(`docs/FS.md`。アプリをカードに入れる手順もここ)。DOS モードのカードには、OS・プログラムアーカイブの後ろに YFS ボリュームを置く(ブートブロックの +64 に位置を記録)。ROMFS モードでも、データカード(YFS が LBA 0)があれば同じように使える。
 **制限**: ① YSD8003 は読出し専用(RTL に書込み機能が無い)② カーネルは 28 KB まで③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)。
 
@@ -140,3 +146,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-03 | UART 受信の高速経路・受信リング・カーネル割込み許可(行単位の入力が落ちる不具合の修正)|
 | 0.1.0 | 2026-10-03 | 起動メッセージ(ロゴ、バージョン、モード、メモリ、サーバ状況)を整備 |
 | 0.1.0 | 2026-10-04 | プロセスサーバ pm、SYS_SETPM/SYS_REAP、DOS モードのアーカイブ位置 0x40 |
+| 0.1.0 | 2026-10-04 | メモリサーバ mm、SYS_SETPAGER〜SYS_MEMINFO、起動メッセージに追加 |

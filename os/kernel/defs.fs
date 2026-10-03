@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Pager constants (F_MEM, S_FAULT, TCB_HEAPLO/SERIAL, SYS_SETPAGER..MEMINFO, SVC_MM).
 \   0.1.0  2026-10-04  SYS_SETPM/SYS_REAP, SVC_PM.
 \   0.1.0  2026-10-03  NTASKS 16, SYS_EXEC/PUTDATA/GETDATA, SVC_BLOCK/SVC_FS.
 \   0.1.0  2026-10-03  Boot parameter variables replace ROM_PAGE0.
@@ -38,6 +39,9 @@
 94  CONSTANT TCB_PC           \ (= TCB_CTX + 30)
 96  CONSTANT TCB_PSW          \ (= TCB_CTX + 32)
 
+98  CONSTANT TCB_HEAPLO        \ start of the heap (the initial break); faults in [HEAPLO, BRK) go to the pager
+100 CONSTANT TCB_SERIAL        \ unique number of this incarnation of the slot (tids are reused)
+
 \ task states
 0 CONSTANT S_FREE
 1 CONSTANT S_READY
@@ -47,12 +51,14 @@
 5 CONSTANT S_REPLY        \ blocked waiting for a reply
 6 CONSTANT S_SLEEP
 7 CONSTANT S_DEAD
+8 CONSTANT S_FAULT        \ blocked on a page fault that the pager (memory server) is handling
 
 \ task flags (privileges)
 1 CONSTANT F_IO           \ may map the I/O page
 2 CONSTANT F_SPAWN        \ may create tasks
 4 CONSTANT F_IRQ          \ may attach to interrupts
 8 CONSTANT F_EXEC         \ data pages are executable (resident compilers)
+16 CONSTANT F_MEM         \ the memory manager: may serve page faults and allocate frames for other tasks; its own heap is never lazy
 
 \ ---- system calls (TRAP #0; r0 = number, r1 = peer, r2..r5 = message) ---------
  0 CONSTANT SYS_SEND
@@ -80,7 +86,12 @@
 22 CONSTANT SYS_PUTDATA       \ copy into / out of the memory of a task that is blocked in a CALL to us
 23 CONSTANT SYS_GETDATA
 24 CONSTANT SYS_SETPM          \ register the caller as the process server: it gets exit notifications
-25 CONSTANT SYS_REAP          \ process server: fetch the next exit record (tid, exit code, program tag)
+25 CONSTANT SYS_REAP
+26 CONSTANT SYS_SETPAGER       \ register the caller (F_MEM) as the pager: it receives the page faults of the lazy heaps
+27 CONSTANT SYS_NEXTFAULT      \ pager: fetch the next fault record (tid, serial, address, cause, program tag)
+28 CONSTANT SYS_MAPNEW         \ pager: give the faulting task a zeroed frame for a heap page
+29 CONSTANT SYS_RESUME         \ pager: retry the faulted instruction (code 0) or kill the task with that code
+30 CONSTANT SYS_MEMINFO        \ frame statistics (system or one task)          \ process server: fetch the next exit record (tid, exit code, program tag)
 
 \ errors
 -1 CONSTANT E_NOTASK
@@ -138,3 +149,4 @@ $F000 CONSTANT USTACK_TOP    \ top of the user stack (pages D,E)
 2 CONSTANT SVC_BLOCK
 3 CONSTANT SVC_FS
 4 CONSTANT SVC_PM
+5 CONSTANT SVC_MM

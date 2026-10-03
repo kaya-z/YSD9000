@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  TAG_FAULT notification (take-irq bit 2).
 \   0.1.0  2026-10-04  TAG_EXIT notification (take-irq bit 1).
 \   0.1.0  2026-10-03  irq-dev no longer masks the line.
 \ ============================================================
@@ -12,6 +13,7 @@
 \    r0 = syscall number / (on return) status or sender,  r1 = peer
 \ ===========================================================================
 $F000 CONSTANT TAG_IRQ                   \ notification tag: TAG_IRQ + irq number
+$F200 CONSTANT TAG_FAULT                 \ notification to the pager: page faults are waiting (see SYS_NEXTFAULT)
 $F100 CONSTANT TAG_EXIT                  \ notification to the process server: a task exited (see SYS_REAP)
 
 VARIABLE tw
@@ -86,6 +88,11 @@ VARIABLE sq-dest
     dup 2 and if                                          \ bit 1: a process exited (only the process server has it)
         2 - me TCB_IRQP + !
         HW_TID me 0 reg!  TAG_EXIT me 2 reg!  0 me 3 reg!  0 me 4 reg!  0 me 5 reg!
+        true exit
+    then
+    dup 4 and if                                          \ bit 2: page faults for the pager
+        4 - me TCB_IRQP + !
+        HW_TID me 0 reg!  TAG_FAULT me 2 reg!  0 me 3 reg!  0 me 4 reg!  0 me 5 reg!
         true exit
     then
     drop  0 me TCB_IRQP + !
