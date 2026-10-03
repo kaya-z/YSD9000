@@ -35,8 +35,11 @@
 ## ysd-sim — シミュレータ
 `ysd-sim [opts] image.hex` — CPU + MMU + YSD8001/8002/8004(`ref/` の RTL と同一の振る舞い)をクロック精度(命令ごとの `2×バスサイクル+E`)で実行。
 主なオプション: `-q` 統計なし、`-c N` 打切り、`-t/-T` トレース、`-b ADDR` ブレーク、`-r` レジスタ、`-i FILE` UART 入力、`-P CLK` 受信文字間隔、
-`-L ADDR:FILE` 物理 ROM 読込、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
+`-L ADDR:FILE` 物理 ROM 読込、`-F` UART 入力のテストベンチ側フロー制御(`RX_READY=0` を待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
 終了時に総クロック・命令数・カーネルモード占有率・Dhrystone 結果(YSD8002 `SW_START/STOP/SW_RUNS/SCORE`)を stderr へ。シミュレータ制御ポート FFF00(終了)/FFF02(デバッグ文字)。
+
+### サイクルモデルと性能値の位置づけ
+シミュレータのクロック数は `ISA.md` §9 の**見積りサイクル表**に基づく(RTL とのサイクル一致は保証しない)。Dhrystones/s や DMIPS も見積りモデル上の値で、RTL 実測値ではない。検証は完走 + 論理結果の一致で行う。
 
 ### Dhrystone の測り方
 `bench/dhrystone.c` はタイマ SW レジスタ(`SW_RUNS` に回数、`TCR` の `SW_START`/`SW_STOP`)で計測区間を指定し、シミュレータが `Dhrystones/s` と DMIPS(÷1757)を出力します。OS 上では `-DOS_USER` で `ysd_cycles()`(CYCLO/CYCHI SR)を使用。
@@ -81,3 +84,4 @@ O2 パス / float(ソフト浮動小数)/ long long / 構造体値渡し / ビ�
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-03 | 初版(全機能実装時点。ソース先頭ヘッダ・`-V` 導入) |
+| 0.1.0 | 2026-10-03 | sim_impl_policy 監査対応(FPGA_MAPPING.md): シミュレータの -F/-I オプション、サイクルモデルの位置づけ |

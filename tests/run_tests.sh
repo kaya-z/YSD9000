@@ -5,6 +5,7 @@
 # Date    : 2026-10-03
 # History :
 #   0.1.0  2026-10-03  Initial release.
+#   0.1.0  2026-10-03  Added overrun, power-on-fill tests; OS input uses -F -R.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -35,6 +36,13 @@ bin/ysd-as -o build/enc.o tests/asm/enc.s && bin/ysd-objdump build/enc.o | sed -
 cmp -s build/enc.out tests/asm/enc.expected && ok "assembler encodings" || bad "assembler encodings" "$(diff build/enc.out tests/asm/enc.expected | head)"
 out=$(sh tests/link/run.sh 2>&1); [ "$out" = "link test OK" ] && ok "linker (objects, archive, COMMON, weak)" || bad "linker" "$out"
 
+out=$(B=build/rxo; mkdir -p $B; printf 'AB' > $B/ab.txt; bin/ysd-as -o $B/rx.o tests/asm/rx_overrun.s && bin/ysd-ld -T os/ld/bare.ld -o $B/rx $B/rx.o build/lib/crt0_bare.o && $SIM -P 4167 -i $B/ab.txt $B/rx.hex 2>&1)
+[ "$out" = "A" ] && ok "UART RX overrun drops the late character (RTL rx_accept rule)" || bad "UART RX overrun" "$out"
+out=$($SIM -F -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1)
+[ "$out" = "AB" ] && ok "UART RX with testbench flow control (-F) is lossless" || bad "UART RX -F" "$out"
+out=$(bin/ysd-sim -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1 | grep -c 'RX overruns.*: 1')
+[ "$out" = "1" ] && ok "simulator reports the overrun count" || bad "overrun report" "$out"
+
 echo "== C compiler (-O0 / -O1 / -O2 pipeline)"
 for lvl in 0 1 2; do
     B=build/o$lvl
@@ -52,6 +60,12 @@ out=$(B=build/mixed; mkdir -p $B; bin/ysd-cc -c -I lib/include tests/mixed/m_mai
 
 out=$(B=build/kc; mkdir -p $B; bin/ysd-cc -c -O1 tests/kc/kc.c -o $B/kc.o && bin/ysd-ld -T tests/kc/kc.ld -o $B/kc -m $B/kc.map $B/kc.o && $SIM -c 30000000 $B/kc.hex 2>&1)
 [ "$out" = "PASS" ] && ok "freestanding kernel written only in C (MMU, user mode, traps, IRQ preemption, faults)" || bad "C-only kernel" "$out"
+echo "== power-on state independence (-I: RAM, registers and page maps start non-zero)"
+for pat in A5 5A FF; do
+    out=$($SIM -I $pat -R 600000 -c 9000000 -i build/q.txt build/isa_test.hex 2>&1); [ "$out" = "PASS" ] && ok "isa_test with -I $pat" || bad "isa_test -I $pat" "$out"
+    out=$($SIM -I $pat -c 30000000 build/kc/kc.hex 2>&1); [ "$out" = "PASS" ] && ok "C-only kernel with -I $pat" || bad "kc -I $pat" "$out"
+    out=$($SIM -I $pat -c 200000000 build/o1/t_struct.hex 2>&1); [ "$out" = "PASS" ] && ok "t_struct with -I $pat" || bad "t_struct -I $pat" "$out"
+done
 echo "== Dhrystone 2.1 (bare metal)"
 make -s build/dhrystone.hex >/dev/null 2>&1
 out=$($SIM -c 300000000 build/dhrystone.hex 2>&1); rc=$?
@@ -88,7 +102,7 @@ run sieve
 run ipcdrv
 shutdown
 EOT
-out=$(bin/ysd-sim -q -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -q -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
 chk() { echo "$out" | grep -q "$2" && ok "os: $1" || bad "os: $1" "$out"; }
 chk "kernel boots, shell runs Forth" "^3  ok"
 chk "user-defined words (compile in user mode)" "^25  ok"
@@ -98,6 +112,10 @@ chk "C program in user mode via console server IPC" "Hello from a C program in u
 chk "C program: malloc/sbrk + compute (sieve)" "sieve: 1899 primes"
 chk "IPC stress (server + 2 clients, preemption)" "SRV: done after 301 requests"
 
+for pat in A5 5A; do
+    outf=$(bin/ysd-sim -q -I $pat -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
+    echo "$outf" | grep -q "SRV: done after 301 requests" && echo "$outf" | grep -q "sieve: 1899 primes" && ok "os: boots and runs with -I $pat" || bad "os -I $pat" "$outf"
+done
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

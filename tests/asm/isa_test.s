@@ -4,6 +4,7 @@
 ; Date    : 2026-10-03
 ; History :
 ;   0.1.0  2026-10-03  Initial release.
+;   0.1.0  2026-10-03  Initialise test variables (RAM is undefined at power-on).
 ; ============================================================
 ; ISA self-test.  Prints "PASS" and exits 0, or "FAIL <n>" and exits n.
 ; r14 holds the current test number.
@@ -59,6 +60,11 @@ faultcnt: .word 0
         .text
         .global _start
 _start: mov   sp, #0xC000
+        clr   r0                        ; RAM contents are undefined at power-on: initialise the test variables
+        mov   [counter], r0
+        mov   [irqcnt], r0
+        mov   [rxbyte], r0
+        mov   [faultcnt], r0
 
 ; ---- 1. ALU + flags
         TEST  1

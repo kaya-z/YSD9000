@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  Clear the shared page (RAM is undefined at power-on).
  * ============================================================ */
 /* A complete preemptive protected-mode kernel written ONLY in C (+ a few asm() stubs inside the same file).
  * Freestanding: no libc, no crt0, no separate .s file -- the vector table, reset code, trap/IRQ entry stubs,
@@ -199,6 +200,7 @@ void kmain(void)
     mapw(16 + 13, PE_RW | 0x20);                                 /* shared page */
     mapw(16 + 15, PE_RW | 0xFF);                                 /* I/O */
     __asm__ volatile ("mtsr mmuctl, %0" :: "r"(1));
+    for (i = 0; i < (int)(sizeof(shared_t) / 2); i++) ((volatile u16 *)0xD000)[i] = 0;   /* RAM is undefined at power-on */
 
     new_task(0, task_idle);
     new_task(1, task_counter);

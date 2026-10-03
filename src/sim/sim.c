@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  UART RX overrun (late character dropped), -F testbench flow control, -I power-on fill, V bits reset.
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -68,6 +69,9 @@ static struct {
 } uart = { .stat = 1, .baud = 416 };
 #define TX_CYCLES 4167
 static int rx_pulse;
+static uint64_t rx_overruns;            /* characters dropped because RX_READY was still set (YSD8001 overrun rule) */
+static int opt_rx_flow;                /* -F : testbench holds the next character until RX_READY=0 (no overrun) */
+static int opt_fill = -1;              /* -I B : fill RAM, registers and page maps with byte B at power-on */
 
 /* YSD8002 timer */
 static struct {
@@ -100,14 +104,21 @@ static void dev_tick(void)
 {
     uint32_t cyc32 = (uint32_t)cycles;
     if (uart.tx_busy && cycles >= uart.tx_done) { uart.tx_busy = 0; uart.stat |= 1; }
-    /* RX arrival (paced at one 8N1 frame per 4167 clocks) */
+    /* RX arrival: the testbench drives one frame every opt_rx_pace clocks (rx_valid_i pulse).  YSD8001 rule (ref RTL
+     * rx_accept = rx_valid & ~RX_READY): a character arriving while RX_READY is still set is DROPPED (first one wins).
+     * With -F the testbench itself waits for RX_READY=0 before driving the next frame (lossless scripted input). */
     static unsigned poll_div;
-    if (!(uart.stat & 2) && cycles >= uart.next_rx && (++poll_div & 0x3F) == 0) {
+    if (cycles >= uart.next_rx && (++poll_div & 0x3F) == 0 && !(opt_rx_flow && (uart.stat & 2))) {
         int c = host_getc();
         if (c >= 0) {
-            uart.rx_buf = c; uart.stat |= 2; rx_pulse = 1;
-            if (opt_uart_trace) fprintf(stderr, "[uart %llu: rx accept %02X]\n", (unsigned long long)cycles, c);
             uart.next_rx = cycles + opt_rx_pace;
+            if (uart.stat & 2) {
+                rx_overruns++;
+                if (opt_uart_trace) fprintf(stderr, "[uart %llu: RX OVERRUN, dropped %02X]\n", (unsigned long long)cycles, c);
+            } else {
+                uart.rx_buf = c; uart.stat |= 2; rx_pulse = 1;
+                if (opt_uart_trace) fprintf(stderr, "[uart %llu: rx accept %02X]\n", (unsigned long long)cycles, c);
+            }
         }
     }
     if (tmr.armed && tmr.timer_en && tmr.irq_en && cyc32 >= tmr.cnt) { tmr.armed = 0; tmr.irq_req = 1; }
@@ -812,6 +823,7 @@ static void report(void)
     fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
             (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
             secs > 0 ? insns / secs / 1e6 : 0.0);
+    if (rx_overruns) fprintf(stderr, "--- UART RX overruns (characters dropped while RX_READY was set): %llu\n", (unsigned long long)rx_overruns);
     if (kcycles) fprintf(stderr, "--- kernel mode: %llu clocks (%.1f%%), %llu instructions\n", (unsigned long long)kcycles, 100.0 * kcycles / cycles, (unsigned long long)kinsns);
     if (tmr.score && (tmr.sw_runs || opt_dhry_runs)) {
         double runs = opt_dhry_runs ? (double)opt_dhry_runs : (double)tmr.sw_runs;
@@ -873,6 +885,8 @@ static void usage(void)
         "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0x80000:rom.bin)\n"
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
+        "  -F          lossless UART input: wait for RX_READY=0 before each frame (default: overrun drops the character, as the RTL)\n"
+        "  -I BYTE     power-on fill (hex byte) for RAM, registers and page maps instead of zero (finds reliance on reset state)\n"
         "  -q          no statistics\n");
 }
 
@@ -893,6 +907,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-X") && i + 1 < argc) opt_pwatch = (int)strtol(argv[++i], NULL, 16);
         else if (!strcmp(a, "-W") && i + 1 < argc) opt_watch = (int)strtol(argv[++i], NULL, 16);
         else if (!strcmp(a, "-q")) opt_quiet = 1;
+        else if (!strcmp(a, "-F")) opt_rx_flow = 1;
+        else if (!strcmp(a, "-I") && i + 1 < argc) opt_fill = (int)strtol(argv[++i], NULL, 16) & 0xFF;
         else if (!strcmp(a, "-p")) opt_prof = 1;
         else if (!strcmp(a, "-pk")) { opt_prof = 1; opt_prof_user = 2; }
         else if (!strcmp(a, "-pu")) { opt_prof = 1; opt_prof_user = 1; }
@@ -907,7 +923,12 @@ int main(int argc, char **argv)
         else hex = a;
     }
     if (!hex) { usage(); return 2; }
-    memset(mem, 0, sizeof mem);
+    memset(mem, opt_fill < 0 ? 0 : opt_fill, sizeof mem);
+    if (opt_fill >= 0) {                                   /* power-on state is undefined in hardware (ISA.md section 6.1) */
+        uint16_t pat = (uint16_t)(opt_fill * 0x0101);
+        for (int i = 0; i < 16; i++) { r[i] = pat; kmap[i] = umap[i] = pat & (PE_W | PE_X | PE_PPN); }   /* reset clears only the V bits of the page maps */
+        sp_bank[0] = sp_bank[1] = pat; faddr = fcause = pat; cychi_lat = pat;
+    }
     load_hex(hex);
     for (int k = 0; k < nbins; k++) {                       /* -L 0xADDR:file : raw binary into physical memory */
         char *colon = strchr(bins[k], ':');
