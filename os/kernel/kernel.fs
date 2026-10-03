@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Dispatch of SETPM/REAP.
 \   0.1.0  2026-10-03  Boot banner (logo, version, mode, memory).
 \   0.1.0  2026-10-03  rx_flag check, um_mask.
 \   0.1.0  2026-10-03  Dispatch of the new system calls.
@@ -95,6 +96,8 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_EXEC       of sys-exec      endof
         SYS_PUTDATA    of sys-putdata   endof
         SYS_GETDATA    of sys-getdata   endof
+        SYS_SETPM      of sys-setpm     endof
+        SYS_REAP       of sys-reap      endof
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;

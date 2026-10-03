@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Starts the process server; the shell has no SPAWN right.
 \   0.1.0  2026-10-03  Status lines through the console.
 \   0.1.0  2026-10-03  Starts the sdrv and fs servers.
 \ ============================================================
@@ -25,6 +26,9 @@ include conclient.fs
     10 F_SPAWN P_SERVER spawn dup 0< abort" init: cannot start fs"        \ YFS file system server (program 10)
     drop
     ."   [ ok ] file system server (YFS)" cr
+    12 F_SPAWN F_EXEC or  P_SERVER spawn dup 0< abort" init: cannot start pm"   \ process server (program 12)
+    drop
+    ."   [ ok ] process server" cr
     ."   [ ok ] shell" cr cr
-    2  F_SPAWN F_EXEC or  P_NORMAL  spawn drop      \ the shell (program 2)
+    2  F_EXEC  P_NORMAL  spawn drop                 \ the shell (program 2): no SPAWN/KILL rights, it asks the process server
     0 exit-task ;

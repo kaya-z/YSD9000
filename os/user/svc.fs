@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Process server protocol constants.
 \   0.1.0  2026-10-03  File system protocol constants.
 \ ============================================================
 \ service protocols (shared ABI between servers and clients; the C twin is os/include/ysdos.h)
@@ -18,3 +19,10 @@
 3 CONSTANT FS_READDIR     \ arg = index, the 32-byte entry is stored at buf -> 0, or 1 at the end
 4 CONSTANT FS_EXEC        \ loads and starts the file as a program (arg = priority) -> tid
 5 CONSTANT FS_INFO
+\ process server (os/user/pm.c): tag = operation, w1 = address of the request block pmreq (8 bytes: name arg buf tid)
+1 CONSTANT PM_SPAWN       \ name, arg = priority -> tid
+2 CONSTANT PM_RUN         \ spawn and wait -> exit code in w1 (the reply comes when the program ends)
+3 CONSTANT PM_WAIT
+4 CONSTANT PM_KILL
+5 CONSTANT PM_LIST        \ arg = slot, buf = 20-byte entry -> 0 filled, 1 empty slot, 2 past the end
+6 CONSTANT PM_SHUTDOWN

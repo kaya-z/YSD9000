@@ -4,12 +4,32 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Exit events and SYS_SETPM/SYS_REAP for the process server.
 \   0.1.0  2026-10-03  sbrk limit C000 for the IRQ owner (RX ring page).
 \ ============================================================
 \ ===========================================================================
 \  YMK system calls, task lifecycle, timer
 \ ===========================================================================
 VARIABLE dead-tid
+
+\ ---- exit events for the process server (SYS_SETPM / SYS_REAP) -------------------------------------------
+VARIABLE pm_tcb                           \ the registered process server (0 = none)
+VARIABLE exq_n  VARIABLE exq_h            \ queued records / index of the oldest
+96 BYTES exqbuf                           \ 16 records of 3 words {tid, exit code, program tag}
+: exq-slot ( i -- addr )  6 * exqbuf + ;
+: exq-push ( tid code tag -- )
+    exq_n @ 16 = if 2drop drop exit then                      \ full: the oldest records are kept
+    exq_h @ exq_n @ + 15 and exq-slot >r
+    r@ 4 + !  r@ 2+ !  r> !  1 exq_n +! ;
+: pm-notify ( -- )                        \ records are waiting: wake the server if it sleeps in receive, else leave a pending bit
+    pm_tcb @ >r
+    r@ state@ S_RECV = if
+        r@ TCB_WANT + @ dup ANY = swap HW_TID = or if
+            HW_TID r@ 0 reg!  TAG_EXIT r@ 2 reg!  0 r@ 3 reg!  0 r@ 4 reg!  0 r@ 5 reg!
+            r> enq exit
+        then
+    then
+    r@ TCB_IRQP + @ 2 or  r> TCB_IRQP + ! ;
 
 : release-as ( tcb -- )                  \ give back the private RAM frames of an address space
     16 0 do
@@ -27,7 +47,13 @@ VARIABLE dead-tid
         if  E_DEAD over 0 reg!  enq  else drop then
     loop ;
 
+: post-exit ( tcb code -- )                 \ queue an exit record for the process server and tell it
+    pm_tcb @ 0= if 2drop exit then
+    over pm_tcb @ = if 0 pm_tcb ! 2drop exit then             \ the process server itself died
+    over tid swap  rot TCB_NAME + @  exq-push  pm-notify ;
+
 : kill-task ( tcb code -- )
+    2dup post-exit
     over TCB_EXIT + !                                     ( tcb )
     dup state@ S_READY = if dup unlink-ready then
     dup state@ S_SLEEP = if -1 nsleepers +! then
@@ -77,3 +103,12 @@ VARIABLE sb-new
     sb-new @ me TCB_BRK + !
     me hal-load-umap                         \ the running task keeps its hardware map: refresh it
     sb-old @ ret! ;
+
+: sys-setpm ( -- )                         \ the caller becomes the process server
+    me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then
+    me pm_tcb !  exq_n @ if pm-notify then  0 ret! ;
+: sys-reap ( -- )                          \ r0 = tid of an exited task (0 = none), r2 = exit code, r3 = program tag
+    me pm_tcb @ <> if E_PERM ret! exit then
+    exq_n @ 0= if 0 ret! exit then
+    exq_h @ exq-slot  dup @ ret!  dup 2+ @ me 2 reg!  4 + @ me 3 reg!
+    exq_h @ 1+ 15 and exq_h !  -1 exq_n +! ;

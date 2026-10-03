@@ -10,6 +10,7 @@
 #   0.1.0  2026-10-03  YSD8003 / SD boot / ROMFS fallback tests.
 #   0.1.0  2026-10-03  Line-rate UART receive tests.
 #   0.1.0  2026-10-03  Boot banner checks.
+#   0.1.0  2026-10-04  Process server tests.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -205,7 +206,7 @@ head -c 100 build/uc/sdhello.yxe > $B/trunc.yxe
 bin/ysd-mkdisk -o $B/bad.img -a /bin/trunc=$B/trunc.yxe -a /bin/text=tests/sd/motd.txt -a /bin/sdnop=build/uc/sdnop.yxe
 printf 'run /bin/trunc\nrun /bin/text\nrun /bin/sdnop\nrun /bin/none\nls /bin\nshutdown\n' > $B/bad_in.txt
 out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
-[ "$(echo "$out" | grep -c 'no such program')" = "3" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text / missing executables are rejected; the system keeps running" || bad "bad executables" "$out"
+[ "$(echo "$out" | grep -c 'no such program')" = "1" ] && [ "$(echo "$out" | grep -c 'cannot start program')" = "2" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text executables are rejected by the kernel, a missing one by the process server; the system keeps running" || bad "bad executables" "$out"
 
 echo "== UART receive at the 9600 baud line rate (no testbench flow control): the kernel fast path and the RX ring"
 printf 'help\nps\n1 2 + .\n: sq dup * ;\n5 sq .\n' > $B/rate1.txt
@@ -217,7 +218,7 @@ for mode in romfs dos; do
     if [ $mode = romfs ]; then M="-L 0x80000:build/rom.bin"; R=20000000; else M="-S build/disk.img"; R=30000000; fi
     out=$(lr x $R "$M" $B/rate1.txt)
     rchk $mode "help at line rate" "^commands: ps"
-    rchk $mode "ps at line rate" "^tid state prio program"
+    rchk $mode "ps at line rate" "^tid state prio parent program"
     rchk $mode "Forth definitions at line rate" "^25  ok"
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no UART overrun (typed-ahead lines)" || bad "$mode: overrun" "$out"
     out=$(lr x $R "$M" $B/rate3.txt)
@@ -230,6 +231,22 @@ for mode in romfs dos; do
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun while programs are loaded" || bad "$mode: overrun (programs)" "$out"
 done
 out=$(lr x 20000000 "-I A5 -L 0x80000:build/rom.bin" $B/rate1.txt); rchk romfs "help at line rate with -I A5" "^commands: ps"
+
+echo "== process server (pm): names, policy, wait / exit codes, kill, process list"
+cat > $B/pm_in.txt <<'EOT'
+run sdexit
+run nosuch
+run pmtest
+ps
+shutdown
+EOT
+for mode in dos romfs; do
+    if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    echo "$out" | grep -q "pmtest: PASS" && ok "$mode: pmtest (spawn, run, wait, exit codes, kill, list, errors, policy)" || bad "$mode: pmtest" "$out"
+    echo "$out" | grep -q "no such program (try: progs, ls /bin)" && ok "$mode: shell run reports an unknown program" || bad "$mode: unknown program" "$out"
+    echo "$out" | grep -q "^[0-9]*  [a-z]* *[0-9]*  [0-9]*  pm$" && echo "$out" | grep -q "console$" && ok "$mode: ps lists names and parents from the process server" || bad "$mode: ps rows" "$out"
+done
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

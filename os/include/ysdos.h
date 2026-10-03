@@ -6,6 +6,7 @@
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  SYS_EXEC/PUTDATA/GETDATA, block and file system protocols, fs client API.
  *   0.1.0  2026-10-03  Added SYS_SHUTDOWN (20) to match os/kernel/defs.fs.
+ *   0.1.0  2026-10-04  Process server protocol, SYS_SETPM/SYS_REAP, F_EXEC.
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
@@ -38,15 +39,19 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SYS_EXEC 21
 #define SYS_PUTDATA 22
 #define SYS_GETDATA 23
+#define SYS_SETPM 24
+#define SYS_REAP 25
 
 #define YSD_ANY (-1)
 #define SVC_CONSOLE 0
 #define SVC_TIMER 1
 #define SVC_BLOCK 2
 #define SVC_FS 3
+#define SVC_PM 4
 #define F_IO 1
 #define F_SPAWN 2
 #define F_IRQ 4
+#define F_EXEC 8
 #define P_SERVER 0
 #define P_NORMAL 1
 #define P_LOW 2
@@ -61,6 +66,23 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
  * BLK_INFO: -> reply tag = 0 (card initialised) / <0 (no card), w1/w2 = sector count low/high               */
 #define BLK_READ 1
 #define BLK_INFO 2
+
+/* ---- process server (os/user/pm.c; docs/PM.md) --------------------------------------------------------
+ * Requests are calls with tag = operation and w1 = address of a pm_req_t in the caller's memory; reply tag = status
+ * (>= 0 ok, < 0 error), w1 = result (exit code).  The kernel keeps the mechanisms (create/kill tasks, scheduling);
+ * the server keeps names, policy (privileges of started programs), the process table, wait/exit codes.         */
+#define PM_SPAWN 1               /* name, arg = priority (1 normal, 2 low) -> tid                                */
+#define PM_RUN 2                 /* spawn and wait for the exit: reply (deferred) w1 = exit code                 */
+#define PM_WAIT 3                /* tid of a process started through the server: reply (deferred) w1 = exit code  */
+#define PM_KILL 4                /* tid: only processes started through the server (applications) can be killed  */
+#define PM_LIST 5                /* arg = slot 1..15, buf = pm_ent_t: reply 0 filled, 1 empty slot, 2 past the end */
+#define PM_SHUTDOWN 6            /* arg = exit code                                                              */
+#define PM_ENOENT (-20)          /* no such program                                                              */
+#define PM_ESRCH (-21)           /* no such process                                                              */
+#define PM_EPERM (-22)           /* not allowed (servers cannot be killed through the server)                    */
+#define PM_TAG_EXIT ((int)0xF100)  /* kernel -> process server notification: tasks exited, fetch with SYS_REAP    */
+typedef struct { unsigned name, arg, buf, tid; } pm_req_t;                       /* 8 bytes */
+typedef struct { unsigned tid, state, prio, parent; char name[12]; } pm_ent_t;  /* 20 bytes */
 
 /* ---- file system service (os/user/fs.c, YFS volume on the SD card; docs/FS.md) ------------------------
  * Every request is a call with tag = operation and w1 = address of an fs_req_t in the caller's memory.
@@ -97,6 +119,17 @@ int ysd_progname(int id, char *name9);
 int ysd_findprog(const char *name);                    /* program id by name or -1 */                 /* 8-char name -> NUL terminated; 0 if ok */
 int ysd_ps(int slot, int *state, int *prio, int *prog);
 void *sbrk(int n);
+int ysd_setpm(void);                                                               /* become the process server (F_SPAWN) */
+int ysd_reap(int *code, unsigned *tag);                                            /* next exit record: tid / 0 none */
+int ysd_kill(int tid);
+int ysd_shutdown(int code);
+/* process server client (lib/os_pm.c) */
+int ysd_pm_spawn(const char *name, int prio);                                      /* tid / <0 */
+int ysd_pm_run(const char *name, int *code);                                       /* 0 / <0, exit code of the program */
+int ysd_pm_wait(int tid, int *code);
+int ysd_pm_kill(int tid);
+int ysd_pm_list(unsigned slot, pm_ent_t *ent);
+int ysd_pm_shutdown(int code);
 int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag);       /* new task from a YXE image in memory -> tid / <0 */
 int ysd_putdata(int to_tid, unsigned remote, const void *local, unsigned len);     /* local -> memory of a task blocked in a call to us */
 int ysd_getdata(int from_tid, unsigned remote, void *local, unsigned len);         /* memory of that task -> local */

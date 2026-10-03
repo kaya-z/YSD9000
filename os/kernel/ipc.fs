@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  TAG_EXIT notification (take-irq bit 1).
 \   0.1.0  2026-10-03  irq-dev no longer masks the line.
 \ ============================================================
 \ ===========================================================================
@@ -11,6 +12,7 @@
 \    r0 = syscall number / (on return) status or sender,  r1 = peer
 \ ===========================================================================
 $F000 CONSTANT TAG_IRQ                   \ notification tag: TAG_IRQ + irq number
+$F100 CONSTANT TAG_EXIT                  \ notification to the process server: a task exited (see SYS_REAP)
 
 VARIABLE tw
 VARIABLE td
@@ -79,9 +81,14 @@ VARIABLE sq-dest
     tcb dup state@ S_REPLY =  over TCB_PEER + @ me tid =  and 0= if drop E_PERM ret! exit then
     me over msg-copy  0 over 0 reg!  enq  0 ret! ;
 
-: take-irq ( -- f )                      \ complete a receive with a pending interrupt notification
-    me TCB_IRQP + @ 0= if false exit then
-    0 me TCB_IRQP + !
+: take-irq ( -- f )                      \ complete a receive with a pending notification (interrupt, or exit event)
+    me TCB_IRQP + @ ?dup 0= if false exit then
+    dup 2 and if                                          \ bit 1: a process exited (only the process server has it)
+        2 - me TCB_IRQP + !
+        HW_TID me 0 reg!  TAG_EXIT me 2 reg!  0 me 3 reg!  0 me 4 reg!  0 me 5 reg!
+        true exit
+    then
+    drop  0 me TCB_IRQP + !
     HW_TID me 0 reg!  TAG_IRQ 1+ me 2 reg!  0 me 3 reg!  0 me 4 reg!  0 me 5 reg!
     true ;
 

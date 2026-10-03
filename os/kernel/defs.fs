@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  SYS_SETPM/SYS_REAP, SVC_PM.
 \   0.1.0  2026-10-03  NTASKS 16, SYS_EXEC/PUTDATA/GETDATA, SVC_BLOCK/SVC_FS.
 \   0.1.0  2026-10-03  Boot parameter variables replace ROM_PAGE0.
 \ ============================================================
@@ -78,6 +79,8 @@
 21 CONSTANT SYS_EXEC          \ create a task from a YXE image held in the caller's memory
 22 CONSTANT SYS_PUTDATA       \ copy into / out of the memory of a task that is blocked in a CALL to us
 23 CONSTANT SYS_GETDATA
+24 CONSTANT SYS_SETPM          \ register the caller as the process server: it gets exit notifications
+25 CONSTANT SYS_REAP          \ process server: fetch the next exit record (tid, exit code, program tag)
 
 \ errors
 -1 CONSTANT E_NOTASK
@@ -134,3 +137,4 @@ $F000 CONSTANT USTACK_TOP    \ top of the user stack (pages D,E)
 1 CONSTANT SVC_TIMER
 2 CONSTANT SVC_BLOCK
 3 CONSTANT SVC_FS
+4 CONSTANT SVC_PM

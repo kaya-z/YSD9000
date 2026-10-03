@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  svc_table for 8 services, new-tcb hands out slots round-robin.
 \   0.1.0  2026-10-03  tcbs for 16 tasks.
 \ ============================================================
 \ ===========================================================================
@@ -12,13 +13,14 @@
 2048 BYTES tcbs                       \ NTASKS * TCB_SIZE
 8 BYTES rq_head                       \ ready queues, one per priority class (4)
 8 BYTES rq_tail
+VARIABLE next_slot                     \ where new-tcb starts looking
 VARIABLE ticks
 VARIABLE ready_mask             \ bit p set <=> ready queue p is not empty
 VARIABLE nsleepers              \ number of tasks in S_SLEEP
 16 BYTES prio_of_mask           \ lowest set bit of a 4-bit mask -> priority (99 if none)
 VARIABLE ticks_hi
 VARIABLE irq1_owner
-8 BYTES svc_table                     \ well known services -> tid
+16 BYTES svc_table                    \ well known services -> tid
 
 : tcb     ( tid -- addr )  7 lshift tcbs + ;
 : tid     ( tcb -- tid )   tcbs - 7 rshift ;
@@ -106,20 +108,22 @@ VARIABLE bp
     run ;
 
 \ ---- task slots ---------------------------------------------------------------------
-: new-tcb ( -- tcb | 0 )
+: new-tcb ( -- tcb | 0 )                  \ next free slot after the last one handed out (tids are not reused at once)
     NTASKS 1 do
-        i tcb state@ S_FREE = if
-            i tcb dup TCB_SIZE 2/ 0 wfill
-            i over TCB_TID + !
+        next_slot @ i + 1-  dup NTASKS < 0= if NTASKS 1- - then      ( slot 1..NTASKS-1 )
+        dup tcb state@ S_FREE = if
+            dup 1+ dup NTASKS < 0= if drop 1 then  next_slot !
+            dup tcb dup TCB_SIZE 2/ 0 wfill
+            swap over TCB_TID + !
             unloop exit
-        then
+        then drop
     loop 0 ;
 
 : init-tasks ( -- )
     tcbs NTASKS TCB_SIZE * 2/ 0 wfill
     rq_head 8 0 fill  rq_tail 8 0 fill
-    svc_table 8 0 fill
-    0 ticks !  0 ticks_hi !  0 irq1_owner !  0 cur_tcb !  0 ready_mask !  0 nsleepers !
+    svc_table 16 0 fill
+    1 next_slot !  0 ticks !  0 ticks_hi !  0 irq1_owner !  0 cur_tcb !  0 ready_mask !  0 nsleepers !
     16 1 do  i 1 and if 0 else i 2 and if 1 else i 4 and if 2 else 3 then then then  i prio_of_mask + c!  loop
     99 prio_of_mask c! ;
 

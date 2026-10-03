@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  ysd_exec, ysd_putdata, ysd_getdata.
+ *   0.1.0  2026-10-04  ysd_setpm, ysd_reap, ysd_kill, ysd_shutdown.
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -92,6 +93,33 @@ unsigned long ysd_cycles(void)
     return ((unsigned long)hi << 16) | lo;
 }
 
+int ysd_setpm(void)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_SETPM, 0, &m);
+}
+int ysd_reap(int *code, unsigned *tag)
+{
+    ysd_msg_t m;
+    int tid;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    tid = _ipc(SYS_REAP, 0, &m);
+    if (tid > 0) { *code = m.tag; *tag = (unsigned)m.w1; }
+    return tid;
+}
+int ysd_kill(int tid)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_KILL, tid, &m);
+}
+int ysd_shutdown(int code)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_SHUTDOWN, code, &m);
+}
 int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag)
 {
     ysd_msg_t m;

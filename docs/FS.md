@@ -43,12 +43,12 @@ YMK は、SD カード(YSD8003)に格納したアプリケーションを起動�
 ## 作り方(ysd-mkdisk)
 ```sh
 ysd-mkdisk -o data.img -a /bin/sdhello=build/uc/sdhello.yxe -a /etc/motd=motd.txt -d /empty        # データカード(YFS が LBA 0)
-ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r rom_dos.bin -b 0x50 -a /bin/…=…               # OS ディスク(OS の後ろに YFS)
+ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r rom_dos.bin -b 0x40 -a /bin/…=…               # OS ディスク(OS の後ろに YFS)
 ```
 `-a /パス=ホストファイル`(途中のディレクトリは自動で作られる)、`-d /ディレクトリ`。ホストファイルの先頭が `YX` ならフラグの bit0 を立てる。`make build/disk.img` / `make build/data.img` が既定のテスト用カードを作る(`SDFILES`)。
 
 ## アプリケーションの起動
-- シェル: `run <名前>` は、ROM(ROMFS)にあればそれを、無ければ SD カードの `/bin/<名前>` を起動する。`run /パス` は SD カードのそのパスを起動する。`ls [/パス]`、`cat <パス>` も使える。`ps` では SD から起動したタスクは `(sd)` と表示される。
+- シェル: `run <名前>` は(プロセスサーバ pm が)ROM(ROMFS)にあればそれを、無ければ SD カードの `/bin/<名前>` を起動する(`docs/PM.md`)。`run /パス` は SD カードのそのパスを起動する。`ls [/パス]`、`cat <パス>` も使える。`ps` では SD から起動したタスクは `(sd)` と表示される。
 - C から: `ysd_fs_exec("/bin/sdhello", 1)`(戻り値は tid)。そのほか `ysd_fs_stat`/`ysd_fs_read`/`ysd_fs_readdir`/`ysd_fs_info`(`lib/os_fs.c`、`os/include/ysdos.h`)。
 - 実行形式は `ysd-ld -f yxe` が作る YXE をそのまま置く(`os/ld/user.ld`)。fs サーバがファイル全体を自分のヒープに読み、`SYS_EXEC` でカーネルに渡す。カーネルはヘッダとサイズを検証し、**専用の RAM フレームにテキストとデータをコピー**して(ROMFS のように ROM を直接実行はしない)新しいタスクを作る。タスクが終了すると、フレームは全て返される(回帰テストで 60 回連続起動して確認)。
 - **権限**: SD から起動したプログラムの flags は 0(I/O ページ、SPAWN、IRQ 等の権限なし)。`/bin/sdpriv` がカーネルの拒否を確認する。
@@ -95,7 +95,7 @@ make                                                         # ツール、ラ�
 bin/ysd-cc -c -O1 -I lib/include -I os/include myapp.c -o myapp.o
 bin/ysd-ld -T os/ld/user.ld -f yxe -o myapp.yxe build/lib/crt0_os.o myapp.o build/lib/libos.a build/lib/libc.a
 make build/os/kernel.bin build/rom_dos.bin                   # DOS モード用のカーネルとプログラムアーカイブ
-bin/ysd-mkdisk -o my.img -k build/os/kernel.bin -m build/os/kernel.map -r build/rom_dos.bin -b 0x50 \
+bin/ysd-mkdisk -o my.img -k build/os/kernel.bin -m build/os/kernel.map -r build/rom_dos.bin -b 0x40 \
                -a /bin/myapp=myapp.yxe -a /etc/motd=motd.txt
 bin/ysd-sim -S my.img build/os/kernel.hex                    # 起動(UART は標準入出力)
 ```
@@ -132,3 +132,4 @@ bin/ysd-sim -L 0x80000:build/rom.bin -S data.img build/os/kernel.hex
 |---|---|---|
 | 0.1.0 | 2026-10-03 | 初版(YFS、sdrv/fs サーバ、SYS_EXEC/PUTDATA/GETDATA) |
 | 0.1.0 | 2026-10-03 | 「自分のアプリを SD カードに入れて実行する」手順と標準カードの内容を追記 |
+| 0.1.0 | 2026-10-04 | run は pm 経由、アーカイブ位置 0x40 |
