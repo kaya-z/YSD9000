@@ -4,9 +4,17 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  File system protocol constants.
 \ ============================================================
 \ service protocols (shared ABI between servers and clients; the C twin is os/include/ysdos.h)
 \ console server: tag low byte = operation, tag high byte = byte count (CON_WRITE)
 1 CONSTANT CON_PUTC       \ w1 = char                      -> reply status 0
 2 CONSTANT CON_WRITE      \ w1..w3 = up to 6 bytes (LE)    -> reply status 0
 3 CONSTANT CON_GETC       \ blocks for a char               -> reply tag = char
+\ file system server (os/user/fs.c; the C twin is os/include/ysdos.h): tag = operation, w1 = address of the request block
+\ fsreq (12 bytes: path off_lo off_hi buf len arg)  -> reply tag = status
+1 CONSTANT FS_STAT        \ w1/w2 = size, w3 = type
+2 CONSTANT FS_READ        \ reads len bytes at offset into buf -> bytes read
+3 CONSTANT FS_READDIR     \ arg = index, the 32-byte entry is stored at buf -> 0, or 1 at the end
+4 CONSTANT FS_EXEC        \ loads and starts the file as a program (arg = priority) -> tid
+5 CONSTANT FS_INFO

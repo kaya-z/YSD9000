@@ -35,7 +35,7 @@
 ## ysd-sim — シミュレータ
 `ysd-sim [opts] image.hex` — CPU + MMU + YSD8001/8002/8004(`ref/` の RTL と同一の振る舞い)をクロック精度(命令ごとの `2×バスサイクル+E`)で実行。
 主なオプション: `-q` 統計なし、`-c N` 打切り、`-t/-T` トレース、`-b ADDR` ブレーク、`-r` レジスタ、`-i FILE` UART 入力、`-P CLK` 受信文字間隔、
-`-L ADDR:FILE` 物理 ROM 読込、`-F` UART 入力のテストベンチ側フロー制御(`RX_READY=0` を待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
+`-L ADDR:FILE` 物理 ROM 読込、`-S FILE` SD カードイメージ(YSD8003)、`-F` UART 入力のテストベンチ側フロー制御(`RX_READY=0` を待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
 終了時に総クロック・命令数・カーネルモード占有率・Dhrystone 結果(YSD8002 `SW_START/STOP/SW_RUNS/SCORE`)を stderr へ。シミュレータ制御ポート FFF00(終了)/FFF02(デバッグ文字)。
 
 ### サイクルモデルと性能値の位置づけ
@@ -74,7 +74,7 @@ C コンパイラ側で OS 記述に必要な機能: `interrupt` / `naked` / `se
 - レジスタ: データスタック=sp(r15)、rp=r14、ip=r13、w=r12、tos=r11。
 
 ## その他
-- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs -o rom.bin name=file.yxe …` — YMK の ROMFS 作成。
+- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — YMK の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
 
 ## 拡張・移植のロードマップ
 O2 パス / float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィールド / C++ は未対応。RTL 実装は `docs/ISA.md` §10 と `ref/` の周辺 RTL を再利用可能。
@@ -85,3 +85,5 @@ O2 パス / float(ソフト浮動小数)/ long long / 構造体値渡し / ビ�
 |---|---|---|
 | 0.1.0 | 2026-10-03 | 初版(全機能実装時点。ソース先頭ヘッダ・`-V` 導入) |
 | 0.1.0 | 2026-10-03 | sim_impl_policy 監査対応(FPGA_MAPPING.md): シミュレータの -F/-I オプション、サイクルモデルの位置づけ |
+| 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): ysd-mkdisk、ysd-mkromfs -b、ysd-sim -S を追加 |
+| 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): ysd-mkdisk -a/-d |

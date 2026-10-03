@@ -1,0 +1,134 @@
+# YFS ファイルシステムと SD カード上のアプリケーション
+
+YMK は、SD カード(YSD8003)に格納したアプリケーションを起動できる。構成は 3 層:
+
+```
+ シェル / C アプリ ──IPC──▶ fs サーバ(os/user/fs.c、YFS を解釈) ──IPC──▶ sdrv ブロックドライバ(os/user/sdrv.c、YSD8003) ──▶ SD カード
+                                   │ SYS_EXEC(YXE イメージ)
+                                   ▼
+                                 カーネル(新しいタスクを作る)
+```
+
+- **sdrv**(ブロックドライバ、F_IO): `BLK_READ`(LBA の 512 バイトを呼び出し側のバッファへ)、`BLK_INFO`。`SD_STAT` をポーリングし、待つ間は `yield` する(IRQ1 はコンソールサーバが使っているため、割込みは使わない)。サービス `SVC_BLOCK`(2)。
+- **fs**(ファイルシステムサーバ、F_SPAWN): YFS を読み、`FS_STAT`/`FS_READ`/`FS_READDIR`/`FS_EXEC`/`FS_INFO` を提供する。サービス `SVC_FS`(3)。
+- init が起動時に console → sdrv → fs → shell の順に起動する(ROMFS モードでも DOS モードでも同じ)。カードが無いときは各要求が `FS_EIO` で失敗するだけで、システムは通常どおり動く。
+
+## YFS(読出し専用、連続割付)
+
+512 バイトセクタ。ボリュームは「LBA 0」(データカード)または OS ディスクのブートブロックに記録された位置にある(`docs/OS.md`: `+64` LBA 下位、`+66` LBA 上位、`+68` セクタ数)。
+**スーパーブロック**(ボリュームの先頭セクタ、リトルエンディアンのワード):
+
+| オフセット | 内容 |
+|---|---|
+| +0 | `"YFS1"` |
+| +4 | 版数(1) |
+| +8 | 総セクタ数(32bit) |
+| +12 | ルートディレクトリの開始セクタ(32bit、ボリューム先頭からの相対) |
+| +16 | ルートディレクトリのセクタ数(16bit) |
+| +32 | ラベル(NUL 終端、31 文字まで) |
+
+**ディレクトリ**: 32 バイトのエントリが連続するセクタに並ぶ(1 セクタ 16 エントリ)。種別 0 のエントリが終端。
+
+| オフセット | 内容 |
+|---|---|
+| +0 | 名前(16 バイト、NUL 終端、15 文字まで、`/` を含まない、大文字小文字を区別) |
+| +16 | 種別(1=ファイル、2=ディレクトリ、0=終端) |
+| +18 | フラグ(bit0=実行形式 YXE) |
+| +20 | 開始セクタ(32bit、ボリューム先頭からの相対) |
+| +24 | サイズ(バイト、32bit。ディレクトリはエントリ数 × 32) |
+| +28 | 予約 |
+
+ファイルとディレクトリは連続したセクタに置く(書込みが無いので断片化も更新も無い)。パスは `/bin/sdhello` のように `/` 区切り(先頭の `/`、連続する `/` は許す。全体で 63 文字まで)。
+
+## 作り方(ysd-mkdisk)
+```sh
+ysd-mkdisk -o data.img -a /bin/sdhello=build/uc/sdhello.yxe -a /etc/motd=motd.txt -d /empty        # データカード(YFS が LBA 0)
+ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r rom_dos.bin -b 0x50 -a /bin/…=…               # OS ディスク(OS の後ろに YFS)
+```
+`-a /パス=ホストファイル`(途中のディレクトリは自動で作られる)、`-d /ディレクトリ`。ホストファイルの先頭が `YX` ならフラグの bit0 を立てる。`make build/disk.img` / `make build/data.img` が既定のテスト用カードを作る(`SDFILES`)。
+
+## アプリケーションの起動
+- シェル: `run <名前>` は、ROM(ROMFS)にあればそれを、無ければ SD カードの `/bin/<名前>` を起動する。`run /パス` は SD カードのそのパスを起動する。`ls [/パス]`、`cat <パス>` も使える。`ps` では SD から起動したタスクは `(sd)` と表示される。
+- C から: `ysd_fs_exec("/bin/sdhello", 1)`(戻り値は tid)。そのほか `ysd_fs_stat`/`ysd_fs_read`/`ysd_fs_readdir`/`ysd_fs_info`(`lib/os_fs.c`、`os/include/ysdos.h`)。
+- 実行形式は `ysd-ld -f yxe` が作る YXE をそのまま置く(`os/ld/user.ld`)。fs サーバがファイル全体を自分のヒープに読み、`SYS_EXEC` でカーネルに渡す。カーネルはヘッダとサイズを検証し、**専用の RAM フレームにテキストとデータをコピー**して(ROMFS のように ROM を直接実行はしない)新しいタスクを作る。タスクが終了すると、フレームは全て返される(回帰テストで 60 回連続起動して確認)。
+- **権限**: SD から起動したプログラムの flags は 0(I/O ページ、SPAWN、IRQ 等の権限なし)。`/bin/sdpriv` がカーネルの拒否を確認する。
+- 制限: 実行形式は 28 KB(0x7000)まで(テキスト + データがユーザ空間 0x1000〜0xD000 に収まること)/ ファイル名 15 文字・パス 63 文字 / 読出し専用(YSD8003 に書込みが無い)/ `cat` は 64 KB まで / `FS_READ` は 1 回 32 KB まで。
+
+## 新しいシステムコール(カーネル)
+| # | 名前 | 入力 | 動作 | 権限 |
+|---|---|---|---|---|
+| 21 | SYS_EXEC | r1=イメージのアドレス(偶数)、r2=flags、r3=優先度、r4=長さ、r5=タグ | 呼び出し側のメモリにある YXE イメージから新しいタスクを作る。tid / エラー(`E_INVAL` 不正なイメージ、`E_NOMEM`) | F_SPAWN(flags は自分の部分集合) |
+| 22 | SYS_PUTDATA | r1=相手 tid、r2=相手のアドレス、r3=自分のアドレス、r4=長さ | 自分のメモリを、**自分への CALL で待っている**相手のメモリへコピー。長さ / `E_PERM`(相手が待っていない)/ `E_INVAL`(範囲がマップされていない、書込み不可) | なし |
+| 23 | SYS_GETDATA | 同じ | 相手のメモリを自分のメモリへコピー | なし |
+
+PUTDATA/GETDATA は、サーバがクライアントの要求・パス・データを受け渡す「長いメッセージ」の仕組み(IPC メッセージは 4 ワードしかない)。コピーできるのは、相手が自分に対して CALL している間だけで、両側の全ページが有効(書込み先は書込み可)であることをカーネルが確認する。
+
+## fs サーバのプロトコル
+要求は `tag = 操作`、`w1 = クライアントのメモリにある fs_req_t(12 バイト: path、off_lo、off_hi、buf、len、arg)のアドレス`。サーバは GETDATA で要求とパスを取り、結果を PUTDATA で `buf` へ書く。応答の `tag` が状態(0 以上が成功、負がエラー)。
+
+| 操作 | 内容 | 応答 |
+|---|---|---|
+| FS_STAT=1 | path の情報 | w1/w2=サイズ、w3=種別 |
+| FS_READ=2 | path の offset から len バイトを buf へ | 読んだバイト数(EOF で 0、1 回 32 KB まで) |
+| FS_READDIR=3 | ディレクトリ path の arg 番目のエントリ(32 バイト)を buf へ | 0 / 1(終端) |
+| FS_EXEC=4 | path を起動(arg=優先度 1 か 2) | tid |
+| FS_INFO=5 | ボリュームの総セクタ数 | w1/w2 |
+
+エラー: `FS_ENOENT -10`、`FS_ENOTDIR -11`、`FS_EIO -12`(カード無し/読出しエラー)、`FS_ENOFS -13`(YFS ボリュームが無い)、`FS_EBIG -14`、不正なポインタ等は `-5`、カーネルが拒否した exec はその値(`-5` など)。
+
+## 手順: 自分のアプリを SD カードに入れて実行する
+
+### A. Makefile を使う(いちばん簡単)
+1. アプリを書く。C なら `os/user/myapp.c`(`os/user/sdhello.c` が見本。`#include <stdio.h>` と `"ysdos.h"` が使える)。
+2. `Makefile` の `SDFILES` と `SDDEPS` に 1 つずつ足す:
+   ```make
+   SDFILES = … -a /bin/myapp=$(BUILD)/uc/myapp.yxe
+   SDDEPS  = … $(BUILD)/uc/myapp.yxe
+   ```
+   (`os/user/*.c` から `build/uc/*.yxe` を作る規則は既にあるので、ほかの記述は要らない。)
+3. `make run-dos`(カードイメージ `build/disk.img` が作り直され、DOS モードで起動する)。
+4. シェルで `ls /bin`、`run myapp`。
+
+### B. 手でコマンドを実行する(Makefile を触らない場合。この手順で動作確認済み)
+```sh
+make                                                         # ツール、ライブラリ、カーネルを作っておく
+bin/ysd-cc -c -O1 -I lib/include -I os/include myapp.c -o myapp.o
+bin/ysd-ld -T os/ld/user.ld -f yxe -o myapp.yxe build/lib/crt0_os.o myapp.o build/lib/libos.a build/lib/libc.a
+make build/os/kernel.bin build/rom_dos.bin                   # DOS モード用のカーネルとプログラムアーカイブ
+bin/ysd-mkdisk -o my.img -k build/os/kernel.bin -m build/os/kernel.map -r build/rom_dos.bin -b 0x50 \
+               -a /bin/myapp=myapp.yxe -a /etc/motd=motd.txt
+bin/ysd-sim -S my.img build/os/kernel.hex                    # 起動(UART は標準入出力)
+```
+起動後、シェルで `ls /bin`、`run myapp`。Forth で書いたアプリも、`make build/u/名前.yxe`(`os/user/名前.fs`)で作った YXE をそのまま `-a /bin/名前=…` で入れられる。
+
+### C. OS を持たないデータカード(ROMFS モードでも使える)
+`-k/-m/-r` を付けずに `-a` だけを指定すると、YFS が LBA 0 から始まるカードになる。ROMFS モード(`make run-os` 相当)で `-S data.img` を付けて起動すれば、同じ `ls` / `cat` / `run` が使える。
+```sh
+bin/ysd-mkdisk -o data.img -a /bin/myapp=myapp.yxe
+bin/ysd-sim -L 0x80000:build/rom.bin -S data.img build/os/kernel.hex
+```
+
+### 注意
+- `run 名前` は **ROM のプログラム(`progs` の一覧)を先に探し**、無ければカードの `/bin/名前` を探す。ROM に同名があるときは `run /bin/名前` と書く(例: ROM にも `hello` と `sieve` がある)。ROM のアーカイブには `dhrystone` が `dhry` という名前で入っている(名前は 8 文字まで)。
+- DOS モードで ROM 側のプログラム(`progs` の一覧)は、起動時に SD カードから RAM へ読み込んだアーカイブにあり、`run` のたびに SD を読むわけではない。`/bin` のアプリは `run` のたびに SD から読む。
+- 実行形式は `ysd-ld -f yxe` が作る YXE(先頭が `YX`)であること。そうでないファイル(テキストなど)を `run` すると、カーネルが拒否して `no such program` と表示される。28 KB まで。
+- カードのアプリの flags は 0 なので、I/O の直接アクセスや SPAWN はできない(コンソール・ファイルシステムは IPC で使える)。
+
+## 標準のテスト用カード(`make build/disk.img` / `make build/data.img`)の内容
+| パス | 内容 |
+|---|---|
+| `/bin/sdhello` | SD 上のアプリの見本。メッセージを表示し、`/etc/motd` を読んで表示する |
+| `/bin/sdnop` | 何もしないアプリ(60 回連続起動して、フレームが返ることの確認用) |
+| `/bin/sdpriv` | 権限の確認用(SPAWN/KILL などがカーネルに拒否されることを確かめる) |
+| `/bin/sieve`、`/bin/hello` | ROM 側と同じバイナリ(`run /bin/sieve` のようにカード側を起動できる) |
+| `/bin/bad` | 実行形式ではないテキスト(「実行形式でないものは拒否される」ことの確認用。実用のカードでは外してよい) |
+| `/etc/motd` | テキストファイル |
+| `/data/pat.bin` | 3072 バイトの検証用パターン(`fstest` が使う) |
+| `/empty` | 空のディレクトリ |
+
+## 変更履歴
+
+| 版 | 日付 | 内容 |
+|---|---|---|
+| 0.1.0 | 2026-10-03 | 初版(YFS、sdrv/fs サーバ、SYS_EXEC/PUTDATA/GETDATA) |
+| 0.1.0 | 2026-10-03 | 「自分のアプリを SD カードに入れて実行する」手順と標準カードの内容を追記 |

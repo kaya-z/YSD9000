@@ -7,7 +7,7 @@
 |---|---|
 | `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PROGRESS.md |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
-| `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs(全て C) |
+| `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
 | `forth/` | Forth ランタイム(DTC 内部インタプリタ、コアワード、常駐外部インタプリタ) |
 | `os/` | YMK: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth)・C ユーザプログラム |
@@ -19,7 +19,8 @@
 ```sh
 make            # 全ツール + ライブラリ
 make test       # 回帰テスト一式 (51 pass)
-make run-os     # YMK を起動 (UART=標準入出力。シェルで: ps / progs / run hello / run sieve / run dhry)
+make run-dos    # SD カードイメージから OS を読み込んで起動(DOS モード)
+make run-os     # YMK を ROMFS モードで起動 (UART=標準入出力。シェルで: ps / progs / run hello / run sieve / run dhry)
 bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 ```
 
@@ -32,6 +33,8 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 - 当初 Python でプロトタイプ→最終 C の指示でしたが、設計が固まっていたため最初から C で実装しています。
 - C コンパイラの未対応: float/double、long long、構造体の値渡し/返却、ビットフィールド。`-O2` は IR 上に拡張点のみ予約。
 
+SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
+
 詳細: [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
@@ -40,3 +43,5 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 |---|---|---|
 | 0.1.0 | 2026-10-03 | 初版(全機能実装時点。ソース先頭ヘッダ・`-V` 導入) |
 | 0.1.0 | 2026-10-03 | sim_impl_policy 監査対応(FPGA_MAPPING.md): DMIPS が見積り値である旨を追記 |
+| 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): SD ブート(make run-dos)を追加 |
+| 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): SD カード上のアプリの起動 |

@@ -25,6 +25,24 @@
 
 IRQ0 は `TCR=0x23`(EN+IRQ_EN+ACK)の書込みで ACK し再武装。SW_START〜SW_STOP 間のクロック数からスコアを算出。
 
+## YSD8003 ストレージコントローラ(FFCA0)
+SD カード(SPI モード、SDHC/SDXC のみ)のブロックリーダ。512 バイトセクタ、32bit LBA、PIO(8bit 幅)転送。設計書は `ref/ysd8003_storage_design_v0_3.md`(RTL v0.7 の挙動を正とする)。バスは **8bit バイトアクセス**で、16bit アクセスは偶数アドレス=下位、奇数アドレス=上位の 2 バイトに分解される。
+
+| アドレス | 名前 | R/W | 内容 |
+|---|---|---|---|
+| FCA0 | SD_CMD | W | 0=READ_SETUP / 1=WRITE_SETUP / 2=EXEC |
+| FCA2 | SD_STAT | R | bit0 BUSY、bit1 ERROR、bit2 READY(上位バイトは常に 0) |
+| FCA4 / FCA6 | SD_LBA_LO / HI | R/W | LBA[15:0] / LBA[31:16](ブロックアドレス) |
+| FCA8 | SD_BUF_PTR | R/W | 0〜511(EXEC で 0、DATA アクセスごとに +1、511 の次は 0) |
+| FCAA | SD_DATA | R/W | セクタバッファの 1 バイト |
+| FCAC | SD_IRQ_CTRL | R/W | bit0 = IRQ_EN(完了時とエラー時に割込み)。bit1 は保持のみ |
+| FCAE / FCB0 | SD_DISK_LO / HI | R | 総セクタ数(外部入力。カードの CSD は読まない) |
+
+使い方: `LBA` を設定 → `SD_CMD=0` → `SD_CMD=2`(EXEC)→ `SD_STAT` を読んで `READY`/`ERROR` を待つ(1 回目の読出しは BUSY を返してラッチを落とす。以降は転送中は 0、完了で 4、失敗で 2)→ `SD_DATA` を 512 回読む。IRQ_EN=1 なら完了時に 1 クロックのパルスが INTC の `IRQ_STAT` bit1 へ入る(IRQ1)。
+- **カードの初期化**: リセット後に自動で始まる(CMD0/CMD8/ACMD41。MMIO には現れない)。初期化中の EXEC は保留され、完了後に実行される。このとき `SD_STAT` の読出しは `ready_o` を下げて CPU を待たせ(案D の wait-state)、完了後の値(READY/ERROR)を返す。初期化に失敗すると(カード無し等)`SD_STAT=ERROR` になる。
+- **RTL の既知の制約をそのままモデル化している**(sim_impl_policy 原則0): ① **EXEC は常に読出し**(WRITE_SETUP は保持されるだけ。書込み機能は無く、D-1)② 初期化完了後の直接 EXEC では wait-state が働かない(U-13)③ データ CRC16 は検査しない(D-7)。書込みは未実装なので、ソフトは WRITE_SETUP を使わないこと。
+- **シミュレータ**: カードは `ysd-sim -S image` のホストファイル(512 バイト単位、SDHC 相当)。見積りタイミング: 初期化 6872 クロック(RTL 実測)/カード無しは 4100 クロックで ERROR、1 ブロック読出し 8404 クロック(SCK 2 MHz)、失敗 276 クロック(`ISA.md` §9.0 の見積り)。カード無し・範囲外の LBA は ERROR。
+
 ## YSD8004 割込みコントローラ(FFCB2)
 | off | reg |
 |---|---|
@@ -41,3 +59,4 @@ FFF00(バイト書込み): 終了コード(`done_o`)。FFF02(バイト書込み)
 |---|---|---|
 | 0.1.0 | 2026-10-03 | 初版(全機能実装時点。ソース先頭ヘッダ・`-V` 導入) |
 | 0.1.0 | 2026-10-03 | sim_impl_policy 監査対応(FPGA_MAPPING.md): UART 受信オーバーラン規則、タイマ 32bit 境界動作、YSD8F00 ポート |
+| 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): YSD8003 ストレージコントローラの仕様を追加 |

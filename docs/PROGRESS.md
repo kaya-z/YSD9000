@@ -11,7 +11,9 @@
 - [x] Forth コンパイラ ysd-forth (「Forceコンパイラ」= Forth と解釈): Forth→DTCアセンブリ、CODE/ASM:=インラインasm、[IF]、ヘッダ/immediate
 - [x] OS(YMK): Forthカーネル+HAL(asm)、同期IPC、ユーザランド(C/Forth)、UARTコンソールサーバ、Forthシェル、ROMFS、`make run-os`
 - [x] ドキュメント(README/TOOLCHAIN/ABI/OS/PERIPHERALS)、テストスイート(51項目 全pass)
-- [ ] 今後: -O2 パス、float、RTL 実装、カーネルのホットパス CODE 化
+- [x] SD カード対応: YSD8003 ストレージコントローラ(sim `-S`)、ブートローダ(os/hal/sdboot.s)、DOS モード/ROMFS モード、ysd-mkdisk、`make run-dos`
+- [x] SD カード上のアプリ起動: sdrv(ブロックドライバ)、fs(YFS サーバ)、SYS_EXEC/PUTDATA/GETDATA、シェルの ls/cat/run(docs/FS.md)
+- [ ] 今後: 書込み(RTL 未対応)、SD 割込み駆動(IRQ1 の共有)、 -O2 パス、float、RTL 実装、カーネルのホットパス CODE 化
 
 ## 重要な設計判断
 - 命令: 16bit+ext。OP5/A/B/X。X=ソースモード(0 reg,1 #imm16,2 [Rb],3 [Rb+d],4 [Rb]+,5 -[Rb],6 #imm4,7 [abs])

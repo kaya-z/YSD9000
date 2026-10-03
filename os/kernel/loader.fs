@@ -4,6 +4,8 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  SYS_EXEC, cross-address-space copy (SYS_GETDATA/PUTDATA).
+\   0.1.0  2026-10-03  Program archive location from prog_ppn.
 \ ============================================================
 \ ===========================================================================
 \  YMK program loader: ROM file system (physical 0x80000) -> new task
@@ -19,8 +21,8 @@ VARIABLE h-entry   VARIABLE h-tvma   VARIABLE h-tsize
 VARIABLE h-dvma    VARIABLE h-dfile  VARIABLE h-dmem
 VARIABLE cp-src    VARIABLE cp-dst   VARIABLE cp-n      \ copy state: byte counts / pointers
 
-: rom-count ( -- n )  ROM_PAGE0 win-a-ro 2+ @ ;
-: rom-entry ( id -- addr )  4 lshift 4 + ROM_PAGE0 win-a-ro + ;         \ window A must stay mapped to the dir page
+: rom-count ( -- n )  prog_ppn @ win-a-ro 2+ @ ;
+: rom-entry ( id -- addr )  4 lshift 4 + prog_ppn @ win-a-ro + ;         \ window A must stay mapped to the dir page
 
 : find-program ( id -- ppn | 0 )
     dup rom-count u< 0= if drop 0 exit then
@@ -71,6 +73,10 @@ VARIABLE cp-off
         alloc-page ?dup 0= if unloop exit then  PE_RW or  i ld-tcb @ umap-entry!
     loop ;
 
+: map-io ( -- )                                           \ I/O page for drivers, the RX ring page for the IRQ owner
+    ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  then
+    ld-tcb @ TCB_FLAGS + @ F_IRQ and if  PE_RW rx_ppn @ or $C ld-tcb @ umap-entry!  then ;
+
 : spawn-task ( id flags prio -- tid | err )
     >r >r  dup ld-id !
     find-program ?dup 0= if r> r> 2drop E_INVAL exit then
@@ -82,7 +88,7 @@ VARIABLE cp-off
     r> ld-tcb @ >prio !
     map-text map-data copy-data map-stack
     h-dvma @ h-dmem @ + $FFF + -4096 and ld-tcb @ TCB_BRK + !
-    ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  then
+    map-io
     h-entry @ USTACK_TOP ld-tcb @ init-frame
     ld-tcb @ enq
     ld-tcb @ tid ;
@@ -91,3 +97,113 @@ VARIABLE cp-off
     me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then
     me 2 reg@  dup me TCB_FLAGS + @ and over <> if drop E_PERM ret! exit then   ( flags: must be a subset of ours )
     me 1 reg@ swap me 3 reg@ spawn-task ret! ;
+
+\ ===========================================================================
+\  Cross address space copy (SYS_GETDATA / SYS_PUTDATA, exec image) and SYS_EXEC
+\ ===========================================================================
+VARIABLE xc-s  VARIABLE xc-sa  VARIABLE xc-d  VARIABLE xc-da  VARIABLE xc-n  VARIABLE xc-c
+VARIABLE ur-t  VARIABLE ur-need  VARIABLE ur-ok
+
+: uentry ( tcb uaddr -- entry )  12 rshift 2* + TCB_UMAP + @ ;
+
+: urange-ok? ( tcb uaddr len need -- f )         \ every page of [uaddr, uaddr+len) is mapped with the `need` bits
+    ur-need !  >r  swap ur-t !  r>                ( uaddr len )
+    dup 0= if 2drop true exit then
+    over + 1-                                     ( uaddr last )
+    2dup u> if 2drop false exit then              \ wrapped around 64 KB
+    true ur-ok !
+    12 rshift 1+  swap 12 rshift                  ( lastpage+1 firstpage )
+    ?do  ur-t @ i 12 lshift uentry  ur-need @ and  ur-need @ <>  if false ur-ok ! then  loop
+    ur-ok @ ;
+
+: xmove ( src dst n -- )                          \ word copy when everything is even, else bytes
+    xc-c !
+    2dup or 1 and 0=  xc-c @ 1 and 0= and  xc-c @ swap
+    if 2/ wmove else cmove then ;
+
+: xcopy ( stcb saddr dtcb daddr n -- )            \ through the kernel windows A (source) and B (destination)
+    xc-n ! xc-da ! xc-d ! xc-sa ! xc-s !
+    begin xc-n @ while
+        xc-s @ xc-sa @ uentry $FF and win-a-ro  xc-sa @ $FFF and +
+        xc-d @ xc-da @ uentry $FF and win-b     xc-da @ $FFF and +        ( src dst )
+        xc-n @  $1000 xc-sa @ $FFF and -  umin  $1000 xc-da @ $FFF and -  umin    ( src dst chunk )
+        dup >r  xmove
+        r@ negate xc-n +!  r@ xc-sa +!  r> xc-da +!
+    repeat ;
+
+: peer-waiting? ( tid -- tcb | 0 )               \ the task is blocked in a CALL to the current task
+    dup tid-ok? 0= if drop 0 exit then
+    tcb dup alive? 0= if drop 0 exit then
+    dup state@ S_REPLY =  over TCB_PEER + @ me tid =  and 0= if drop 0 then ;
+
+: sys-getdata ( -- )       \ r1 = peer tid, r2 = peer address, r3 = my address, r4 = bytes: peer memory -> mine
+    me 1 reg@ peer-waiting? ?dup 0= if E_PERM ret! exit then          ( ptcb )
+    >r
+    r@ me 2 reg@  me 4 reg@  PE_V   urange-ok?
+    me me 3 reg@  me 4 reg@  PE_RW  urange-ok?  and 0= if r> drop E_INVAL ret! exit then
+    r> me 2 reg@  me me 3 reg@  me 4 reg@  xcopy
+    me 4 reg@ ret! ;
+: sys-putdata ( -- )       \ same registers: my memory -> peer memory (the peer's pages must be writable)
+    me 1 reg@ peer-waiting? ?dup 0= if E_PERM ret! exit then
+    >r
+    me me 3 reg@  me 4 reg@  PE_V   urange-ok?
+    r@ me 2 reg@  me 4 reg@  PE_RW  urange-ok?  and 0= if r> drop E_INVAL ret! exit then
+    me me 3 reg@  r> me 2 reg@  me 4 reg@  xcopy
+    me 4 reg@ ret! ;
+
+VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
+: hdr-u@ ( off -- w )  ex-buf @ + ldu@ ;          \ the caller's user map is the one loaded while its system call runs
+: exec-valid? ( -- f )
+    ex-buf @ 1 and if false exit then
+    ex-len @ 16 u< if false exit then
+    me ex-buf @ ex-len @ PE_V urange-ok? 0= if false exit then
+    0 hdr-u@ $5859 <> if false exit then          \ 'YX'
+    2 hdr-u@ h-entry !  4 hdr-u@ h-tvma !  6 hdr-u@ h-tsize !
+    8 hdr-u@ h-dvma !  10 hdr-u@ h-dfile !  12 hdr-u@ h-dmem !
+    h-tvma @ $FFF and if false exit then
+    h-tvma @ $1000 u< if false exit then
+    h-tvma @ $D000 u> if false exit then
+    h-tsize @ 0= if false exit then
+    h-tsize @ $D000 h-tvma @ - u> if false exit then            \ text ends at or below D000
+    h-entry @ h-tvma @ -  h-tsize @ u< 0= if false exit then    \ entry inside the text
+    h-dmem @ if
+        h-dvma @ $D000 u> if false exit then
+        h-dmem @ $D000 h-dvma @ - u> if false exit then
+        h-dfile @ h-dmem @ u> if false exit then
+        h-dvma @  h-tvma @ h-tsize @ + $FFF + -4096 and  u< if false exit then   \ data above the text pages
+    then
+    ex-len @ 16 -  h-tsize @ u< if false exit then
+    h-dfile @  ex-len @ 16 - h-tsize @ -  u> if false exit then
+    true ;
+
+: exec-pages ( -- n )
+    h-tsize @ $FFF + 12 rshift
+    h-dmem @ if h-dvma @ $FFF and h-dmem @ + $FFF + 12 rshift + then
+    2 + ;
+
+: exec-task ( flags prio -- tid | err )
+    >r >r
+    exec-pages free_pages @ u> if r> r> 2drop E_NOMEM exit then
+    new-tcb ?dup 0= if r> r> 2drop E_NOMEM exit then  ld-tcb !
+    ex-tag @ ld-tcb @ TCB_NAME + !
+    r> ld-tcb @ TCB_FLAGS + !
+    r> ld-tcb @ >prio !
+    h-tsize @ $FFF + 12 rshift 0 ?do                          \ private RAM frames for the text (not shared / not XIP)
+        alloc-page PE_RX or  h-tvma @ 12 rshift i +  ld-tcb @ umap-entry!
+    loop
+    map-data
+    me ex-buf @ 16 +  ld-tcb @ h-tvma @  h-tsize @  xcopy
+    h-dfile @ if  me ex-buf @ 16 + h-tsize @ +  ld-tcb @ h-dvma @  h-dfile @  xcopy  then
+    map-stack
+    h-dvma @ h-dmem @ + $FFF + -4096 and ld-tcb @ TCB_BRK + !
+    map-io
+    h-entry @ USTACK_TOP ld-tcb @ init-frame
+    ld-tcb @ enq
+    ld-tcb @ tid ;
+
+: sys-exec ( -- )          \ r1 = image address (YXE, even), r2 = flags, r3 = priority, r4 = image length, r5 = tag
+    me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then
+    me 2 reg@  dup me TCB_FLAGS + @ and over <> if drop E_PERM ret! exit then
+    me 1 reg@ ex-buf !  me 4 reg@ ex-len !  me 5 reg@ ex-tag !
+    exec-valid? 0= if drop E_INVAL ret! exit then
+    me 3 reg@ exec-task ret! ;

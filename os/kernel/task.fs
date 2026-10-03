@@ -4,11 +4,12 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  tcbs for 16 tasks.
 \ ============================================================
 \ ===========================================================================
 \  YMK tasks: TCB table, ready queues, scheduler
 \ ===========================================================================
-1024 BYTES tcbs                       \ NTASKS * TCB_SIZE
+2048 BYTES tcbs                       \ NTASKS * TCB_SIZE
 8 BYTES rq_head                       \ ready queues, one per priority class (4)
 8 BYTES rq_tail
 VARIABLE ticks

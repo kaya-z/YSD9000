@@ -1,0 +1,1 @@
+YMK SD card: hello from /etc/motd

@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  irq-dev no longer masks the line.
 \ ============================================================
 \ ===========================================================================
 \  YMK IPC: synchronous rendezvous messages (tag + 3 words in r2..r5), call/reply, IRQ notification
@@ -105,7 +106,6 @@ VARIABLE sq-dest
     enq ;
 
 : irq-dev ( -- )                         \ IRQ1 (YSD8004): forward to the attached driver task
-    hal-irqmask@ $FFFD and hal-irqmask!   \ keep the level-triggered line masked until IRQ_DONE
     irq1_owner @ ?dup 0= if exit then
     dup state@ S_RECV = if
         dup TCB_WANT + @ dup ANY = swap HW_TID = or if  notify-now exit  then

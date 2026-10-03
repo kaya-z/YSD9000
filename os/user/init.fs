@@ -4,16 +4,27 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  Status lines through the console.
+\   0.1.0  2026-10-03  Starts the sdrv and fs servers.
 \ ============================================================
 \ init: starts the system servers and the shell, then exits
 include ulib.fs
+include svc.fs
+include conclient.fs
 : svc-wait ( svc -- tid )  begin dup getsvc ?dup 0= while 2 sleep repeat nip ;
 : main
     ['] debug-emit 'emit !  10 base !
-    ." init: starting servers" cr
     1  F_IO F_IRQ or  P_SERVER  spawn dup 0< abort" init: cannot start console"
     drop
     SVC_CONSOLE svc-wait drop
-    ." init: console is up" cr
+    ['] shell-emit 'emit !                        \ from here on init talks to the console (the UART), not the debug port
+    ."   [ ok ] console server" cr
+    9  F_IO  P_SERVER  spawn dup 0< abort" init: cannot start sdrv"      \ SD card block driver (program 9)
+    drop
+    ."   [ ok ] SD card block driver" cr
+    10 F_SPAWN P_SERVER spawn dup 0< abort" init: cannot start fs"        \ YFS file system server (program 10)
+    drop
+    ."   [ ok ] file system server (YFS)" cr
+    ."   [ ok ] shell" cr cr
     2  F_SPAWN F_EXEC or  P_NORMAL  spawn drop      \ the shell (program 2)
     0 exit-task ;

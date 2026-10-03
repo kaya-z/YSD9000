@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  sbrk limit C000 for the IRQ owner (RX ring page).
 \ ============================================================
 \ ===========================================================================
 \  YMK system calls, task lifecycle, timer
@@ -65,7 +66,7 @@ VARIABLE sb-new
 : sys-sbrk ( -- )                        \ r1 = bytes; returns the old break
     me TCB_BRK + @ sb-old !
     sb-old @ me 1 reg@ + sb-new !
-    sb-new @ $D000 u> if E_NOMEM ret! exit then
+    sb-new @  me TCB_FLAGS + @ F_IRQ and if $C000 else $D000 then  u> if E_NOMEM ret! exit then      \ the console's page C is the RX ring
     sb-new @ $FFF + 12 rshift  sb-old @ $FFF + 12 rshift         ( endpage startpage )
     2dup > if
         do

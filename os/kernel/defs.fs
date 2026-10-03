@@ -4,6 +4,8 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  NTASKS 16, SYS_EXEC/PUTDATA/GETDATA, SVC_BLOCK/SVC_FS.
+\   0.1.0  2026-10-03  Boot parameter variables replace ROM_PAGE0.
 \ ============================================================
 \ ===========================================================================
 \  YSD9000_poc microkernel (YMK): constants shared by kernel, HAL and the user ABI
@@ -11,7 +13,7 @@
 \ ===========================================================================
 
 \ ---- tasks -----------------------------------------------------------------
-8   CONSTANT NTASKS
+16  CONSTANT NTASKS
 128 CONSTANT TCB_SIZE
 \ TCB layout (byte offsets)
  0  CONSTANT TCB_STATE
@@ -73,6 +75,9 @@
 18 CONSTANT SYS_PS
 19 CONSTANT SYS_PROGNAME
 20 CONSTANT SYS_SHUTDOWN
+21 CONSTANT SYS_EXEC          \ create a task from a YXE image held in the caller's memory
+22 CONSTANT SYS_PUTDATA       \ copy into / out of the memory of a task that is blocked in a CALL to us
+23 CONSTANT SYS_GETDATA
 
 \ errors
 -1 CONSTANT E_NOTASK
@@ -105,7 +110,13 @@ $2000 CONSTANT PE_X
 $C000 CONSTANT PE_RW         \ V|W
 $A000 CONSTANT PE_RX         \ V|X
 $80   CONSTANT NPAGES        \ 512 KB of main RAM = 128 page frames
-$80   CONSTANT ROM_PAGE0     \ program ROM starts at physical 0x80000 (page 0x80)
+\ boot parameters handed over by the boot loader (os/hal/sdboot.s) in r0..r4 -> stored by boot.s
+VARIABLE boot_mode           \ 0 = ROMFS mode (kernel in the boot ROM, programs in the program ROM), 1 = DOS mode (loaded from SD)
+VARIABLE kbase_ppn           \ first physical frame of the kernel image (ROMFS mode: $F0 = boot ROM)
+VARIABLE kframes             \ number of kernel image frames mapped at logical 0
+VARIABLE prog_ppn            \ first frame of the program archive (ROMFS directory page)  ROMFS mode: $80, DOS mode: from the SD header
+VARIABLE prog_frames         \ number of frames of the program archive
+VARIABLE rx_ppn              \ frame of the UART receive ring (kernel logical C000, also mapped into the console server)
 $FF   CONSTANT IO_PPN        \ I/O page (YSD8001/8002/8004 registers)
 $1000 CONSTANT UTEXT         \ default user text base
 $F000 CONSTANT USTACK_TOP    \ top of the user stack (pages D,E)
@@ -121,3 +132,5 @@ $F000 CONSTANT USTACK_TOP    \ top of the user stack (pages D,E)
 \ ---- well known services (SYS_SETSVC / SYS_GETSVC) -------------------------------
 0 CONSTANT SVC_CONSOLE
 1 CONSTANT SVC_TIMER
+2 CONSTANT SVC_BLOCK
+3 CONSTANT SVC_FS

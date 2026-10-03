@@ -4,16 +4,17 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  -b PPN (physical frame of the archive; DOS-mode archives).
  * ============================================================ */
 /* ysd-mkromfs : pack YXE user executables into the program ROM image (physical 0x80000).
- *   usage: ysd-mkromfs -o rom.bin name=prog.yxe ...
+ *   usage: ysd-mkromfs [-b PPN] -o rom.bin name=prog.yxe ...      (-b: physical frame of the archive; default 0x80 = program ROM)
  * Layout (4 KB pages): page 0 = directory 'RF', count, {name[8], ppn, size, rsv[4]}*;
  * then per image: header page (the 16-byte YXE header), text starting at the next page (executed in place),
  * then the even-padded initialised data. */
 #include "../common/util.h"
 
 #define PAGE 4096
-#define ROM_PAGE0 0x80
+static unsigned rom_page0 = 0x80;                               /* physical frame the archive will occupy (-b) */
 
 static void p16(uint8_t *p, unsigned v) { p[0] = v & 0xFF; p[1] = v >> 8; }
 static unsigned g16(const uint8_t *p) { return p[0] | (p[1] << 8); }
@@ -26,8 +27,9 @@ int main(int argc, char **argv)
     img_t imgs[32]; int ni = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) { out = argv[++i]; continue; }
+        if (!strcmp(argv[i], "-b") && i + 1 < argc) { rom_page0 = strtoul(argv[++i], NULL, 0); continue; }
         char *eq = strchr(argv[i], '=');
-        if (!eq || ni >= 31) die("usage: ysd-mkromfs -o rom.bin name=prog.yxe ...");
+        if (!eq || ni >= 31) die("usage: ysd-mkromfs [-b PPN] -o rom.bin name=prog.yxe ...");
         *eq = 0;
         size_t n;
         char *b = read_file(eq + 1, &n);
@@ -44,7 +46,7 @@ int main(int argc, char **argv)
         unsigned t_size = g16(h + 6), d_filesz = g16(h + 10);
         if (16 + t_size + d_filesz > imgs[i].n) die("%s: truncated image", imgs[i].name);
         while (rom.len % PAGE) buf_put8(&rom, 0);
-        unsigned ppn = ROM_PAGE0 + rom.len / PAGE;
+        unsigned ppn = rom_page0 + rom.len / PAGE;
         size_t start = rom.len;
         buf_put(&rom, h, 16);                                   /* header */
         while (rom.len % PAGE) buf_put8(&rom, 0);

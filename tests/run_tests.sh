@@ -5,7 +5,11 @@
 # Date    : 2026-10-03
 # History :
 #   0.1.0  2026-10-03  Initial release.
+#   0.1.0  2026-10-03  File system / SD exec tests.
 #   0.1.0  2026-10-03  Added overrun, power-on-fill tests; OS input uses -F -R.
+#   0.1.0  2026-10-03  YSD8003 / SD boot / ROMFS fallback tests.
+#   0.1.0  2026-10-03  Line-rate UART receive tests.
+#   0.1.0  2026-10-03  Boot banner checks.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -20,7 +24,7 @@ echo "== version consistency"
 VER=$(sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)
 nov=$(grep -rL "Version : $VER" --include=*.c --include=*.h --include=*.s --include=*.fs --include=*.inc --include=*.ld --include=*.sh --include=Makefile bench forth lib os src tests Makefile | grep -v 'src/common/version.h')
 [ -z "$nov" ] && ok "all sources carry header Version : $VER" || bad "source header version != $VER" "$nov"
-for t in as ld sim cc forth ar objdump mkromfs; do
+for t in as ld sim cc forth ar objdump mkromfs mkdisk; do
     bin/ysd-$t -V 2>&1 | grep -q "^ysd-$t $VER " && ok "ysd-$t -V" || bad "ysd-$t -V"
 done
 for d in README.md docs/*.md; do
@@ -104,6 +108,9 @@ shutdown
 EOT
 out=$(bin/ysd-sim -q -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
 chk() { echo "$out" | grep -q "$2" && ok "os: $1" || bad "os: $1" "$out"; }
+chk "boot banner: logo, version, mode, memory, server status" "YMK microkernel 0\.[0-9]*\.[0-9]*"
+chk "boot banner: memory line" "memory    : 512 KB RAM, [0-9]* KB free"
+chk "boot banner: server status lines" "\[ ok \] file system server (YFS)"
 chk "kernel boots, shell runs Forth" "^3  ok"
 chk "user-defined words (compile in user mode)" "^25  ok"
 chk "recursion in resident compiler" "^5040  ok"
@@ -116,6 +123,113 @@ for pat in A5 5A; do
     outf=$(bin/ysd-sim -q -I $pat -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
     echo "$outf" | grep -q "SRV: done after 301 requests" && echo "$outf" | grep -q "sieve: 1899 primes" && ok "os: boots and runs with -I $pat" || bad "os -I $pat" "$outf"
 done
+
+echo "== YSD8003 storage controller and SD boot (DOS mode / ROMFS fallback)"
+B=build/sd; mkdir -p $B
+bin/ysd-mkdisk -o $B/pat8.img -p 8 && bin/ysd-mkdisk -o $B/zero.img -z 64
+out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
+out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
+make -s build/disk.img >/dev/null 2>build/make.err || bad "disk image build" "$(cat build/make.err)"
+cat > $B/in_short.txt <<'EOT'
+progs
+run hello
+shutdown
+EOT
+mode() { bin/ysd-sim -q -F -R $2 -P 20000 $3 -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1; }
+# DOS mode: the whole OS test script, with NO program ROM loaded (-L): programs come from the SD image in RAM
+out=$(bin/ysd-sim -q -F -R 9000000 -P 20000 -S build/disk.img -i build/os_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+dchk() { echo "$out" | grep -q "$2" && ok "dos: $1" || bad "dos: $1" "$out"; }
+dchk "boot loader finds the OS on the SD card" "SD card : OS found, loading (DOS mode)"
+dchk "kernel reports DOS mode" "boot mode : DOS  (OS and programs loaded from the SD card)"
+dchk "shell runs Forth" "^3  ok"
+dchk "ROMFS program list comes from the SD image" "3 hello"
+dchk "C program from SD (no program ROM present)" "Hello from a C program in user mode"
+dchk "C program: malloc/sbrk + compute (sieve)" "sieve: 1899 primes"
+dchk "IPC stress (server + 2 clients, preemption)" "SRV: done after 301 requests"
+for pat in A5 5A; do
+    outf=$(bin/ysd-sim -q -I $pat -F -R 9000000 -P 20000 -S build/disk.img -i build/os_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+    echo "$outf" | grep -q "SRV: done after 301 requests" && ok "dos: boots and runs with -I $pat" || bad "dos -I $pat" "$outf"
+done
+# ROMFS fallbacks (program ROM loaded as usual): no card / blank card / bad header / corrupt kernel / corrupt programs / truncated card
+fb() { out=$(bin/ysd-sim -q -F -R 1500000 -P 20000 $2 -L 0x80000:build/rom.bin -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1)
+       echo "$out" | grep -q "$3" && echo "$out" | grep -q "boot mode : ROMFS" && echo "$out" | grep -q "Hello from a C program in user mode" && ok "romfs fallback: $1" || bad "romfs fallback: $1" "$out"; }
+fb "no SD card" "" "SD card : not present, ROMFS mode"
+fb "blank card (no OS)" "-S $B/zero.img" "SD card : no OS found, ROMFS mode"
+fb "card with data but no OS" "-S $B/pat8.img" "SD card : no OS found, ROMFS mode"
+cp build/disk.img $B/badhdr.img;  printf '\377' | dd of=$B/badhdr.img  bs=1 seek=40 conv=notrunc 2>/dev/null
+fb "invalid OS header (checksum)" "-S $B/badhdr.img" "SD card : invalid OS header, ROMFS mode"
+cp build/disk.img $B/badkern.img; printf '\377\377' | dd of=$B/badkern.img bs=1 seek=$((512+100)) conv=notrunc 2>/dev/null
+fb "corrupt kernel image (word-sum)" "-S $B/badkern.img" "SD card : OS image corrupt, ROMFS mode"
+cp build/disk.img $B/badprog.img; printf '\377\377' | dd of=$B/badprog.img bs=1 seek=$((512*29+9000)) conv=notrunc 2>/dev/null
+fb "corrupt program archive (word-sum)" "-S $B/badprog.img" "SD card : OS image corrupt, ROMFS mode"
+head -c $((512*100)) build/disk.img > $B/trunc.img
+fb "truncated card (read beyond the end)" "-S $B/trunc.img" "SD card : OS image corrupt, ROMFS mode"
+
+echo "== SD card file system: sdrv + fs servers (YFS), SYS_EXEC from the card"
+make -s build/disk.img build/data.img >/dev/null 2>build/make.err || bad "card images build" "$(cat build/make.err)"
+cat > $B/fs_in.txt <<'EOT'
+ls
+ls /bin
+cat /etc/motd
+run sdhello
+run hello
+run hello
+run sdhello
+run /bin/sieve
+run fstest
+ps
+shutdown
+EOT
+fsrun() { bin/ysd-sim -q -F -P 20000 $1 -i $B/fs_in.txt -c 4000000000 build/os/kernel.hex 2>&1; }
+fschk() { echo "$out" | grep -q "$3" && ok "$1: $2" || bad "$1: $2" "$out"; }
+for mode in dos romfs; do
+    if [ $mode = dos ]; then out=$(fsrun "-R 12000000 -S build/disk.img"); else out=$(fsrun "-R 900000 -L 0x80000:build/rom.bin -S build/data.img"); fi
+    fschk $mode "ls lists the root directory" "^etc  <dir>"
+    fschk $mode "ls /bin" "^sdhello "
+    fschk $mode "cat a file of the card" "^YMK SD card: hello from /etc/motd"
+    fschk $mode "application started from the card" "Hello from an application stored on the SD card"
+    fschk $mode "C program from the card by path (sieve)" "sieve: 1899 primes"
+    fschk $mode "fstest: stat/read/readdir/exec/validation checks" "fstest: PASS"
+    fschk $mode "program from the card runs without privileges" "sdpriv: privileges denied, ok"
+    [ "$(echo "$out" | grep -c 'Hello from an application stored on the SD card')" -ge 3 ] && ok "$mode: card programs can be started repeatedly (frames are returned)" || bad "$mode: repeated start" "$out"
+done
+out=$(fsrun "-R 12000000 -I A5 -S build/disk.img"); fschk dos "file system with -I A5" "fstest: PASS"
+# no card / a card without a YFS volume / broken executables
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+fschk nocard "ls reports an I/O error" "error -12"
+fschk nocard "run of a card program fails cleanly" "no such program"
+fschk nocard "ROM programs still run" "Hello from a C program in user mode"
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/pat8.img -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+fschk noyfs "ls reports no file system" "error -13"
+head -c 100 build/uc/sdhello.yxe > $B/trunc.yxe
+bin/ysd-mkdisk -o $B/bad.img -a /bin/trunc=$B/trunc.yxe -a /bin/text=tests/sd/motd.txt -a /bin/sdnop=build/uc/sdnop.yxe
+printf 'run /bin/trunc\nrun /bin/text\nrun /bin/sdnop\nrun /bin/none\nls /bin\nshutdown\n' > $B/bad_in.txt
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+[ "$(echo "$out" | grep -c 'no such program')" = "3" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text / missing executables are rejected; the system keeps running" || bad "bad executables" "$out"
+
+echo "== UART receive at the 9600 baud line rate (no testbench flow control): the kernel fast path and the RX ring"
+printf 'help\nps\n1 2 + .\n: sq dup * ;\n5 sq .\n' > $B/rate1.txt
+printf 'run hello\n1 2 + .\n7 8 * .\nrun sieve\nprogs\nshutdown\n' > $B/rate2.txt
+{ printf '1 2 + . 3 4 + . 5 6 + . 7 8 + . 9 10 + . 11 12 + . 13 14 + . 15 16 + . 17 18 + . 19 20 + . 21 22 + . 23 24 + . '; printf '25 26 + . 27 28 + . 29 30 + . 31 32 + . 33 34 + . 35 36 + . 37 38 + . 39 40 + . 41 42 + . 43 44 + .\n'; } > $B/rate3.txt
+lr() { bin/ysd-sim -R $2 -P 4167 $3 -i $4 -c 1500000000 build/os/kernel.hex 2>&1; }
+rchk() { echo "$out" | grep -q "$3" && ok "$1: $2" || bad "$1: $2" "$out"; }
+for mode in romfs dos; do
+    if [ $mode = romfs ]; then M="-L 0x80000:build/rom.bin"; R=20000000; else M="-S build/disk.img"; R=30000000; fi
+    out=$(lr x $R "$M" $B/rate1.txt)
+    rchk $mode "help at line rate" "^commands: ps"
+    rchk $mode "ps at line rate" "^tid state prio program"
+    rchk $mode "Forth definitions at line rate" "^25  ok"
+    [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no UART overrun (typed-ahead lines)" || bad "$mode: overrun" "$out"
+    out=$(lr x $R "$M" $B/rate3.txt)
+    rchk $mode "a 190-character line pasted at line rate" "43 44 + . *\|3 7 11 15"
+    [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun on a long pasted line" || bad "$mode: overrun (long line)" "$out"
+    out=$(lr x $R "$M" $B/rate2.txt)
+    rchk $mode "input typed ahead while a program starts and runs" "^3  ok"
+    rchk $mode "second typed-ahead line" "^56  ok"
+    rchk $mode "program after typed-ahead input" "sieve: 1899 primes"
+    [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun while programs are loaded" || bad "$mode: overrun (programs)" "$out"
+done
+out=$(lr x 20000000 "-I A5 -L 0x80000:build/rom.bin" $B/rate1.txt); rchk romfs "help at line rate with -I A5" "^commands: ps"
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

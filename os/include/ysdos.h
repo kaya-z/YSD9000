@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  SYS_EXEC/PUTDATA/GETDATA, block and file system protocols, fs client API.
  *   0.1.0  2026-10-03  Added SYS_SHUTDOWN (20) to match os/kernel/defs.fs.
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
@@ -34,10 +35,15 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SYS_PS 18
 #define SYS_PROGNAME 19
 #define SYS_SHUTDOWN 20
+#define SYS_EXEC 21
+#define SYS_PUTDATA 22
+#define SYS_GETDATA 23
 
 #define YSD_ANY (-1)
 #define SVC_CONSOLE 0
 #define SVC_TIMER 1
+#define SVC_BLOCK 2
+#define SVC_FS 3
 #define F_IO 1
 #define F_SPAWN 2
 #define F_IRQ 4
@@ -49,6 +55,30 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define CON_PUTC 1
 #define CON_WRITE 2
 #define CON_GETC 3
+
+/* ---- block driver service (os/user/sdrv.c, YSD8003 SD card) ----------------------------------------
+ * BLK_READ: w1 = LBA low, w2 = LBA high, w3 = address of a 512-byte writable buffer in the caller -> reply tag = 0 / <0
+ * BLK_INFO: -> reply tag = 0 (card initialised) / <0 (no card), w1/w2 = sector count low/high               */
+#define BLK_READ 1
+#define BLK_INFO 2
+
+/* ---- file system service (os/user/fs.c, YFS volume on the SD card; docs/FS.md) ------------------------
+ * Every request is a call with tag = operation and w1 = address of an fs_req_t in the caller's memory.
+ * Reply tag = status (>= 0 ok, < 0 error), w1/w2/w3 = results (see the wrappers in lib/os_fs.c).          */
+#define FS_STAT 1
+#define FS_READ 2
+#define FS_READDIR 3
+#define FS_EXEC 4
+#define FS_INFO 5
+#define FS_ENOENT (-10)          /* no such file or directory */
+#define FS_ENOTDIR (-11)         /* path component is not a directory / operation needs a file */
+#define FS_EIO (-12)             /* no card or read error */
+#define FS_ENOFS (-13)           /* no valid YFS volume */
+#define FS_EBIG (-14)            /* file too large to load */
+#define FS_TYPE_FILE 1
+#define FS_TYPE_DIR 2
+typedef struct { unsigned path, off_lo, off_hi, buf, len, arg; } fs_req_t;       /* 12 bytes */
+typedef struct { char name[16]; unsigned type, flags, start_lo, start_hi, size_lo, size_hi, rsv0, rsv1; } fs_dirent_t;   /* 32 bytes = on-disk entry */
 
 int _ipc(int nr, int peer, ysd_msg_t *m);             /* raw system call; returns r0 */
 int ysd_send(int dest, ysd_msg_t *m);
@@ -67,6 +97,15 @@ int ysd_progname(int id, char *name9);
 int ysd_findprog(const char *name);                    /* program id by name or -1 */                 /* 8-char name -> NUL terminated; 0 if ok */
 int ysd_ps(int slot, int *state, int *prio, int *prog);
 void *sbrk(int n);
+int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag);       /* new task from a YXE image in memory -> tid / <0 */
+int ysd_putdata(int to_tid, unsigned remote, const void *local, unsigned len);     /* local -> memory of a task blocked in a call to us */
+int ysd_getdata(int from_tid, unsigned remote, void *local, unsigned len);         /* memory of that task -> local */
+/* file system client (lib/os_fs.c) */
+int ysd_fs_info(unsigned long *sectors);
+int ysd_fs_stat(const char *path, unsigned long *size, int *type);
+int ysd_fs_read(const char *path, unsigned long offset, void *buf, unsigned len);    /* bytes read / <0 */
+int ysd_fs_readdir(const char *dir, unsigned index, fs_dirent_t *ent);               /* 0 ok, 1 end of directory, <0 error */
+int ysd_fs_exec(const char *path, int prio);                                         /* tid / <0 */
 void ysd_flush(void);
 unsigned long ysd_cycles(void);                         /* 32-bit clock counter (mfsr cyclo/cychi) */
 

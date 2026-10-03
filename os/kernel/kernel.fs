@@ -4,6 +4,10 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-03  Boot banner (logo, version, mode, memory).
+\   0.1.0  2026-10-03  rx_flag check, um_mask.
+\   0.1.0  2026-10-03  Dispatch of the new system calls.
+\   0.1.0  2026-10-03  Boot mode banner (ROMFS / DOS).
 \ ============================================================
 \ ===========================================================================
 \  YMK: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -17,6 +21,7 @@ include task.fs
 include ipc.fs
 include syscall.fs
 include loader.fs
+include version.fs                 \ generated from src/common/version.h: : .ver ( -- ) prints the version
 
 : bye ( code -- )  hal-halt ;
 
@@ -37,8 +42,8 @@ include loader.fs
 : sys-irq-attach ( -- )
     me TCB_FLAGS + @ F_IRQ and 0= if E_PERM ret! exit then
     me irq1_owner !
-    hal-irqmask@ 2 or hal-irqmask!  0 ret! ;
-: sys-irq-done ( -- )    hal-irqmask@ 2 or hal-irqmask!  0 ret! ;
+    um_mask @ 2 or um_mask !  0 ret! ;
+: sys-irq-done ( -- )    um_mask @ 2 or um_mask !  0 ret! ;
 : sys-debug ( -- )       me 1 reg@ ksim-emit  0 ret! ;
 : sys-kill ( -- )
     me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then
@@ -87,6 +92,9 @@ include loader.fs
         SYS_KILL       of sys-kill      endof
         SYS_PS         of sys-ps        endof
         SYS_PROGNAME   of sys-progname  endof
+        SYS_EXEC       of sys-exec      endof
+        SYS_PUTDATA    of sys-putdata   endof
+        SYS_GETDATA    of sys-getdata   endof
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;
@@ -95,13 +103,19 @@ include loader.fs
     k-fault-report
     me -1 kill-task ;
 
+\ The kernel runs with interrupts on but only IRQ1 open: the UART receive fast path (hal.fs) must be able to run
+\ within the 4167 clocks of a character even while a long kernel event is in progress.  It never touches kernel data
+\ except rx_flag; the flag is turned into the notification here, with interrupts off, after the event's work.
+: rx-check ( -- )  rx_flag @ if  0 rx_flag !  irq-dev  then ;
 : kernel-event ( -- )
+    hal-kenter
     k_cause @ case
         X_TRAP0 of syscall    endof
         X_IRQ0  of irq-timer  endof
         X_IRQ1  of  [ DEBUG ] [IF] ['] ksim-emit 'emit @ >r 'emit ! ." <I" irq1_owner @ ?dup if state@ . then ." >" r> 'emit ! [THEN]  irq-dev    endof
         user-fault
     endcase
+    hal-kleave  rx-check
     schedule ;
 
 \ ---- boot -----------------------------------------------------------------------------------------
@@ -112,16 +126,29 @@ include loader.fs
     idle-addr 0 r@ init-frame
     r@ enq  r> drop ;
 
+: banner ( -- )
+    cr
+    ."   __   __  __  __   _  __" cr
+    ."   \ \ / / |  \/  | | |/ /     YMK microkernel " .ver cr
+    ."    \ V /  | |\/| | | ' /      YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr
+    ."     | |   | |  | | | . \ " cr
+    ."     |_|   |_|  |_| |_|\_\" cr
+    cr
+    ."   boot mode : " boot_mode @ if ." DOS  (OS and programs loaded from the SD card)" else ." ROMFS  (kernel and programs in ROM)" then cr ;
+: banner-memory ( -- )
+    ."   memory    : " NPAGES 4 * . ." KB RAM, " free_pages @ 4 * . ." KB free" cr cr ;
+
 : boot ( -- )
     kinit-console
-    ." YMK microkernel, YSD9000_poc" cr
+    banner
     init-kmap  hal-mmu-on
-    init-pages  init-tasks
+    init-pages  init-rxring  init-tasks
+    banner-memory
     make-idle
     0  F_SPAWN F_IO or F_IRQ or F_EXEC or  P_NORMAL  spawn-task
     dup 0< abort" cannot start init"
     drop
-    1 hal-irqmask!                       \ IRQ0 (timer) only; IRQ1 is enabled by the driver that attaches to it
+    1 um_mask !                          \ IRQ0 (timer) only; IRQ1 is enabled by the driver that attaches to it (applied by hal-resume)
     schedule ;
 
 CODE main-entry   next

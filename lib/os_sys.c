@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  ysd_exec, ysd_putdata, ysd_getdata.
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -89,6 +90,25 @@ unsigned long ysd_cycles(void)
     unsigned int lo, hi;
     __asm__ volatile ("mfsr %0, cyclo\n\tmfsr %1, cychi" : "=r"(lo), "=r"(hi));
     return ((unsigned long)hi << 16) | lo;
+}
+
+int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag)
+{
+    ysd_msg_t m;
+    m.tag = flags; m.w1 = prio; m.w2 = (int)len; m.w3 = tag;
+    return _ipc(SYS_EXEC, (int)image, &m);
+}
+int ysd_putdata(int to_tid, unsigned remote, const void *local, unsigned len)
+{
+    ysd_msg_t m;
+    m.tag = (int)remote; m.w1 = (int)local; m.w2 = (int)len; m.w3 = 0;
+    return _ipc(SYS_PUTDATA, to_tid, &m);
+}
+int ysd_getdata(int from_tid, unsigned remote, void *local, unsigned len)
+{
+    ysd_msg_t m;
+    m.tag = (int)remote; m.w1 = (int)local; m.w2 = (int)len; m.w3 = 0;
+    return _ipc(SYS_GETDATA, from_tid, &m);
 }
 
 /* ---- console ------------------------------------------------------------------------------- */

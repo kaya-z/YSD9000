@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-03  YSD8003 register macros.
  * ============================================================ */
 /* YSD9000_poc hardware access from C */
 #ifndef _YSD9000_H
@@ -22,6 +23,18 @@
 #define TMR_SCORE_HI  (*(volatile unsigned int *)0xFC9E)
 #define IRQ_STAT   (*(volatile unsigned char *)0xFCB2)
 #define IRQ_MASK   (*(volatile unsigned char *)0xFCB4)
+/* YSD8003 storage controller (SD card, SPI mode; 8-bit bus) */
+#define SD_CMD      (*(volatile unsigned char *)0xFCA0)   /* 0 READ_SETUP, 1 WRITE_SETUP (not implemented in RTL), 2 EXEC */
+#define SD_STAT     (*(volatile unsigned char *)0xFCA2)   /* bit0 BUSY (first read after EXEC), bit1 ERROR, bit2 READY */
+#define SD_LBA_LO   (*(volatile unsigned int *)0xFCA4)
+#define SD_LBA_HI   (*(volatile unsigned int *)0xFCA6)
+#define SD_BUF_PTR  (*(volatile unsigned int *)0xFCA8)    /* 0..511 */
+#define SD_DATA     (*(volatile unsigned char *)0xFCAA)   /* read/write sector buffer byte, BUF_PTR++ */
+#define SD_IRQ_CTRL (*(volatile unsigned char *)0xFCAC)   /* bit0 IRQ_EN (completion and error) */
+#define SD_DISK_LO  (*(volatile unsigned int *)0xFCAE)    /* total sectors */
+#define SD_DISK_HI  (*(volatile unsigned int *)0xFCB0)
+#define SD_ERROR 2
+#define SD_READY 4
 #define SIM_EXIT   (*(volatile unsigned char *)0xFF00)
 #define SIM_PUTC   (*(volatile unsigned char *)0xFF02)
 /* TCR bits */

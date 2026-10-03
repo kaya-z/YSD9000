@@ -5,6 +5,8 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  UART RX overrun (late character dropped), -F testbench flow control, -I power-on fill, V bits reset.
+ *   0.1.0  2026-10-03  YSD8003 storage controller model (-S SD card image), INTC bit1.
+ *   0.1.0  2026-10-03  Longest kernel-mode stretch statistic.
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -69,6 +71,7 @@ static struct {
 } uart = { .stat = 1, .baud = 416 };
 #define TX_CYCLES 4167
 static int rx_pulse;
+static uint64_t k_stretch, k_stretch_max, k_stretch_at;   /* longest run of consecutive kernel-mode clocks (= interrupt latency bound) */
 static uint64_t rx_overruns;            /* characters dropped because RX_READY was still set (YSD8001 overrun rule) */
 static int opt_rx_flow;                /* -F : testbench holds the next character until RX_READY=0 (no overrun) */
 static int opt_fill = -1;              /* -I B : fill RAM, registers and page maps with byte B at power-on */
@@ -82,6 +85,114 @@ static struct {
 
 /* YSD8004 INTC */
 static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
+
+/* YSD8003 storage controller (SD card, SPI mode) -- behaviour of ref/ysd8003_storage_design_v0_3.md (RTL v0.7):
+ * 8-bit MMIO at FFCA0..FFCB1, automatic card initialisation after reset (EXEC during it is pended),
+ * single-block read (CMD17) for every EXEC (WRITE_SETUP is NOT implemented in the RTL, design doc D-1),
+ * BUSY latch on STAT, STAT read wait-state only on the pended-EXEC path (U-13), 1-clock IRQ pulse -> INTC bit1.
+ * The card itself is the host file given with -S (an external SD-card model for the testbench).  Timing is an
+ * ESTIMATE (ISA.md 9.0): init 6872 clocks with a card (RTL measurement), 4100 without; a 512-byte block read =
+ * 16 clocks per byte (SCK 2 MHz) x (6 cmd + 2 R1 + 2 token + 512 data + 2 CRC) + 20; a failed transfer (R1 != 0,
+ * no/uninitialised card, LBA beyond the end) = 16 x (6 + 10) + 20 clocks. */
+#define STOR_BASE      0xFFCA0
+#define SD_INIT_OK_CLK 6872
+#define SD_INIT_NO_CLK 4100
+#define SD_READ_CLK    (16 * (6 + 2 + 2 + 512 + 2) + 20)
+#define SD_ERR_CLK     (16 * (6 + 10) + 20)
+static struct {
+    uint8_t cmd, stat, irqctrl;               /* stat: bit1 ERROR, bit2 READY (reset: READY) */
+    uint32_t lba;
+    uint16_t bufptr;                          /* 9 bit */
+    int busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight, exec_err;
+    uint64_t init_end, exec_end;
+    uint8_t buf[512];
+} sd = { .stat = 4, .init_active = 1 };
+static uint8_t *disk_img; static size_t disk_len; static uint32_t disk_sectors;
+static int stor_pulse;
+static uint64_t sd_reads, sd_errors;
+
+static void sd_start_exec(void)
+{
+    int ok = disk_img && sd.init_ok && sd.lba < disk_sectors;
+    sd.exec_err = !ok; sd.in_flight = 1;
+    sd.exec_end = cycles + (ok ? SD_READ_CLK : SD_ERR_CLK);
+}
+static void sd_complete(void)
+{
+    sd.in_flight = 0; sd.exec_active = 0;
+    if (sd.exec_err) { sd.stat = 2; sd_errors++; }
+    else { memcpy(sd.buf, disk_img + (size_t)sd.lba * 512, 512); sd.stat = 4; sd_reads++; }
+    if (sd.irqctrl & 1) stor_pulse = 1;
+    if (opt_uart_trace) fprintf(stderr, "[sd %llu: transfer done lba=%u stat=%u]\n", (unsigned long long)cycles, sd.lba, sd.stat);
+}
+static void sd_init_done(void)
+{
+    sd.init_active = 0;
+    if (!sd.init_ok) {                                       /* S_ERROR: ERROR, pended EXEC discarded (v0.7 U-15) */
+        sd.stat = 2; sd.exec_pending = 0; sd.exec_active = 0;
+        if (sd.irqctrl & 1) stor_pulse = 1;
+    } else if (sd.exec_pending) { sd.exec_pending = 0; sd_start_exec(); }
+}
+static void sd_tick(void)
+{
+    if (sd.init_active && cycles >= sd.init_end) sd_init_done();
+    if (sd.in_flight && cycles >= sd.exec_end) sd_complete();
+}
+static void sd_stall(void)                                   /* ready_o = 0 on a STAT read while a transfer is in flight */
+{
+    while (sd.exec_active && !(sd.stat & 6)) {
+        uint64_t t = sd.init_active ? sd.init_end : sd.exec_end;
+        if (t > cycles) cycles = t;
+        sd_tick();
+    }
+}
+static void sd_exec(void)
+{
+    if (sd.in_flight || sd.exec_pending) return;
+    sd.busy_latch = 1; sd.stat = 0; sd.bufptr = 0;
+    if (sd.init_active) { sd.exec_pending = 1; sd.exec_active = 1; }
+    else { sd.exec_active = 0; sd_start_exec(); }           /* U-13: no wait-state on a direct EXEC */
+}
+static uint8_t sd_read8(unsigned off)
+{
+    switch (off) {
+    case 0x00: return sd.cmd;
+    case 0x02: {
+        if (sd.exec_active && !(sd.stat & 6)) { sd.busy_latch = 0; sd_stall(); }   /* D-10 */
+        uint8_t v = sd.busy_latch ? 1 : sd.stat;
+        sd.busy_latch = 0;
+        return v;
+    }
+    case 0x04: return sd.lba & 0xFF;
+    case 0x05: return (sd.lba >> 8) & 0xFF;
+    case 0x06: return (sd.lba >> 16) & 0xFF;
+    case 0x07: return (sd.lba >> 24) & 0xFF;
+    case 0x08: return sd.bufptr & 0xFF;
+    case 0x09: return sd.bufptr >> 8;
+    case 0x0A: { uint8_t v = sd.buf[sd.bufptr]; sd.bufptr = (sd.bufptr + 1) & 511; return v; }
+    case 0x0C: return sd.irqctrl;
+    case 0x0E: return disk_sectors & 0xFF;
+    case 0x0F: return (disk_sectors >> 8) & 0xFF;
+    case 0x10: return (disk_sectors >> 16) & 0xFF;
+    case 0x11: return disk_sectors >> 24;
+    default: return 0;                                       /* upper bytes of 16-bit registers read as 0 */
+    }
+}
+static void sd_write8(unsigned off, uint8_t v)
+{
+    switch (off) {
+    case 0x00: sd.cmd = v; if (v == 2) sd_exec(); break;
+    case 0x04: sd.lba = (sd.lba & ~0xFFu) | v; break;
+    case 0x05: sd.lba = (sd.lba & ~0xFF00u) | ((uint32_t)v << 8); break;
+    case 0x06: sd.lba = (sd.lba & ~0xFF0000u) | ((uint32_t)v << 16); break;
+    case 0x07: sd.lba = (sd.lba & 0x00FFFFFFu) | ((uint32_t)v << 24); break;
+    case 0x08: sd.bufptr = (sd.bufptr & 0x100) | v; break;
+    case 0x09: sd.bufptr = (sd.bufptr & 0xFF) | ((v & 1) << 8); break;
+    case 0x0A: sd.buf[sd.bufptr] = v; sd.bufptr = (sd.bufptr + 1) & 511; break;
+    case 0x0C: sd.irqctrl = v & 3; break;
+    default: break;                                          /* STAT, DISK_*: read only */
+    }
+}
 
 /* host input */
 static uint8_t *in_buf; static size_t in_len, in_pos;
@@ -123,8 +234,9 @@ static void dev_tick(void)
     }
     if (tmr.armed && tmr.timer_en && tmr.irq_en && cyc32 >= tmr.cnt) { tmr.armed = 0; tmr.irq_req = 1; }
     /* YSD8004: latch allowed sources */
-    uint8_t src = (rx_pulse ? 1 : 0) | ((uart.stat & 1) ? 4 : 0);
-    rx_pulse = 0;
+    sd_tick();
+    uint8_t src = (rx_pulse ? 1 : 0) | (stor_pulse ? 2 : 0) | ((uart.stat & 1) ? 4 : 0);
+    rx_pulse = 0; stor_pulse = 0;
     intc.stat |= src & ~intc.mask;
 }
 
@@ -162,6 +274,7 @@ static uint8_t io_read8(uint32_t pa)
         default: return 0;
         }
     }
+    if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) return sd_read8(pa - STOR_BASE);
     if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
         switch (pa - INTC_BASE) {
         case 0: return intc.stat;
@@ -208,6 +321,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         }
         return;
     }
+    if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) { sd_write8(pa - STOR_BASE, v); return; }
     if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
         switch (pa - INTC_BASE) {
         case 0: if (opt_uart_trace) fprintf(stderr, "[intc %llu: W2C %02X (stat was %02X)]\n", (unsigned long long)cycles, v, intc.stat); intc.stat &= ~v; break;
@@ -823,7 +937,9 @@ static void report(void)
     fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
             (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
             secs > 0 ? insns / secs / 1e6 : 0.0);
+    if (sd_reads || sd_errors) fprintf(stderr, "--- YSD8003: %llu sector reads, %llu errors\n", (unsigned long long)sd_reads, (unsigned long long)sd_errors);
     if (rx_overruns) fprintf(stderr, "--- UART RX overruns (characters dropped while RX_READY was set): %llu\n", (unsigned long long)rx_overruns);
+    if (kcycles && !opt_quiet) fprintf(stderr, "--- longest uninterrupted kernel-mode stretch (after boot): %llu clocks (ending at clock %llu)\n", (unsigned long long)k_stretch_max, (unsigned long long)k_stretch_at);
     if (kcycles) fprintf(stderr, "--- kernel mode: %llu clocks (%.1f%%), %llu instructions\n", (unsigned long long)kcycles, 100.0 * kcycles / cycles, (unsigned long long)kinsns);
     if (tmr.score && (tmr.sw_runs || opt_dhry_runs)) {
         double runs = opt_dhry_runs ? (double)opt_dhry_runs : (double)tmr.sw_runs;
@@ -885,6 +1001,7 @@ static void usage(void)
         "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0x80000:rom.bin)\n"
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
+        "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
         "  -F          lossless UART input: wait for RX_READY=0 before each frame (default: overrun drops the character, as the RTL)\n"
         "  -I BYTE     power-on fill (hex byte) for RAM, registers and page maps instead of zero (finds reliance on reset state)\n"
         "  -q          no statistics\n");
@@ -894,7 +1011,7 @@ int main(int argc, char **argv)
 {
     ysd_version_check(argc, argv, "ysd-sim");
     const char *hex = NULL;
-    const char *infile = NULL, *mapf = NULL;
+    const char *infile = NULL, *mapf = NULL, *sdfile = NULL;
     const char *bins[8]; int nbins = 0;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
@@ -908,6 +1025,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-W") && i + 1 < argc) opt_watch = (int)strtol(argv[++i], NULL, 16);
         else if (!strcmp(a, "-q")) opt_quiet = 1;
         else if (!strcmp(a, "-F")) opt_rx_flow = 1;
+        else if (!strcmp(a, "-S") && i + 1 < argc) sdfile = argv[++i];
         else if (!strcmp(a, "-I") && i + 1 < argc) opt_fill = (int)strtol(argv[++i], NULL, 16) & 0xFF;
         else if (!strcmp(a, "-p")) opt_prof = 1;
         else if (!strcmp(a, "-pk")) { opt_prof = 1; opt_prof_user = 2; }
@@ -939,6 +1057,14 @@ int main(int argc, char **argv)
         if (!d) die("cannot read %s", colon + 1);
         for (size_t j = 0; j < n; j++) mem[(addr + j) & PHYS_MASK] = (uint8_t)d[j];
     }
+    if (sdfile) {
+        size_t n;
+        disk_img = (uint8_t *)read_file(sdfile, &n);
+        if (!disk_img) die("cannot read SD image %s", sdfile);
+        disk_len = n; disk_sectors = (uint32_t)(n / 512);
+        sd.init_ok = 1; sd.init_end = SD_INIT_OK_CLK;
+    } else sd.init_end = SD_INIT_NO_CLK;                    /* no card: initialisation ends in ERROR */
+    memset(sd.buf, opt_fill < 0 ? 0 : opt_fill, sizeof sd.buf);
     if (infile) { size_t n; in_buf = (uint8_t *)read_file(infile, &n); if (!in_buf) die("cannot read %s", infile); in_len = n; }
     if (mapf) load_map(mapf);
 
@@ -963,7 +1089,11 @@ int main(int argc, char **argv)
         uint16_t ipc = pc;
         int kmode = !user_mode();
         step();
-        if (kmode) { kcycles += cycles - c0; kinsns++; }
+        if (kmode) {
+            kcycles += cycles - c0; kinsns++;
+            k_stretch += cycles - c0;
+            if (cycles > 2000000 && k_stretch > k_stretch_max) { k_stretch_max = k_stretch; k_stretch_at = cycles; }   /* after the boot sequence */
+        } else k_stretch = 0;
         if (opt_prof && nmsyms && (opt_prof_user == 0 || (opt_prof_user == 1) == !kmode)) { msym_t *s = sym_for(ipc); if (s) { s->cyc += cycles - c0; s->cnt++; } }
         dev_tick();
         (void)last_sym_pc;

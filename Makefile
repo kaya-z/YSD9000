@@ -4,6 +4,9 @@
 # Date    : 2026-10-03
 # History :
 #   0.1.0  2026-10-03  Initial release.
+#   0.1.0  2026-10-03  sdrv, fs, fstest, sdhello, sdnop, sdpriv; card images with a YFS volume.
+#   0.1.0  2026-10-03  ysd-mkdisk, sdboot.o, disk.img, run-dos.
+#   0.1.0  2026-10-03  build/gen/version.fs from version.h.
 # ============================================================
 # YSD9000_poc toolchain / libraries / OS
 CC      ?= gcc
@@ -23,7 +26,8 @@ CINC = -I lib/include
 
 YFORTH = $(BIN)/ysd-forth
 YMKROM = $(BIN)/ysd-mkromfs
-TOOLS = $(YMKROM) $(YFORTH) $(YAS) $(YLD) $(YSIM) $(YCC) $(BIN)/ysd-objdump $(YAR)
+YMKDISK = $(BIN)/ysd-mkdisk
+TOOLS = $(YMKDISK) $(YMKROM) $(YFORTH) $(YAS) $(YLD) $(YSIM) $(YCC) $(BIN)/ysd-objdump $(YAR)
 
 all: $(TOOLS) libs
 
@@ -45,6 +49,9 @@ $(YFORTH): src/forth/forth.c src/common/util.c src/common/util.h
 $(YMKROM): src/tools/mkromfs.c src/common/util.c src/common/util.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -o $@ src/tools/mkromfs.c src/common/util.c
+$(YMKDISK): src/tools/mkdisk.c src/common/util.c src/common/util.h
+	@mkdir -p $(BIN)
+	$(CC) $(CFLAGS) -o $@ src/tools/mkdisk.c src/common/util.c
 $(BIN)/ysd-objdump: src/tools/objdump.c $(COMMON) src/common/*.h
 	@mkdir -p $(BIN)
 	$(CC) $(CFLAGS) -o $@ src/tools/objdump.c $(COMMON)
@@ -72,8 +79,8 @@ $(BUILD)/lib/libc.a: $(LIBC_OBJ) $(YAR)
 $(BUILD)/lib/os_ipc.o: lib/os_ipc.s $(YAS)
 	@mkdir -p $(BUILD)/lib
 	$(YAS) -o $@ $<
-$(BUILD)/lib/libos.a: $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(YAR)
-	$(YAR) rc $@ $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o
+$(BUILD)/lib/libos.a: $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o $(YAR)
+	$(YAR) rc $@ $(BUILD)/lib/os_sys.o $(BUILD)/lib/os_ipc.o $(BUILD)/lib/os_fs.o
 $(BUILD)/lib/libbare.a: $(LIBBARE_OBJ) $(YAR)
 	$(YAR) rc $@ $(LIBBARE_OBJ)
 
@@ -93,7 +100,7 @@ test: all
 clean:
 	rm -rf $(BIN)/* $(BUILD)/*
 
-.PHONY: all libs clean
+.PHONY: all libs clean run-os run-dos
 
 # ---- Forth programs on bare metal: tests/forth/<name>.fs ----------------------------------
 FORTH_RT = $(BUILD)/forth/boot_bare.o $(BUILD)/forth/docol.o
@@ -107,15 +114,23 @@ $(BUILD)/f_%.hex: $(BUILD)/forth/%.o $(FORTH_RT) $(YLD) os/ld/bare.ld
 	$(YLD) -T os/ld/bare.ld -o $(BUILD)/f_$* -m $(BUILD)/f_$*.map $(FORTH_RT) $<
 
 # ---- OS kernel image -----------------------------------------------------------------------
-KERNEL_OBJ = $(BUILD)/os/kernel.o $(BUILD)/os/boot.o $(BUILD)/forth/docol.o
-$(BUILD)/os/kernel.o: os/kernel/*.fs os/hal/hal.fs forth/*.fs $(YFORTH) $(YAS)
+KERNEL_OBJ = $(BUILD)/os/kernel.o $(BUILD)/os/boot.o $(BUILD)/os/sdboot.o $(BUILD)/forth/docol.o
+$(BUILD)/gen/version.fs: src/common/version.h
+	@mkdir -p $(BUILD)/gen
+	sed -n 's/.*YSD_VERSION  *"\(.*\)".*/: .ver ." \1" ;/p' $< | head -1 > $@
+$(BUILD)/os/kernel.o: os/kernel/*.fs os/hal/hal.fs forth/*.fs $(BUILD)/gen/version.fs $(YFORTH) $(YAS)
 	@mkdir -p $(BUILD)/os
-	$(YFORTH) -c -I forth -I os/kernel -I os/hal -o $@ os/kernel/kernel.fs
+	$(YFORTH) -c -I forth -I os/kernel -I os/hal -I $(BUILD)/gen -o $@ os/kernel/kernel.fs
 $(BUILD)/os/boot.o: os/hal/boot.s $(YAS)
 	@mkdir -p $(BUILD)/os
 	$(YAS) -I forth -o $@ $<
+$(BUILD)/os/sdboot.o: os/hal/sdboot.s $(YAS)
+	@mkdir -p $(BUILD)/os
+	$(YAS) -o $@ $<
 $(BUILD)/os/kernel.hex: $(KERNEL_OBJ) os/ld/kernel.ld $(YLD)
 	$(YLD) -T os/ld/kernel.ld -o $(BUILD)/os/kernel -m $(BUILD)/os/kernel.map $(KERNEL_OBJ)
+$(BUILD)/os/kernel.bin: $(KERNEL_OBJ) os/ld/kernel.ld $(YLD)
+	$(YLD) -T os/ld/kernel.ld -f bin -o $(BUILD)/os/kernel $(KERNEL_OBJ)
 
 # ---- user programs: Forth (os/user/<name>.fs -> build/u/<name>.yxe) and C (os/user/<name>.c) -------
 UFORTH_RT = $(BUILD)/forth/user_start.o $(BUILD)/forth/docol.o
@@ -130,12 +145,29 @@ $(BUILD)/u/%.yxe: $(BUILD)/u/%.o $(UFORTH_RT) os/ld/user.ld $(YLD)
 
 # ---- complete system image: kernel + program ROM ------------------------------------------
 # program ids: 0 init, 1 console, 2 shell, then user programs (C or Forth)
-C_PROGS    = hello dhrystone sieve ipcsrv ipccli ipcdrv
+C_PROGS    = hello dhrystone sieve ipcsrv ipccli ipcdrv sdrv fs fstest
 ROMPROGS  ?= init=$(BUILD)/u/init.yxe console=$(BUILD)/u/console.yxe shell=$(BUILD)/u/shell.yxe \
              $(foreach p,$(C_PROGS),$(patsubst dhrystone,dhry,$(p))=$(BUILD)/uc/$(p).yxe)
 ROMDEPS    = $(BUILD)/u/init.yxe $(BUILD)/u/console.yxe $(BUILD)/u/shell.yxe $(foreach p,$(C_PROGS),$(BUILD)/uc/$(p).yxe)
 $(BUILD)/rom.bin: $(YMKROM) $(ROMDEPS)
 	$(YMKROM) -o $@ $(ROMPROGS)
+# DOS mode: the SD card image carries the kernel and the program archive (ROMFS format, loaded to RAM frame 0x50)
+DOS_PPN ?= 0x50
+$(BUILD)/rom_dos.bin: $(YMKROM) $(ROMDEPS)
+	$(YMKROM) -b $(DOS_PPN) -o $@ $(ROMPROGS)
+# files on the SD card (YFS volume): applications that start from the card, a text file, a data file with a known pattern
+$(BUILD)/pat3k.bin: $(YMKDISK)
+	@mkdir -p $(BUILD)
+	$(YMKDISK) -o $@ -p 6
+SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe \
+          -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
+SDDEPS  = $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+$(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
+	$(YMKDISK) -o $@ $(SDFILES)
+$(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDEPS)
+	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) -n "YMK $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
+run-dos: $(BUILD)/os/kernel.hex $(BUILD)/disk.img $(YSIM)
+	$(YSIM) -S $(BUILD)/disk.img $(BUILD)/os/kernel.hex
 run-os: $(BUILD)/os/kernel.hex $(BUILD)/rom.bin $(YSIM)
 	$(YSIM) -L 0x80000:$(BUILD)/rom.bin $(BUILD)/os/kernel.hex
 
