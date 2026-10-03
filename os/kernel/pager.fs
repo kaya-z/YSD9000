@@ -4,6 +4,7 @@
 \ Date    : 2026-10-04
 \ History :
 \   0.1.0  2026-10-04  Initial release.
+\   0.1.0  2026-10-04  MEMINFO reports resident heap pages.
 \ ============================================================
 \ ===========================================================================
 \  YMK pager support: the mechanisms behind the memory server (os/user/mm.c; docs/MM.md)
@@ -98,14 +99,21 @@ VARIABLE pf-t
             $FF and dup NPAGES u< if pg_used + c@ 1 = if swap 1+ swap then else drop then
         else drop then
     loop drop ;
-: sys-meminfo ( -- )                      \ r1 = 0: r0 = free frames, r2 = total, r3 = reserved;  r1 = tid: r0 = frames held, r2 = heap pages, r3 = serial
+: heap-resident ( tcb -- n )             \ pages of the heap [HEAPLO, BRK) that hold a frame (lazy heaps have holes)
+    0 swap
+    dup TCB_BRK + @ $FFF + 12 rshift  over TCB_HEAPLO + @ 12 rshift     ( n tcb hi lo )
+    2dup > if
+        do  dup TCB_UMAP + i 2* + @ PE_V and if swap 1+ swap then  loop
+    else 2drop then
+    drop ;
+: sys-meminfo ( -- )                      \ r1 = 0: r0 = free frames, r2 = total, r3 = reserved/shared;  r1 = tid: r0 = frames held, r2 = resident heap pages, r3 = serial
     me 1 reg@ ?dup 0= if
         free_pages @ ret!  NPAGES me 2 reg!  2 count-used 3 count-used + me 3 reg!  exit
     then
     dup tid-ok? 0= if drop E_NOTASK ret! exit then
     tcb dup alive? 0= if drop E_DEAD ret! exit then
     dup task-frames ret!
-    dup TCB_BRK + @ over TCB_HEAPLO + @ - 12 rshift  me 2 reg!
+    dup heap-resident me 2 reg!
     TCB_SERIAL + @ me 3 reg! ;
 
 \ ===========================================================================

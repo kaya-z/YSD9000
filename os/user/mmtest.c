@@ -46,7 +46,35 @@ int main(void)
 
     /* the address space is finite: the break cannot pass the top of the heap area */
     CHECK(sbrk(0x7000) == (void *)-1);                                            /* would pass 0xD000 (and wrap past 64 KB) */
-    CHECK(sbrk(-4096) == (void *)-1);                                             /* no shrinking */
+
+    /* sbrk can shrink: whole pages above the new break go back to the pool, a regrown page is zero again */
+    {
+        unsigned fa1, fa2, qa, sa;
+        unsigned char *old;
+        CHECK(ysd_mm_usage(me, &fa1, &qa, &s1) == 0);
+        old = (unsigned char *)sbrk(-4096);                                     /* the page of `buf` goes back */
+        CHECK(old == buf + 4096);
+        CHECK(ysd_mm_usage(me, &fa2, &qa, &sa) == 0 && fa2 == fa1 - 1);
+        CHECK((unsigned char *)sbrk(0) == buf);
+        CHECK(sbrk(-100) == (void *)buf && (unsigned char *)sbrk(0) == buf - 100);  /* inside a page: nothing is freed */
+        CHECK(ysd_mm_usage(me, &fa1, &qa, &sa) == 0 && fa1 == fa2);
+        CHECK(sbrk(100) == (void *)(buf - 100));
+        CHECK(sbrk(-0x6000) == (void *)-1);                                     /* not below the start of the heap */
+        CHECK(sbrk(-1) != (void *)-1 && sbrk(1) != (void *)-1);                 /* a one-byte shrink and grow */
+        buf = (unsigned char *)sbrk(4096);
+        CHECK(buf != (void *)-1 && buf[0] == 0 && buf[2999] == 0);               /* fresh page: zero, not the old pattern */
+        CHECK(ysd_mm_usage(me, &fa1, &qa, &s0) == 0);
+        for (i = 0; i < 20; i++) {                                              /* the quota counts what is held now */
+            unsigned char *t = (unsigned char *)sbrk(4096);
+            if (t == (void *)-1) { CHECK(0); break; }
+            t[0] = 1;
+            if (sbrk(-4096) == (void *)-1) { CHECK(0); break; }
+        }
+        CHECK(ysd_mm_usage(me, &fa2, &qa, &s1) == 0 && fa2 == fa1 && s1 == s0 + 20);
+    }
+
+    /* free() trims the heap: a program that allocates and frees 4 pages ten times stays within its 6-page quota */
+    CHECK(ysd_pm_run("memtrim", &code) == 0 && code == 0);
 
     /* a child that uses heap pages exits cleanly and every frame comes back (warm up the servers first) */
     CHECK(ysd_pm_run("memuse", &code) == 0 && code == 0);

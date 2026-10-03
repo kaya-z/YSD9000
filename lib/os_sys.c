@@ -8,6 +8,7 @@
  *   0.1.0  2026-10-04  ysd_setpm, ysd_reap, ysd_kill, ysd_shutdown.
  *   0.1.0  2026-10-04  ysd_setpager, ysd_nextfault, ysd_mapnew, ysd_resume, ysd_meminfo.
  *   0.1.0  2026-10-04  ysd_framealloc/framefree/findva/mapframe.
+ *   0.1.0  2026-10-04  __lesscore.
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -255,6 +256,13 @@ void exit(int code)
     for (;;) ;
 }
 void abort(void) { exit(134); }
+/* give pages at the top of the heap back to the system (free() calls this); returns 1 if they went */
+int __lesscore(char *end, unsigned int n)
+{
+    void *cur = sbrk(0);
+    if (cur != (void *)end || n == 0 || (n & 4095)) return 0;
+    return sbrk(-(int)n) != (void *)-1;
+}
 char *__morecore(unsigned int *n)
 {
     unsigned int want = (*n + 4095u) & ~4095u;

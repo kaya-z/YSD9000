@@ -13,6 +13,7 @@
 #   0.1.0  2026-10-04  Process server tests.
 #   0.1.0  2026-10-04  Memory server tests.
 #   0.1.0  2026-10-04  Shared memory tests.
+#   0.1.0  2026-10-04  (mmtest covers sbrk shrink and heap trimming).
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"

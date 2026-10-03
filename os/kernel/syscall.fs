@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  sbrk shrinks (negative request).
 \   0.1.0  2026-10-04  sbrk limit from TCB_BRKLIM.
 \   0.1.0  2026-10-04  Lazy sbrk (break overflow fixed), pager death handling.
 \   0.1.0  2026-10-04  Exit events and SYS_SETPM/SYS_REAP for the process server.
@@ -96,10 +97,28 @@ VARIABLE exq_n  VARIABLE exq_h            \ queued records / index of the oldest
 
 VARIABLE sb-old
 VARIABLE sb-new
-: sys-sbrk ( -- )                        \ r1 = bytes; returns the old break
+: brk-shrink ( n -- )                    \ n < 0: the pages above the new break go back to the pool (zeroed again when reused)
+    sb-old @ + sb-new !
+    sb-new @ me TCB_HEAPLO + @ u< if E_NOMEM ret! exit then      \ not below the start of the heap (also catches wrapping)
+    sb-new @ sb-old @ u> if E_NOMEM ret! exit then
+    sb-old @ $FFF + 12 rshift  sb-new @ $FFF + 12 rshift         ( endpage startpage )   \ the pages wholly above the new break
+    2dup > if
+        do
+            me TCB_UMAP + i 2* + @ dup PE_V and if
+                $FF and dup NPAGES u< if free-page else drop then      \ only frames that came from the pool (state 1)
+                0 i me umap-entry!
+            else drop then
+        loop
+    else 2drop then
+    sb-new @ me TCB_BRK + !
+    me hal-load-umap
+    sb-old @ ret! ;
+
+: sys-sbrk ( -- )                        \ r1 = bytes (negative: shrink); returns the old break
     me TCB_BRK + @ sb-old !
-    sb-old @ me 1 reg@ + sb-new !
-    sb-new @ sb-old @ u< if E_NOMEM ret! exit then              \ wrapped around 64 KB (or a negative request)
+    me 1 reg@ dup 0< if brk-shrink exit then
+    sb-old @ + sb-new !
+    sb-new @ sb-old @ u< if E_NOMEM ret! exit then              \ wrapped around 64 KB
     sb-new @  me TCB_BRKLIM + @  u> if E_NOMEM ret! exit then          \ D000, C000 for the console (its page C is the RX ring), lower with shared memory
     pg_tcb @  me TCB_FLAGS + @ F_MEM and 0=  and if              \ lazy heap: only the break moves, the pager hands out frames on touch
         sb-new @ me TCB_BRK + !  sb-old @ ret! exit

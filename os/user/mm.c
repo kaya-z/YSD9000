@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-04  Initial release.
  *   0.1.0  2026-10-04  Shared memory segments.
+ *   0.1.0  2026-10-04  Quota against the pages held now (sbrk can shrink).
  * ============================================================ */
 /* Memory server (the pager).  The kernel keeps the mechanisms: frames, page maps, forwarding of page faults.  This
  * server keeps the policy and the bookkeeping:
@@ -51,7 +52,11 @@ static void serve_faults(void)
         if (tid >= NT) { ysd_resume(tid, serial, MM_EQUOTA); continue; }
         a = &acct[tid];
         if (a->serial != serial) { a->serial = serial; a->served = 0; a->quota = quota_for(tag); }   /* a new task in this slot */
-        if (a->served >= a->quota) { st_denied++; ysd_resume(tid, serial, MM_EQUOTA); continue; }
+        {                                                                  /* the quota counts pages the task holds NOW (sbrk can shrink) */
+            unsigned fr, res, ser;
+            if (ysd_meminfo(tid, &fr, &res, &ser) < 0) continue;
+            if (res >= a->quota) { st_denied++; ysd_resume(tid, serial, MM_EQUOTA); continue; }
+        }
         r = ysd_mapnew(tid, serial, addr >> 12);
         if (r == 0) { a->served++; st_served++; ysd_resume(tid, serial, 0); }
         else if (r == -4) { st_refused++; ysd_resume(tid, serial, MM_EQUOTA); }       /* the pool is empty */

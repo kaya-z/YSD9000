@@ -39,7 +39,7 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | 9 | SPAWN | r1=プログラム id, r2=flags, r3=prio | 新タスク起動、tid を返す。flags は自分の部分集合のみ | F_SPAWN |
 | 10 | IRQ_ATTACH | – | 自分を IRQ1(YSD8004)の通知先にして、マスク解除 | F_IRQ |
 | 11 | IRQ_DONE | – | IRQ1 を再度許可(レベル信号を処理し終えた合図) | – |
-| 12 | SBRK | r1=増分バイト | 呼出し前のブレーク(確保領域の先頭)を返す。ページを割当て UMAP 再ロード。上限 0xD000 を超えると E_NOMEM | – |
+| 12 | SBRK | r1=増分バイト(負なら縮小) | 呼出し前のブレーク(確保領域の先頭)を返す。ページを割当て UMAP 再ロード。上限 0xD000 を超えると E_NOMEM | – |
 | 13 | SETSVC | r1=サービス番号(0–7) | 自分の tid をそのサービスとして登録(0=console, 1=timer) | – |
 | 14 | GETSVC | r1=サービス番号 | 登録 tid(名前解決) | – |
 | 15 | GETTID | – | 自分の tid | – |

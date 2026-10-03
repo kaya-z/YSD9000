@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-04  free() gives whole pages at the top of the heap back (heap_trim).
  * ============================================================ */
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 /* first-fit allocator; memory comes from the platform through __morecore() (bare: static region, OS: sbrk) */
 typedef struct blk { unsigned int size; struct blk *next; } blk_t;     /* size excludes header; low bit = in use */
 extern char *__morecore(unsigned int *n);
+extern int __lesscore(char *end, unsigned int n);
 static blk_t *heap_head, *heap_tail;
 
 static int heap_grow(unsigned int need)
@@ -65,6 +67,20 @@ void *malloc(size_t n)
     }
     return 0;
 }
+/* the free block at the top of the heap gives whole pages back to the system (OS: sbrk shrinks; bare metal: nothing) */
+static void heap_trim(void)
+{
+    blk_t *b = heap_tail;
+    unsigned int start, end, keep_end, give;
+    if (!b || (b->size & 1) || b->size < 4096 + 8) return;
+    start = (unsigned int)b + sizeof(blk_t);
+    end = start + b->size;
+    keep_end = (start + 2 + 4095u) & ~4095u;                 /* the page that holds the header and at least one word stays */
+    if (keep_end >= end) return;
+    give = end - keep_end;
+    if (!__lesscore((char *)end, give)) return;
+    b->size = keep_end - start;
+}
 void free(void *p)
 {
     blk_t *b;
@@ -72,6 +88,7 @@ void free(void *p)
     b = (blk_t *)((char *)p - sizeof(blk_t));
     b->size &= ~1;
     coalesce();
+    heap_trim();
 }
 void *calloc(size_t n, size_t m) { void *p = malloc(n * m); if (p) memset(p, 0, n * m); return p; }
 void *realloc(void *p, size_t n)
