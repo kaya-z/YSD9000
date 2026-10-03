@@ -4,6 +4,7 @@
  * Date    : 2026-10-04
  * History :
  *   0.1.0  2026-10-04  Initial release.
+ *   0.1.0  2026-10-04  ipcdrv needs no SPAWN right any more.
  * ============================================================ */
 /* Process server.  The kernel keeps the mechanisms (create a task from the ROM archive or from an image, kill, the
  * scheduler); this server keeps everything else about processes:
@@ -25,7 +26,6 @@ static proc_t tab[NT];
 
 static const struct { const char *name; unsigned flags; } policy[] = {       /* privileges of programs started here */
     { "shell", F_EXEC },        /* the shell compiles Forth into its data pages */
-    { "ipcdrv", F_SPAWN },      /* the IPC stress driver starts its server and clients itself */
     { "fstest", F_SPAWN },      /* the file system test also exercises SYS_EXEC directly */
     { 0, 0 }
 };

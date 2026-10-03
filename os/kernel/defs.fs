@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  SYS_ROMREAD.
 \   0.1.0  2026-10-04  TCB_BRKLIM, SYS_FRAMEALLOC..MAPFRAME.
 \   0.1.0  2026-10-04  Pager constants (F_MEM, S_FAULT, TCB_HEAPLO/SERIAL, SYS_SETPAGER..MEMINFO, SVC_MM).
 \   0.1.0  2026-10-04  SYS_SETPM/SYS_REAP, SVC_PM.
@@ -97,7 +98,8 @@
 31 CONSTANT SYS_FRAMEALLOC     \ memory manager: a zeroed frame that belongs to nobody (shared memory)
 32 CONSTANT SYS_FRAMEFREE      \ memory manager: give such a frame back (refused while any task still maps it)
 33 CONSTANT SYS_FINDVA         \ memory manager: a free run of pages in a task's address space, above its heap
-34 CONSTANT SYS_MAPFRAME       \ memory manager: map / unmap such a frame in a task's address space          \ process server: fetch the next exit record (tid, exit code, program tag)
+34 CONSTANT SYS_MAPFRAME       \ memory manager: map / unmap such a frame in a task's address space
+35 CONSTANT SYS_ROMREAD        \ read bytes of the program archive (ROM/RAM image) into the caller's memory: the file system server parses it          \ process server: fetch the next exit record (tid, exit code, program tag)
 
 \ errors
 -1 CONSTANT E_NOTASK

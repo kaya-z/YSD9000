@@ -46,7 +46,7 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | 16 | DEBUG | r1=文字 | シミュレータのデバッグ出力ポートへ 1 文字 | – |
 | 17 | KILL | r1=tid | 他タスクを強制終了(自分は E_INVAL) | F_SPAWN |
 | 18 | PS | r1=スロット | r0=状態+256×優先度、r2=プログラム id、r3=flags | – |
-| 19 | PROGNAME | r1=プログラム id | ROMFS の名前(8 文字)を r2..r5 に | – |
+| 19 | (PROGNAME) | – | **廃止**(ROM のプログラム名は fs サーバの `/rom` で引く) | – |
 | 20 | SHUTDOWN | r1=終了コード | システム停止(シミュレータ終了) | F_SPAWN |
 | 21 | EXEC | r1=YXE イメージのアドレス, r2=flags, r3=優先度, r4=長さ, r5=タグ | 呼び出し側のメモリのイメージから新タスクを作る(専用 RAM フレームにコピー)。SD カード上のアプリの起動に使う(`docs/FS.md`) | F_SPAWN |
 | 22 | PUTDATA | r1=相手 tid, r2=相手のアドレス, r3=自分のアドレス, r4=長さ | 自分のメモリを、自分への CALL で待っている相手へコピー | – |
@@ -59,6 +59,7 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | 31 | FRAMEALLOC | – | 持ち主のいない(共有用の)フレームを確保 | F_MEM |
 | 32 | FRAMEFREE | r1=ppn | そのフレームを返す(マップが残っていれば拒否) | F_MEM |
 | 33 | FINDVA | r1=tid, r2=ページ数 | 空きページ列を探す | F_MEM |
+| 35 | ROMREAD | r1=アーカイブのページ, r2=ページ内オフセット, r3=書込み先, r4=バイト数 | プログラムアーカイブのバイト列を呼び出し側に写す(fs サーバがディレクトリを解析する) | F_SPAWN |
 | 34 | MAPFRAME | r1=tid, r2=ページ, r3=ppn, r4=rw | 共有フレームのマップの追加/削除 | F_MEM |
 | 30 | MEMINFO | r1=tid(0=システム) | フレームの統計 | – |
 | 25 | REAP | – | 終了記録を 1 件取り出す(tid、終了コード、タグ)。プロセスサーバだけ | – |
@@ -115,6 +116,7 @@ YMK shell  --  Forth in user mode.  Type 'help' for the commands.
 カーネル(`boot.s` → Forth 変数 `boot_mode`/`kbase_ppn`/`kframes`/`prog_ppn`/`prog_frames`)は、受け取った値で KMAP(論理 0000-7FFF)を作り、カーネルとプログラムのフレームをフリープールから除外し、ローダ(`loader.fs`)はプログラムアーカイブの場所として `prog_ppn` を使う。以降は ROMFS モードと同じ: HAL init → kernel 初期化 → init(prog 0)→ console(prog 1)→ shell(prog 2)。
 
 **DOS モードの RAM 配置**(既定): カーネル = フレーム 00-04(物理 00000-04FFF)、プログラムアーカイブ = フレーム 40-70(物理 40000-)、残りがユーザのデータ/スタック用のフリープール。ブート時間は、SD からの読込み(約 270 セクタ)で約 680 万クロック(4 MHz で約 1.7 秒)。
+**ROM のプログラム一覧**は fs サーバの `/rom`(`progs` = `ls /rom`)。カーネルはアーカイブの生バイトを渡し(`SYS_ROMREAD`)、id からの起動(`SYS_SPAWN`)だけを持つ。
 **サーバ**: **mm(メモリサーバ。遅延ヒープのページャ、割当上限、`free`。`docs/MM.md`)**、console(UART)、sdrv(SD ブロック)、fs(YFS)、pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
 **SD カードの扱い(実行時)**: ブート後は、`sdrv`(ブロックドライバ)と `fs`(YFS ファイルシステムサーバ)が SD カードを読み、**カード上のアプリケーションを `run` で起動できる**(`docs/FS.md`。アプリをカードに入れる手順もここ)。DOS モードのカードには、OS・プログラムアーカイブの後ろに YFS ボリュームを置く(ブートブロックの +64 に位置を記録)。ROMFS モードでも、データカード(YFS が LBA 0)があれば同じように使える。
 **制限**: ① YSD8003 は読出し専用(RTL に書込み機能が無い)② カーネルは 28 KB まで③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)。
@@ -152,3 +154,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-04 | プロセスサーバ pm、SYS_SETPM/SYS_REAP、DOS モードのアーカイブ位置 0x40 |
 | 0.1.0 | 2026-10-04 | メモリサーバ mm、SYS_SETPAGER〜SYS_MEMINFO、起動メッセージに追加 |
 | 0.1.0 | 2026-10-04 | 共有メモリ用のシステムコール(31〜34) |
+| 0.1.0 | 2026-10-04 | SYS_ROMREAD、SYS_PROGNAME 廃止 |

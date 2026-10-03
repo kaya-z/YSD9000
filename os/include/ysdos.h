@@ -9,6 +9,7 @@
  *   0.1.0  2026-10-04  Process server protocol, SYS_SETPM/SYS_REAP, F_EXEC.
  *   0.1.0  2026-10-04  Memory server protocol, pager calls, F_MEM.
  *   0.1.0  2026-10-04  Shared memory protocol and calls.
+ *   0.1.0  2026-10-04  FS_PROG, SYS_ROMREAD, ysd_fs_prog, ysd_taskflags.
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
@@ -52,6 +53,7 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SYS_FRAMEFREE 32
 #define SYS_FINDVA 33
 #define SYS_MAPFRAME 34
+#define SYS_ROMREAD 35
 
 #define YSD_ANY (-1)
 #define SVC_CONSOLE 0
@@ -125,6 +127,7 @@ typedef struct { unsigned tid, state, prio, parent; char name[12]; } pm_ent_t;  
 #define FS_READDIR 3
 #define FS_EXEC 4
 #define FS_INFO 5
+#define FS_PROG 6                /* program name (or /rom/name) -> tag = program id of the ROM program archive, FS_ENOENT */
 #define FS_ENOENT (-10)          /* no such file or directory */
 #define FS_ENOTDIR (-11)         /* path component is not a directory / operation needs a file */
 #define FS_EIO (-12)             /* no card or read error */
@@ -148,8 +151,9 @@ int ysd_gettid(void);
 int ysd_spawn(int prog, int flags, int prio);
 int ysd_getsvc(int svc);
 int ysd_setsvc(int svc);
-int ysd_progname(int id, char *name9);
-int ysd_findprog(const char *name);                    /* program id by name or -1 */                 /* 8-char name -> NUL terminated; 0 if ok */
+int ysd_progname(int id, char *name9);                 /* name of ROM program `id` (via the file system server's /rom), 0 if ok */
+int ysd_findprog(const char *name);                    /* program id by name or -1 */
+int ysd_romread(unsigned page, unsigned off, void *buf, unsigned len);   /* bytes of the program archive (F_SPAWN) */
 int ysd_ps(int slot, int *state, int *prio, int *prog);
 void *sbrk(int n);
 int ysd_setpm(void);                                                               /* become the process server (F_SPAWN) */
@@ -188,7 +192,9 @@ int ysd_fs_info(unsigned long *sectors);
 int ysd_fs_stat(const char *path, unsigned long *size, int *type);
 int ysd_fs_read(const char *path, unsigned long offset, void *buf, unsigned len);    /* bytes read / <0 */
 int ysd_fs_readdir(const char *dir, unsigned index, fs_dirent_t *ent);               /* 0 ok, 1 end of directory, <0 error */
-int ysd_fs_exec(const char *path, int prio);                                         /* tid / <0 */
+int ysd_fs_exec(const char *path, int prio);
+int ysd_fs_prog(const char *name);                                                   /* ROM program id / <0 */
+int ysd_taskflags(int tid);                                                           /* privileges (F_*) of a task, <0 if none */                                         /* tid / <0 */
 void ysd_flush(void);
 unsigned long ysd_cycles(void);                         /* 32-bit clock counter (mfsr cyclo/cychi) */
 

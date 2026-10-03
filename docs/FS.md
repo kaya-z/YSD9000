@@ -73,8 +73,16 @@ PUTDATA/GETDATA は、サーバがクライアントの要求・パス・デー�
 | FS_READDIR=3 | ディレクトリ path の arg 番目のエントリ(32 バイト)を buf へ | 0 / 1(終端) |
 | FS_EXEC=4 | path を起動(arg=優先度 1 か 2) | tid |
 | FS_INFO=5 | ボリュームの総セクタ数 | w1/w2 |
+| FS_PROG=6 | プログラム名(または `/rom/名前`)から ROM プログラム id を引く | tag=id、無ければ `FS_ENOENT` |
 
 エラー: `FS_ENOENT -10`、`FS_ENOTDIR -11`、`FS_EIO -12`(カード無し/読出しエラー)、`FS_ENOFS -13`(YFS ボリュームが無い)、`FS_EBIG -14`、不正なポインタ等は `-5`、カーネルが拒否した exec はその値(`-5` など)。
+
+## ROM のプログラム一覧(`/rom`)
+プログラムアーカイブ(ROM、または DOS モードで SD から RAM に読み込んだもの)は、fs サーバが**仮想ディレクトリ `/rom`**として公開する。**カードが無くても使える**(`/rom` の処理はカードの読出しより前に行う)。アーカイブのディレクトリを解析するのは fs サーバで、カーネルは生のバイト列を渡すだけ(`SYS_ROMREAD`)。
+- `ls /rom`(シェルの `progs` も同じ内容): アーカイブの順にプログラムが並ぶ。エントリの `rsv0` がプログラム id。
+- `FS_STAT /rom/hello`(種別=ファイル、サイズ=イメージのバイト数)、`FS_READDIR /rom`、**`FS_PROG`**(プログラム名または `/rom/名前` → プログラム id。`ysd_fs_prog`、`ysd_findprog`)。
+- `FS_EXEC /rom/hello` / `run /rom/hello`: fs サーバが `SYS_SPAWN`(権限なしの flags 0)で起動する。プロセスサーバ(`run hello`)は、名前を `FS_PROG` で id に直し、**自分の権限表の flags**で起動する。
+- ROM のプログラムイメージはファイルとしては読めない(`FS_READ` は `FS_EIO`)。`ls /` にはカードのルートだけが出る(`/rom` は載らないが、パスで使える)。
 
 ## 手順: 自分のアプリを SD カードに入れて実行する
 
@@ -133,3 +141,4 @@ bin/ysd-sim -L 0x80000:build/rom.bin -S data.img build/os/kernel.hex
 | 0.1.0 | 2026-10-03 | 初版(YFS、sdrv/fs サーバ、SYS_EXEC/PUTDATA/GETDATA) |
 | 0.1.0 | 2026-10-03 | 「自分のアプリを SD カードに入れて実行する」手順と標準カードの内容を追記 |
 | 0.1.0 | 2026-10-04 | run は pm 経由、アーカイブ位置 0x40 |
+| 0.1.0 | 2026-10-04 | /rom(ROM のプログラム一覧)、FS_PROG |

@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  SYS_PROGNAME removed, SYS_ROMREAD dispatched.
 \   0.1.0  2026-10-04  Dispatch of the shared-memory calls.
 \   0.1.0  2026-10-04  Page faults of the lazy heap go to the pager; dispatch of the pager calls.
 \   0.1.0  2026-10-04  Dispatch of SETPM/REAP.
@@ -61,13 +62,6 @@ include version.fs                 \ generated from src/common/version.h: : .ver
     dup TCB_NAME + @ me 2 reg!
     TCB_FLAGS + @ me 3 reg! ;
 
-: sys-progname ( -- )                     \ r1 = program id -> name (8 chars) in r2..r5
-    me 1 reg@ dup rom-count u< 0= if drop E_NOTASK ret! exit then
-    rom-entry
-    [ DEBUG ] [IF] ['] ksim-emit 'emit @ >r 'emit ! ." <pn " dup . dup @ h. dup 2+ @ h. dup 4 + @ h. ." >" r> 'emit ! [THEN]
-    dup @ me 2 reg!  dup 2+ @ me 3 reg!  dup 4 + @ me 4 reg!  6 + @ me 5 reg!
-    0 ret! ;
-
 : sys-shutdown ( -- )   me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then  me 1 reg@ bye ;
 
 : dbg-hex ( n -- )  ['] ksim-emit 'emit @ >r 'emit ! h2. r> 'emit ! ;
@@ -95,7 +89,6 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_DEBUG      of sys-debug     endof
         SYS_KILL       of sys-kill      endof
         SYS_PS         of sys-ps        endof
-        SYS_PROGNAME   of sys-progname  endof
         SYS_EXEC       of sys-exec      endof
         SYS_PUTDATA    of sys-putdata   endof
         SYS_GETDATA    of sys-getdata   endof
@@ -110,6 +103,7 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_FRAMEFREE  of sys-framefree endof
         SYS_FINDVA     of sys-findva    endof
         SYS_MAPFRAME   of sys-mapframe  endof
+        SYS_ROMREAD    of sys-romread   endof
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;

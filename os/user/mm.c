@@ -6,6 +6,7 @@
  *   0.1.0  2026-10-04  Initial release.
  *   0.1.0  2026-10-04  Shared memory segments.
  *   0.1.0  2026-10-04  Quota against the pages held now (sbrk can shrink).
+ *   0.1.0  2026-10-04  Quota by privileges (no call to other servers).
  * ============================================================ */
 /* Memory server (the pager).  The kernel keeps the mechanisms: frames, page maps, forwarding of page faults.  This
  * server keeps the policy and the bookkeeping:
@@ -28,18 +29,15 @@ typedef struct { unsigned serial, quota, served; } acct_t;           /* per task
 static acct_t acct[NT];
 static unsigned st_served, st_denied, st_refused;
 
-static const struct { const char *name; unsigned pages; } quota_tab[] = {   /* heap pages (4 KB) a program may be given */
-    { "console", 1 }, { "sdrv", 1 }, { "pm", 2 }, { "fs", 9 }, { "shell", 4 }, { 0, 0 }
-};
-#define QUOTA_DEFAULT 6                                               /* 24 KB for everything else: the whole address space is 64 KB */
+#define QUOTA_DEFAULT 6                                               /* 24 KB: the whole address space is 64 KB */
+#define QUOTA_SERVER 9                                                /* 36 KB for the system servers */
 
-static unsigned quota_for(unsigned tag)
+/* The quota follows the privileges (SYS_PS flags), not names: this server must never call another server (the file
+ * system server could be blocked on a page fault of its own, waiting for us). */
+static unsigned quota_for(int tid)
 {
-    char name[9];
-    int i;
-    if (!(tag & 0x8000u) && ysd_progname((int)tag, name) == 0)
-        for (i = 0; quota_tab[i].name; i++) if (!strcmp(name, quota_tab[i].name)) return quota_tab[i].pages;
-    return QUOTA_DEFAULT;
+    int fl = ysd_taskflags(tid);
+    return fl > 0 && (fl & (F_IO | F_IRQ | F_SPAWN | F_MEM)) ? QUOTA_SERVER : QUOTA_DEFAULT;
 }
 
 static void serve_faults(void)
@@ -51,7 +49,7 @@ static void serve_faults(void)
         int r;
         if (tid >= NT) { ysd_resume(tid, serial, MM_EQUOTA); continue; }
         a = &acct[tid];
-        if (a->serial != serial) { a->serial = serial; a->served = 0; a->quota = quota_for(tag); }   /* a new task in this slot */
+        if (a->serial != serial) { a->serial = serial; a->served = 0; a->quota = quota_for(tid); }   /* a new task in this slot */
         {                                                                  /* the quota counts pages the task holds NOW (sbrk can shrink) */
             unsigned fr, res, ser;
             if (ysd_meminfo(tid, &fr, &res, &ser) < 0) continue;
@@ -186,10 +184,9 @@ int main(void)
             break;
         case MM_USAGE: {
             int tid = m.w1;
-            int st, pr, prog;
-            if (tid < 1 || tid >= NT || ysd_meminfo(tid, &a, &b, &c) < 0 || ysd_ps(tid, &st, &pr, &prog) < 0) { m.tag = -1; break; }
+            if (tid < 1 || tid >= NT || ysd_meminfo(tid, &a, &b, &c) < 0) { m.tag = -1; break; }
             m.tag = 0; m.w1 = (int)a;
-            m.w2 = (int)quota_for((unsigned)prog);
+            m.w2 = (int)quota_for(tid);
             m.w3 = acct[tid].serial == c ? (int)acct[tid].served : 0;
             break;
         }

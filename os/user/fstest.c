@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-04  /rom checks.
  * ============================================================ */
 /* File system self-test (a ROM program).  Expects the test card (make build/disk.img / build/data.img):
  *   /etc/motd (text)  /data/pat.bin (3072 bytes, byte x = 7*(x>>9) + (x&511))  /bin/sdhello  /bin/sieve  /empty (dir) */
@@ -66,6 +67,26 @@ int main(void)
     CHECK(ysd_fs_readdir("/empty", 0, &e) == 1);
     CHECK(ysd_fs_readdir("/etc/motd", 0, &e) == FS_ENOTDIR);
     CHECK(ysd_fs_readdir("/", 0, &e) == 0);
+
+    /* the ROM program archive is the directory /rom (served without any card): names, ids, sizes, FS_PROG */
+    {
+        int hello = ysd_fs_prog("hello"), n, found_fs = 0, found_pm = 0, ok_ids = 1;
+        char nm[9];
+        CHECK(ysd_fs_stat("/rom", &size, &type) == 0 && type == FS_TYPE_DIR);
+        CHECK(ysd_fs_stat("/rom/hello", &size, &type) == 0 && type == FS_TYPE_FILE && size > 4096UL);
+        CHECK(hello >= 3 && ysd_fs_prog("/rom/hello") == hello && ysd_fs_prog("nosuchprog") == FS_ENOENT);
+        CHECK(ysd_fs_prog("/bin/sdhello") == FS_ENOENT && ysd_fs_prog("/rom") == FS_ENOENT);
+        for (n = 0; ysd_fs_readdir("/rom", (unsigned)n, &e) == 0; n++) {
+            if (e.rsv0 != (unsigned)n || !(e.flags & 1)) ok_ids = 0;
+            if (strcmp(e.name, "fs") == 0) found_fs = 1;
+            if (strcmp(e.name, "pm") == 0) found_pm = 1;
+        }
+        CHECK(n >= 12 && ok_ids && found_fs && found_pm);
+        CHECK(ysd_fs_readdir("/rom", 999, &e) == 1);
+        CHECK(ysd_progname(hello, nm) == 0 && strcmp(nm, "hello") == 0 && ysd_findprog("hello") == hello && ysd_findprog("zz") == -1);
+        CHECK(ysd_fs_read("/rom/hello", 0, buf, 10) == FS_EIO);          /* program images are not readable as files */
+        CHECK(ysd_fs_stat("/rom/nosuch", &size, &type) == FS_ENOENT && ysd_fs_stat("/rom/hello/x", &size, &type) == FS_ENOTDIR);
+    }
 
     /* programs: a data file is not an executable (bad image), a missing file, then the real thing */
     CHECK(ysd_fs_exec("/etc/motd", 1) == -5);

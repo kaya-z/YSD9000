@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  progs = ls /rom (file system server).
 \   0.1.0  2026-10-04  free command.
 \   0.1.0  2026-10-04  run/kill/ps/shutdown through the process server.
 \   0.1.0  2026-10-03  Console client moved to conclient.fs; new banner.
@@ -18,14 +19,6 @@ include svc.fs
 include outer.fs
 
 include conclient.fs
-
-\ ---- program table ----------------------------------------------------------------------
-8 BYTES pname
-: progname ( id -- status )                     \ name of ROM program `id` into pname
-    >r 0 0 0 0 r> SYS_PROGNAME (trap)
-    pname 6 + !  pname 4 + !  pname 2+ !  pname ! ;
-: .pname   8 0 do pname i + c@ ?dup if emit else leave then loop ;
-: progs    ( -- )   0 begin dup progname 0= while  dup . .pname cr 1+ repeat drop ;
 
 \ ---- file system client (YFS on the SD card, via the fs server) -------------------------------
 12 BYTES fsreq                  \ fs_req_t: path off_lo off_hi buf len arg
@@ -53,6 +46,12 @@ VARIABLE fs-tid  VARIABLE fr1  VARIABLE fr2  VARIABLE fr3  VARIABLE li
     while  drop .ent cr  1 li +!
     repeat
     dup 1 = if drop else ." error " . cr then ;
+: rom-path  47 fpath c!  114 fpath 1+ c!  111 fpath 2 + c!  109 fpath 3 + c!  0 fpath 4 + c!  fpath fsreq ! ;     \ "/rom"
+: progs    ( -- )               \ the ROM program archive, served by the file system server as /rom
+    rom-path  0 li !
+    begin  0 0 fent 32 li @ req!  FS_READDIR fs-op  dup 0=
+    while  drop  li @ . 16 0 do fent i + c@ ?dup if emit else leave then loop cr  1 li +!
+    repeat  dup 1 = if drop else ." error " . cr then ;
 : cat ( "path" -- )             \ type a file of the card (first 64 KB)
     bl word dup c@ 0= if drop ." usage: cat <path>" cr exit then
     set-path  0 li !

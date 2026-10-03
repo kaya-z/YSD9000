@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  sys-romread.
 \   0.1.0  2026-10-04  brk-limit at spawn/exec.
 \   0.1.0  2026-10-04  HEAPLO at spawn/exec; prefault in GETDATA/PUTDATA.
 \   0.1.0  2026-10-03  SYS_EXEC, cross-address-space copy (SYS_GETDATA/PUTDATA).
@@ -214,3 +215,23 @@ VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
     me 1 reg@ ex-buf !  me 4 reg@ ex-len !  me 5 reg@ ex-tag !
     exec-valid? 0= if drop E_INVAL ret! exit then
     me 3 reg@ exec-task ret! ;
+
+\ the program archive as a read-only block device: the kernel only copies bytes, the file system server parses the directory
+VARIABLE rr-pg  VARIABLE rr-off  VARIABLE rr-da  VARIABLE rr-n  VARIABLE rr-done
+: sys-romread ( -- )      \ r1 = archive page, r2 = byte offset in that page (0..4095), r3 = destination, r4 = bytes -> bytes copied
+    me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then
+    me 1 reg@ dup prog_frames @ u< 0= if drop E_INVAL ret! exit then  rr-pg !
+    me 2 reg@ dup $1000 u< 0= if drop E_INVAL ret! exit then  rr-off !
+    me 3 reg@ rr-da !  me 4 reg@ rr-n !
+    me rr-da @ rr-n @ prefault  me hal-load-umap
+    me rr-da @ rr-n @ PE_RW urange-ok? 0= if E_INVAL ret! exit then
+    0 rr-done !
+    begin  rr-n @  rr-pg @ prog_frames @ u<  and  while
+        prog_ppn @ rr-pg @ + win-a-ro  rr-off @ +                          ( src )
+        me rr-da @ uentry $FF and win-b  rr-da @ $FFF and +               ( src dst )
+        rr-n @  $1000 rr-off @ -  umin  $1000 rr-da @ $FFF and -  umin    ( src dst chunk )
+        dup >r xmove
+        r@ negate rr-n +!  r@ rr-da +!  r@ rr-done +!
+        rr-off @ r> +  dup $1000 u< if rr-off ! else drop 0 rr-off !  1 rr-pg +! then
+    repeat
+    rr-done @ ret! ;

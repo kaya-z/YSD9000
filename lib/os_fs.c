@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-04  ysd_fs_prog, ysd_progname, ysd_findprog over /rom.
  * ============================================================ */
 /* libos: client side of the file system service (os/user/fs.c).  Requests carry the address of an fs_req_t. */
 #include "../os/include/ysdos.h"
@@ -67,4 +68,25 @@ int ysd_fs_exec(const char *path, int prio)
     fs_req_t rq;
     rq.path = (unsigned)path; rq.off_lo = rq.off_hi = rq.buf = rq.len = 0; rq.arg = (unsigned)prio;
     return fs_call(FS_EXEC, &rq, 0);
+}
+
+int ysd_fs_prog(const char *name)
+{
+    fs_req_t rq;
+    rq.path = (unsigned)name; rq.off_lo = rq.off_hi = rq.buf = rq.len = rq.arg = 0;
+    return fs_call(FS_PROG, &rq, 0);
+}
+int ysd_progname(int id, char *name)
+{
+    fs_dirent_t e;
+    int i;
+    if (ysd_fs_readdir("/rom", (unsigned)id, &e) != 0) return -1;
+    for (i = 0; i < 8 && e.name[i]; i++) name[i] = e.name[i];
+    name[i] = 0;
+    return 0;
+}
+int ysd_findprog(const char *name)
+{
+    int id = ysd_fs_prog(name);
+    return id < 0 ? -1 : id;
 }

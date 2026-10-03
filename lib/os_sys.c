@@ -9,6 +9,7 @@
  *   0.1.0  2026-10-04  ysd_setpager, ysd_nextfault, ysd_mapnew, ysd_resume, ysd_meminfo.
  *   0.1.0  2026-10-04  ysd_framealloc/framefree/findva/mapframe.
  *   0.1.0  2026-10-04  __lesscore.
+ *   0.1.0  2026-10-04  ysd_romread, ysd_taskflags (progname/findprog moved to os_fs.c).
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -46,29 +47,19 @@ int ysd_spawn(int prog, int flags, int prio)
     m.tag = flags; m.w1 = prio; m.w2 = m.w3 = 0;
     return _ipc(SYS_SPAWN, prog, &m);
 }
-int ysd_progname(int id, char *name)
+int ysd_romread(unsigned page, unsigned off, void *buf, unsigned len)
 {
     ysd_msg_t m;
-    int r, i;
-    m.tag = m.w1 = m.w2 = m.w3 = 0;
-    r = _ipc(SYS_PROGNAME, id, &m);
-    if (r < 0) return r;
-    for (i = 0; i < 8; i++) {
-        int w = i < 2 ? m.tag : i < 4 ? m.w1 : i < 6 ? m.w2 : m.w3;
-        name[i] = (i & 1) ? (w >> 8) & 0xFF : w & 0xFF;
-    }
-    name[8] = 0;
-    return 0;
+    m.tag = (int)off; m.w1 = (int)buf; m.w2 = (int)len; m.w3 = 0;
+    return _ipc(SYS_ROMREAD, (int)page, &m);
 }
-int ysd_findprog(const char *name)
+int ysd_taskflags(int tid)
 {
-    char buf[9];
-    int id, i;
-    for (id = 0; ysd_progname(id, buf) == 0; id++) {
-        for (i = 0; i < 8 && buf[i] && buf[i] == name[i]; i++) ;
-        if ((i == 8 || (!buf[i])) && (name[i] == 0)) return id;
-    }
-    return -1;
+    ysd_msg_t m;
+    int r;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    r = _ipc(SYS_PS, tid, &m);
+    return r < 0 ? r : m.w1;
 }
 int ysd_ps(int slot, int *state, int *prio, int *prog)
 {

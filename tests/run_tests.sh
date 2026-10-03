@@ -14,6 +14,7 @@
 #   0.1.0  2026-10-04  Memory server tests.
 #   0.1.0  2026-10-04  Shared memory tests.
 #   0.1.0  2026-10-04  (mmtest covers sbrk shrink and heap trimming).
+#   0.1.0  2026-10-04  /rom tests.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -274,6 +275,19 @@ for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
     else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "shmtest: PASS" && ok "$mode: shmtest (two processes share frames, read-only mapping, sbrk limit, removal, no leak, privileges)" || bad "$mode: shmtest" "$out"
+done
+
+echo "== ROM program list served by the file system server (/rom): works without a card"
+printf 'progs\nls /rom\nrun /rom/hello\nshutdown\n' > $B/rom_in.txt
+for mode in dos romfs nocard; do
+    case $mode in
+      dos) out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
+      romfs) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
+      nocard) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
+    esac
+    echo "$out" | grep -q "^3 hello" && echo "$out" | grep -q "^12 pm" && ok "$mode: progs lists the archive (ids and names) through /rom" || bad "$mode: progs" "$out"
+    echo "$out" | grep -q "^hello [0-9]*" && echo "$out" | grep -q "^shmtest " && ok "$mode: ls /rom" || bad "$mode: ls /rom" "$out"
+    echo "$out" | grep -q "Hello from a C program in user mode" && ok "$mode: run /rom/hello (the file system server starts a ROM program)" || bad "$mode: run /rom/hello" "$out"
 done
 echo
 echo "passed: $pass   failed: $fail"
