@@ -12,6 +12,7 @@
 #   0.1.0  2026-10-03  Boot banner checks.
 #   0.1.0  2026-10-04  Process server tests.
 #   0.1.0  2026-10-04  Memory server tests.
+#   0.1.0  2026-10-04  Shared memory tests.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -265,6 +266,14 @@ for mode in dos romfs; do
 done
 out=$(bin/ysd-sim -q -I A5 -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
 echo "$out" | grep -q "mmtest: PASS" && ok "dos: memory server with -I A5" || bad "dos: mmtest -I A5" "$out"
+
+echo "== shared memory (mm segments): attach, read-only mappings, deferred removal, frames returned"
+printf 'run shmtest\nshutdown\n' > $B/shm_in.txt
+for mode in dos romfs; do
+    if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    echo "$out" | grep -q "shmtest: PASS" && ok "$mode: shmtest (two processes share frames, read-only mapping, sbrk limit, removal, no leak, privileges)" || bad "$mode: shmtest" "$out"
+done
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

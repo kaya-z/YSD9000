@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  Dispatch of the shared-memory calls.
 \   0.1.0  2026-10-04  Page faults of the lazy heap go to the pager; dispatch of the pager calls.
 \   0.1.0  2026-10-04  Dispatch of SETPM/REAP.
 \   0.1.0  2026-10-03  Boot banner (logo, version, mode, memory).
@@ -105,6 +106,10 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_MAPNEW     of sys-mapnew    endof
         SYS_RESUME     of sys-resume    endof
         SYS_MEMINFO    of sys-meminfo   endof
+        SYS_FRAMEALLOC of sys-framealloc endof
+        SYS_FRAMEFREE  of sys-framefree endof
+        SYS_FINDVA     of sys-findva    endof
+        SYS_MAPFRAME   of sys-mapframe  endof
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;

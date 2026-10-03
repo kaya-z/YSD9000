@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  TCB_BRKLIM, SYS_FRAMEALLOC..MAPFRAME.
 \   0.1.0  2026-10-04  Pager constants (F_MEM, S_FAULT, TCB_HEAPLO/SERIAL, SYS_SETPAGER..MEMINFO, SVC_MM).
 \   0.1.0  2026-10-04  SYS_SETPM/SYS_REAP, SVC_PM.
 \   0.1.0  2026-10-03  NTASKS 16, SYS_EXEC/PUTDATA/GETDATA, SVC_BLOCK/SVC_FS.
@@ -41,6 +42,7 @@
 
 98  CONSTANT TCB_HEAPLO        \ start of the heap (the initial break); faults in [HEAPLO, BRK) go to the pager
 100 CONSTANT TCB_SERIAL        \ unique number of this incarnation of the slot (tids are reused)
+102 CONSTANT TCB_BRKLIM        \ the break may not pass this address (D000, C000 for the IRQ owner; lowered by shared mappings)
 
 \ task states
 0 CONSTANT S_FREE
@@ -91,7 +93,11 @@
 27 CONSTANT SYS_NEXTFAULT      \ pager: fetch the next fault record (tid, serial, address, cause, program tag)
 28 CONSTANT SYS_MAPNEW         \ pager: give the faulting task a zeroed frame for a heap page
 29 CONSTANT SYS_RESUME         \ pager: retry the faulted instruction (code 0) or kill the task with that code
-30 CONSTANT SYS_MEMINFO        \ frame statistics (system or one task)          \ process server: fetch the next exit record (tid, exit code, program tag)
+30 CONSTANT SYS_MEMINFO        \ frame statistics (system or one task)
+31 CONSTANT SYS_FRAMEALLOC     \ memory manager: a zeroed frame that belongs to nobody (shared memory)
+32 CONSTANT SYS_FRAMEFREE      \ memory manager: give such a frame back (refused while any task still maps it)
+33 CONSTANT SYS_FINDVA         \ memory manager: a free run of pages in a task's address space, above its heap
+34 CONSTANT SYS_MAPFRAME       \ memory manager: map / unmap such a frame in a task's address space          \ process server: fetch the next exit record (tid, exit code, program tag)
 
 \ errors
 -1 CONSTANT E_NOTASK

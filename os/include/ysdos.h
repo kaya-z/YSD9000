@@ -8,6 +8,7 @@
  *   0.1.0  2026-10-03  Added SYS_SHUTDOWN (20) to match os/kernel/defs.fs.
  *   0.1.0  2026-10-04  Process server protocol, SYS_SETPM/SYS_REAP, F_EXEC.
  *   0.1.0  2026-10-04  Memory server protocol, pager calls, F_MEM.
+ *   0.1.0  2026-10-04  Shared memory protocol and calls.
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
@@ -47,6 +48,10 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define SYS_MAPNEW 28
 #define SYS_RESUME 29
 #define SYS_MEMINFO 30
+#define SYS_FRAMEALLOC 31
+#define SYS_FRAMEFREE 32
+#define SYS_FINDVA 33
+#define SYS_MAPFRAME 34
 
 #define YSD_ANY (-1)
 #define SVC_CONSOLE 0
@@ -82,6 +87,16 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define MM_INFO 1                /* -> w1 free frames, w2 total frames, w3 reserved frames (kernel, archive, RX ring)   */
 #define MM_USAGE 2               /* w1 = tid -> w1 frames the task holds, w2 its quota (pages), w3 pages served to it   */
 #define MM_STATS 3               /* -> w1 faults served, w2 denied (quota), w3 refused (out of memory)                  */
+/* shared memory (segments live in the server; the kernel only provides frames and mappings):
+ * MM_SHM_GET: w1 = key, w2 = pages (1..8), w3 = 1 create if missing -> tag = segment id (>= 1) or error
+ * MM_SHM_ATTACH: w1 = id, w2 = 1 read/write, 0 read only -> w1 = address (pages above the heap, below the break limit)
+ * MM_SHM_DETACH: w1 = address.   MM_SHM_REMOVE: w1 = id (the frames are freed when no live task has it attached) */
+#define MM_SHM_GET 4
+#define MM_SHM_ATTACH 5
+#define MM_SHM_DETACH 6
+#define MM_SHM_REMOVE 7
+#define MM_ENOENT (-30)          /* no such segment                                                                     */
+#define MM_ENOMEM (-31)          /* no free frames, segment slots or address space                                      */
 #define MM_EQUOTA (-4)           /* exit code of a task killed because its quota or the memory ran out                  */
 #define MM_TAG_FAULT ((int)0xF200)  /* kernel -> memory server notification: page faults are waiting (SYS_NEXTFAULT)    */
 
@@ -152,11 +167,19 @@ int ysd_setpager(void);                                                         
 int ysd_nextfault(unsigned *serial, unsigned *addr, unsigned *cause, unsigned *tag);   /* tid / 0 none */
 int ysd_mapnew(int tid, unsigned serial, unsigned vpage);
 int ysd_resume(int tid, unsigned serial, int code);
+int ysd_framealloc(void);                                                          /* ppn / <0 (F_MEM) */
+int ysd_framefree(int ppn);
+int ysd_findva(int tid, unsigned pages);                                           /* first page of a free run / <0 */
+int ysd_mapframe(int tid, unsigned vpage, int ppn, int rw);                        /* ppn 0 unmaps */
 int ysd_meminfo(int tid, unsigned *a, unsigned *b, unsigned *c);                    /* tid 0: free, total, reserved; else frames, heap pages, serial */
 /* memory server client (lib/os_mm.c) */
 int ysd_mm_info(unsigned *freef, unsigned *total, unsigned *reserved);
 int ysd_mm_usage(int tid, unsigned *frames, unsigned *quota, unsigned *served);
 int ysd_mm_stats(unsigned *served, unsigned *denied, unsigned *refused);
+int ysd_shm_get(int key, unsigned pages, int create);                               /* id >= 1 / <0 */
+void *ysd_shm_attach(int id, int rw);                                               /* 0 on error */
+int ysd_shm_detach(void *p);
+int ysd_shm_remove(int id);
 int ysd_exec(const void *image, unsigned len, int flags, int prio, int tag);       /* new task from a YXE image in memory -> tid / <0 */
 int ysd_putdata(int to_tid, unsigned remote, const void *local, unsigned len);     /* local -> memory of a task blocked in a call to us */
 int ysd_getdata(int from_tid, unsigned remote, void *local, unsigned len);         /* memory of that task -> local */

@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  sbrk limit from TCB_BRKLIM.
 \   0.1.0  2026-10-04  Lazy sbrk (break overflow fixed), pager death handling.
 \   0.1.0  2026-10-04  Exit events and SYS_SETPM/SYS_REAP for the process server.
 \   0.1.0  2026-10-03  sbrk limit C000 for the IRQ owner (RX ring page).
@@ -99,7 +100,7 @@ VARIABLE sb-new
     me TCB_BRK + @ sb-old !
     sb-old @ me 1 reg@ + sb-new !
     sb-new @ sb-old @ u< if E_NOMEM ret! exit then              \ wrapped around 64 KB (or a negative request)
-    sb-new @  me TCB_FLAGS + @ F_IRQ and if $C000 else $D000 then  u> if E_NOMEM ret! exit then      \ the console's page C is the RX ring
+    sb-new @  me TCB_BRKLIM + @  u> if E_NOMEM ret! exit then          \ D000, C000 for the console (its page C is the RX ring), lower with shared memory
     pg_tcb @  me TCB_FLAGS + @ F_MEM and 0=  and if              \ lazy heap: only the break moves, the pager hands out frames on touch
         sb-new @ me TCB_BRK + !  sb-old @ ret! exit
     then

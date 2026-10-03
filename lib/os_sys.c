@@ -7,6 +7,7 @@
  *   0.1.0  2026-10-03  ysd_exec, ysd_putdata, ysd_getdata.
  *   0.1.0  2026-10-04  ysd_setpm, ysd_reap, ysd_kill, ysd_shutdown.
  *   0.1.0  2026-10-04  ysd_setpager, ysd_nextfault, ysd_mapnew, ysd_resume, ysd_meminfo.
+ *   0.1.0  2026-10-04  ysd_framealloc/framefree/findva/mapframe.
  * ============================================================ */
 /* libos: system call wrappers and console-backed stdio for C programs under YMK */
 #include <stdio.h>
@@ -147,6 +148,30 @@ int ysd_resume(int tid, unsigned serial, int code)
     ysd_msg_t m;
     m.tag = (int)serial; m.w1 = code; m.w2 = m.w3 = 0;
     return _ipc(SYS_RESUME, tid, &m);
+}
+int ysd_framealloc(void)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_FRAMEALLOC, 0, &m);
+}
+int ysd_framefree(int ppn)
+{
+    ysd_msg_t m;
+    m.tag = m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_FRAMEFREE, ppn, &m);
+}
+int ysd_findva(int tid, unsigned pages)
+{
+    ysd_msg_t m;
+    m.tag = (int)pages; m.w1 = m.w2 = m.w3 = 0;
+    return _ipc(SYS_FINDVA, tid, &m);
+}
+int ysd_mapframe(int tid, unsigned vpage, int ppn, int rw)
+{
+    ysd_msg_t m;
+    m.tag = (int)vpage; m.w1 = ppn; m.w2 = rw; m.w3 = 0;
+    return _ipc(SYS_MAPFRAME, tid, &m);
 }
 int ysd_meminfo(int tid, unsigned *a, unsigned *b, unsigned *c)
 {

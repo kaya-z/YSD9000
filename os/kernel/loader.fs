@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-10-04  brk-limit at spawn/exec.
 \   0.1.0  2026-10-04  HEAPLO at spawn/exec; prefault in GETDATA/PUTDATA.
 \   0.1.0  2026-10-03  SYS_EXEC, cross-address-space copy (SYS_GETDATA/PUTDATA).
 \   0.1.0  2026-10-03  Program archive location from prog_ppn.
@@ -74,6 +75,9 @@ VARIABLE cp-off
         alloc-page ?dup 0= if unloop exit then  PE_RW or  i ld-tcb @ umap-entry!
     loop ;
 
+: brk-limit ( -- )                                       \ where the heap of the new task must stop
+    ld-tcb @ TCB_FLAGS + @ F_IRQ and if $C000 else $D000 then  ld-tcb @ TCB_BRKLIM + ! ;
+
 : map-io ( -- )                                           \ I/O page for drivers, the RX ring page for the IRQ owner
     ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  then
     ld-tcb @ TCB_FLAGS + @ F_IRQ and if  PE_RW rx_ppn @ or $C ld-tcb @ umap-entry!  then ;
@@ -89,7 +93,7 @@ VARIABLE cp-off
     r> ld-tcb @ >prio !
     map-text map-data copy-data map-stack
     h-dvma @ h-dmem @ + $FFF + -4096 and dup ld-tcb @ TCB_BRK + !  ld-tcb @ TCB_HEAPLO + !
-    map-io
+    map-io  brk-limit
     h-entry @ USTACK_TOP ld-tcb @ init-frame
     ld-tcb @ enq
     ld-tcb @ tid ;
@@ -199,7 +203,7 @@ VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
     h-dfile @ if  me ex-buf @ 16 + h-tsize @ +  ld-tcb @ h-dvma @  h-dfile @  xcopy  then
     map-stack
     h-dvma @ h-dmem @ + $FFF + -4096 and dup ld-tcb @ TCB_BRK + !  ld-tcb @ TCB_HEAPLO + !
-    map-io
+    map-io  brk-limit
     h-entry @ USTACK_TOP ld-tcb @ init-frame
     ld-tcb @ enq
     ld-tcb @ tid ;

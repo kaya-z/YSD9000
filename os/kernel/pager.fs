@@ -100,10 +100,78 @@ VARIABLE pf-t
     loop drop ;
 : sys-meminfo ( -- )                      \ r1 = 0: r0 = free frames, r2 = total, r3 = reserved;  r1 = tid: r0 = frames held, r2 = heap pages, r3 = serial
     me 1 reg@ ?dup 0= if
-        free_pages @ ret!  NPAGES me 2 reg!  2 count-used me 3 reg!  exit
+        free_pages @ ret!  NPAGES me 2 reg!  2 count-used 3 count-used + me 3 reg!  exit
     then
     dup tid-ok? 0= if drop E_NOTASK ret! exit then
     tcb dup alive? 0= if drop E_DEAD ret! exit then
     dup task-frames ret!
     dup TCB_BRK + @ over TCB_HEAPLO + @ - 12 rshift  me 2 reg!
     TCB_SERIAL + @ me 3 reg! ;
+
+\ ===========================================================================
+\  Shared memory mechanisms (the segments, names and attach policy are in the memory server)
+\    pool state 3 = a frame that belongs to nobody: it is never freed when a task exits (release-as frees state 1 only)
+\ ===========================================================================
+: sys-framealloc ( -- )
+    me TCB_FLAGS + @ F_MEM and 0= if E_PERM ret! exit then
+    alloc-page ?dup 0= if E_NOMEM ret! exit then
+    3 over pg_used + c!  ret! ;
+
+VARIABLE tm-p  VARIABLE tm-f
+: task-maps? ( ppn tcb -- f )             \ does this task's page map hold the frame?
+    swap tm-p !  0 tm-f !
+    16 0 do
+        dup TCB_UMAP + i 2* + @ dup PE_V and if  $FF and tm-p @ = if 1 tm-f ! then  else drop then
+    loop drop tm-f @ ;
+: frame-mapped? ( ppn -- f )              \ in any live task
+    NTASKS 1 do
+        i tcb alive? if  dup i tcb task-maps? if drop true unloop exit then  then
+    loop drop false ;
+: sys-framefree ( -- )                    \ r1 = ppn
+    me TCB_FLAGS + @ F_MEM and 0= if E_PERM ret! exit then
+    me 1 reg@ dup NPAGES u< 0= if drop E_INVAL ret! exit then
+    dup pg_used + c@ 3 <> if drop E_INVAL ret! exit then
+    dup frame-mapped? if drop E_PERM ret! exit then                \ a task would keep a window onto a reused frame
+    0 over pg_used + c!  1 free_pages +!  drop  0 ret! ;
+
+: run-free? ( tcb page n -- f )           \ none of the pages page..page+n-1 is mapped
+    0 ?do  2dup i + 12 lshift uentry PE_V and if 2drop unloop false exit then  loop  2drop true ;
+VARIABLE fv-t  VARIABLE fv-n
+: sys-findva ( -- )                       \ r1 = tid, r2 = pages: the highest free run between the heap end and the break limit
+    me TCB_FLAGS + @ F_MEM and 0= if E_PERM ret! exit then
+    me 1 reg@ dup tid-ok? 0= if drop E_NOTASK ret! exit then
+    tcb dup alive? 0= if drop E_DEAD ret! exit then  fv-t !
+    me 2 reg@ dup fv-n !  dup 0= swap 16 u> or if E_INVAL ret! exit then
+    fv-t @ TCB_BRK + @ $FFF + 12 rshift                                  ( low page )
+    fv-t @ TCB_BRKLIM + @ 12 rshift                                      ( low limitpage )
+    dup fv-n @ u< if 2drop E_NOMEM ret! exit then
+    fv-n @ -                                                             ( low top )
+    begin
+        2dup swap u< if 2drop E_NOMEM ret! exit then                    \ top < low: nothing fits
+        dup fv-t @ swap fv-n @ run-free? if nip ret! exit then
+        1-
+    again ;
+
+: sys-mapframe ( -- )                     \ r1 = tid, r2 = virtual page, r3 = ppn (0 = unmap), r4 = 1 writable
+    me TCB_FLAGS + @ F_MEM and 0= if E_PERM ret! exit then
+    me 1 reg@ dup tid-ok? 0= if drop E_NOTASK ret! exit then
+    tcb dup alive? 0= if drop E_DEAD ret! exit then  mn-t !
+    me 2 reg@ dup 16 u< 0= if drop E_INVAL ret! exit then  mn-p !
+    me 3 reg@ ?dup 0= if                                                \ unmap: only a shared frame
+        mn-t @ mn-p @ 12 lshift uentry  dup PE_V and 0= if drop E_INVAL ret! exit then
+        $FF and dup NPAGES u< 0= if drop E_PERM ret! exit then
+        pg_used + c@ 3 <> if E_PERM ret! exit then
+        0 mn-p @ mn-t @ umap-entry!
+        mn-t @ me = if me hal-load-umap then
+        0 ret! exit
+    then
+    dup NPAGES u< 0= if drop E_INVAL ret! exit then                     ( ppn )
+    dup pg_used + c@ 3 <> if drop E_PERM ret! exit then
+    mn-t @ mn-p @ 12 lshift uentry PE_V and if drop E_INVAL ret! exit then
+    mn-p @ 12 lshift  mn-t @ TCB_BRK + @ $FFF + -4096 and u< if drop E_INVAL ret! exit then    \ not into the heap
+    mn-p @ 13 u< 0= if drop E_INVAL ret! exit then                                              \ below the stack pages (D, E)
+    me 4 reg@ if PE_RW else PE_V then  or                               ( entry: never executable )
+    mn-p @ mn-t @ umap-entry!
+    mn-t @ TCB_BRKLIM + dup @ mn-p @ 12 lshift umin swap !              \ the break can no longer grow into it
+    mn-t @ me = if me hal-load-umap then
+    0 ret! ;
