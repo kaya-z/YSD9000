@@ -6,17 +6,17 @@
 ```
 os/hal/     hal.fs boot.s          ベクタ表、トラップ/IRQ エントリ、コンテキスト保存/復帰、MMU 操作
 os/kernel/  defs mem task ipc syscall loader kernel
-os/user/    init console shell (Forth) / hello sieve dhrystone ipc* (C)
+os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほか(C)
 ```
 - **メモリ**: 論理 64KB は 4KB×16 ページ。カーネルは KMAP、タスクごとに UMAP(TCB 内 16 エントリ)。
   ユーザ配置: text 0x1000(ROM を XIP、X のみ)、data/bss は私有 RAM ページ(4KB 境界)、stack ページ D/E(USP=0xF000)、page F は I/O(F_IO 権限のドライバのみ)。
-- **タスク**: 最大 8(TCB 128B)、固定優先度 3 段(P_SERVER/NORMAL/LOW)、同優先度はタイムスライス(タイマ 100Hz、3 tick = 30 ms)。ready マスクで O(1) 選択。
+- **タスク**: 最大 15(`NTASKS`=16、tid 0 は予約。TCB 128B)、固定優先度 3 段(P_SERVER/NORMAL/LOW)、同優先度はタイムスライス(タイマ 100Hz、3 tick = 30 ms)。ready マスクで O(1) 選択。
 - **IPC**(同期ランデブー): `send / recv / call / reply / replyrecv`。メッセージ = 4 ワード(tag,w1,w2,w3 → r2..r5)。
 - **割込み**: ユーザドライバ型。`SYS_IRQ_ATTACH` したタスクへ「tid 0(HW)からのメッセージ」として通知し、`SYS_IRQ_DONE` でマスク解除。
 - **システムコール**: `trap #0` 1 本(ベクタ 16)。詳細は下の「システムコール仕様」。
 - **ローダ**: ROMFS(0x80000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO / F_SPAWN / F_IRQ / F_EXEC(シェルはデータ RWX)。
-- **サービス**: console サーバ(UART をユーザモードで駆動、RX リング 256B、CON_PUTC/WRITE/GETC)。init がサーバ起動後 shell を spawn。
-- **シェル**: 常駐 Forth 外部インタプリタ。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
+- **サーバ**: ファイル・コンソール・メモリ管理・プロセス管理などは全てユーザ空間のサーバ(mm / console / sdrv / fs / pm)。init が起動し、最後に shell を起動する。詳細は下の「ユーザ空間のサーバ」。
+- **シェル**: 常駐 Forth 外部インタプリタ。 プロンプトは `ymk> `(コロン定義の途中は `...> `)。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
 
 ## システムコール仕様
 
@@ -40,7 +40,7 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | 10 | IRQ_ATTACH | – | 自分を IRQ1(YSD8004)の通知先にして、マスク解除 | F_IRQ |
 | 11 | IRQ_DONE | – | IRQ1 を再度許可(レベル信号を処理し終えた合図) | – |
 | 12 | SBRK | r1=増分バイト(負なら縮小) | 呼出し前のブレーク(確保領域の先頭)を返す。ページを割当て UMAP 再ロード。上限 0xD000 を超えると E_NOMEM | – |
-| 13 | SETSVC | r1=サービス番号(0–7) | 自分の tid をそのサービスとして登録(0=console, 1=timer) | – |
+| 13 | SETSVC | r1=サービス番号(0–7) | 自分の tid をそのサービスとして登録(0=console, 1=timer(IPC テスト用), 2=block, 3=fs, 4=pm, 5=mm) | – |
 | 14 | GETSVC | r1=サービス番号 | 登録 tid(名前解決) | – |
 | 15 | GETTID | – | 自分の tid | – |
 | 16 | DEBUG | r1=文字 | シミュレータのデバッグ出力ポートへ 1 文字 | – |
@@ -72,6 +72,37 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 - ディスパッチは `os/kernel/kernel.fs` の `syscall`(`case`)。ホットな番号(REPLYRECV/CALL/SEND/RECV/REPLY/YIELD)を先頭に並べてある。
 - ユーザ例外(不正アクセス等)はシステムコールではなくカーネルが報告してタスクを終了(`user-fault`)。
 - 新しいシステムコールの追加: `defs.fs` に番号定数 → `syscall` の `case` に 1 行 → `ysdos.h` / `ulib.fs` にラッパ。
+
+## ユーザ空間のサーバ
+カーネルは「仕組み」(スケジューラ、IPC、ページマップ、フレーム、割込みの転送)だけを持ち、「方針と管理」は全てユーザ空間のサーバが持つ。サーバは普通のタスクで、`SYS_SETSVC` で自分の tid をサービス番号に登録し、クライアントは `SYS_GETSVC` で tid を引いて `CALL` する(メインループは `REPLYRECV`)。長いデータ(パス、バッファ)は IPC の 4 ワードに入らないので、要求構造体のアドレスを渡し、サーバが `SYS_GETDATA`/`SYS_PUTDATA` でクライアントのメモリを読み書きする(クライアントはサーバへの CALL 中なので許される)。
+
+| サーバ | プログラム id | 実装 | サービス | 権限 | 役割 | 詳細 |
+|---|---|---|---|---|---|---|
+| **init** | 0 | Forth(`init.fs`) | – | SPAWN IO IRQ EXEC MEM | 最初のタスク。下の順にサーバを起動し、`[ ok ]` を表示し、shell を起動して**終了する**(常駐しない) | – |
+| **mm** メモリサーバ | 14 | C(`mm.c`) | `SVC_MM`=5 | SPAWN MEM | **ページャ**。遅延ヒープのページフォルトを処理し、タスクごとの割当上限を守らせる。共有メモリの管理、`free` の統計 | `MM.md` |
+| **console** コンソール | 1 | Forth(`console.fs`) | `SVC_CONSOLE`=0 | IO IRQ | UART(YSD8001)をユーザモードで駆動。受信は HAL の高速経路が溜めるリング(256B)から取り出す。`CON_PUTC`/`CON_WRITE`/`CON_GETC` | 下記、「UART 受信」節 |
+| **sdrv** SD ブロックドライバ | 9 | C(`sdrv.c`) | `SVC_BLOCK`=2 | IO | YSD8003 の 512B ブロック読出し。STAT を `yield` しながらポーリング(IRQ1 は console が持つ)。`BLK_READ`/`BLK_INFO` | `FS.md` |
+| **fs** ファイルシステムサーバ | 10 | C(`fs.c`) | `SVC_FS`=3 | SPAWN | SD 上の YFS(読出し専用)を sdrv 経由で読む。`FS_STAT/READ/READDIR/EXEC/INFO/PROG`。仮想ディレクトリ `/rom`(ROM/DOS のプログラムアーカイブ)も公開する | `FS.md` |
+| **pm** プロセスサーバ | 12 | C(`pm.c`) | `SVC_PM`=4 | SPAWN EXEC | 名前の解決、起動する権限の決定、`wait`、`kill` の許可判断、`ps`、シャットダウン。終了記録をカーネルから `SYS_REAP` で受ける。`PM_SPAWN/RUN/WAIT/KILL/LIST/SHUTDOWN` | `PM.md` |
+| **shell** | 2 | Forth(`shell.fs`) | – | EXEC のみ | サーバではなく対話プログラム(クライアント)。`run`/`kill`/`ps`/`free` などは pm、mm、fs へ依頼する | – |
+
+**起動順**(`init.fs`): mm → console → sdrv → fs → pm → shell。mm を最初に起動するので、それ以降の全タスクの `sbrk` は遅延ヒープになる。console を待ってから `[ ok ]` を UART に出す。init の終了後は、サーバは P_SERVER(最高優先度)、shell と起動したアプリは P_NORMAL/P_LOW で動く。
+
+**サーバ間の依存**(一方向。循環は作らない):
+```
+shell ─→ pm ──→ fs ──→ sdrv ──→ (YSD8003 SD)
+  │      │      └─(/rom)→ カーネル(SYS_ROMREAD)
+  │      └──→ カーネル(SYS_SPAWN/EXEC/KILL/REAP)
+  ├────→ fs, mm(ls/cat/free)      カーネル ─(ページフォルト)→ mm
+  └────→ console ──→ (YSD8001 UART)       全タスク ─(表示)→ console
+```
+- mm は他のサーバを呼ばない(fs などを呼ぶと、fs のヒープのフォルトを mm が待つデッドロックになるため)。割当上限をサーバ権限かどうかで決めるのも、`SYS_PS` の flags で判断して mm から他のサーバに問い合わせないため。
+- pm は SD 上のアプリを起動するとき fs から読んだイメージを `SYS_EXEC` に渡す(カーネルは SD を知らない)。
+
+**権限の与え方**: 権限フラグ(F_IO=1、F_SPAWN=2、F_IRQ=4、F_EXEC=8、F_MEM=16)は `SYS_SPAWN`/`SYS_EXEC` の呼出し側が渡すが、**自分の持つ部分集合だけ**。init は全部持ち、各サーバには必要な分だけ渡す。ユーザが `run` で起動するアプリは pm の権限表で決まり(既定は 0)、シェルは SPAWN/KILL/SHUTDOWN を持たない。
+
+**サービス番号 1(`SVC_TIMER`)**は IPC の負荷テスト(`ipcsrv`/`ipccli`)が使う。タイマ割込みを使う常駐のタイマサーバは無く、`SYS_SLEEP`/`SYS_TICKS` はカーネルが直接処理する。
+**カーネルに残してあるもの**: プログラム id からの起動(`SYS_SPAWN`。init がサーバ群を起動するための初期化用)、ROM アーカイブの生バイトの読出し(`SYS_ROMREAD`)。
 
 ## 起動シーケンス(ブートローダと 2 つのモード)
 リセット → ブート ROM のブートローダ(`os/hal/sdboot.s`、論理 7000)が **SD カード(YSD8003)の LBA 0** を読み、有効な OS があるかを判定する。
@@ -157,3 +188,5 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-04 | 共有メモリ用のシステムコール(31〜34) |
 | 0.1.0 | 2026-10-04 | SYS_ROMREAD、SYS_PROGNAME 廃止 |
 | 0.1.0 | 2026-10-04 | UART が 16 段 FIFO になったことの注記 |
+| 0.1.0 | 2026-10-04 | 「ユーザ空間のサーバ」の節を追加(一覧、起動順、依存関係、権限)。タスク数・サービス番号の記述を更新 |
+| 0.1.0 | 2026-10-04 | シェルにプロンプト `ymk> `(定義の途中は `...> `)を追加 |

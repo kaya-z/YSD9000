@@ -117,9 +117,9 @@ chk() { echo "$out" | grep -q "$2" && ok "os: $1" || bad "os: $1" "$out"; }
 chk "boot banner: logo, version, mode, memory, server status" "YMK microkernel 0\.[0-9]*\.[0-9]*"
 chk "boot banner: memory line" "memory    : 512 KB RAM, [0-9]* KB free"
 chk "boot banner: server status lines" "\[ ok \] file system server (YFS)"
-chk "kernel boots, shell runs Forth" "^3  ok"
-chk "user-defined words (compile in user mode)" "^25  ok"
-chk "recursion in resident compiler" "^5040  ok"
+chk "kernel boots, shell runs Forth" "3  ok"
+chk "user-defined words (compile in user mode)" "25  ok"
+chk "recursion in resident compiler" "5040  ok"
 chk "ROMFS program list" "3 hello"
 chk "C program in user mode via console server IPC" "Hello from a C program in user mode"
 chk "C program: malloc/sbrk + compute (sieve)" "sieve: 1899 primes"
@@ -147,7 +147,7 @@ out=$(bin/ysd-sim -q -F -R 9000000 -P 20000 -S build/disk.img -i build/os_in.txt
 dchk() { echo "$out" | grep -q "$2" && ok "dos: $1" || bad "dos: $1" "$out"; }
 dchk "boot loader finds the OS on the SD card" "SD card : OS found, loading (DOS mode)"
 dchk "kernel reports DOS mode" "boot mode : DOS  (OS and programs loaded from the SD card)"
-dchk "shell runs Forth" "^3  ok"
+dchk "shell runs Forth" "3  ok"
 dchk "ROMFS program list comes from the SD image" "3 hello"
 dchk "C program from SD (no program ROM present)" "Hello from a C program in user mode"
 dchk "C program: malloc/sbrk + compute (sieve)" "sieve: 1899 primes"
@@ -224,13 +224,13 @@ for mode in romfs dos; do
     out=$(lr x $R "$M" $B/rate1.txt)
     rchk $mode "help at line rate" "^commands: ps"
     rchk $mode "ps at line rate" "^tid state prio parent program"
-    rchk $mode "Forth definitions at line rate" "^25  ok"
+    rchk $mode "Forth definitions at line rate" "25  ok"
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no UART overrun (typed-ahead lines)" || bad "$mode: overrun" "$out"
     out=$(lr x $R "$M" $B/rate3.txt)
     rchk $mode "a 190-character line pasted at line rate" "43 44 + . *\|3 7 11 15"
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun on a long pasted line" || bad "$mode: overrun (long line)" "$out"
     out=$(lr x $R "$M" $B/rate2.txt)
-    rchk $mode "input typed ahead while a program starts and runs" "^3  ok"
+    rchk $mode "input typed ahead while a program starts and runs" "3  ok"
     rchk $mode "second typed-ahead line" "^56  ok"
     rchk $mode "program after typed-ahead input" "sieve: 1899 primes"
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun while programs are loaded" || bad "$mode: overrun (programs)" "$out"
