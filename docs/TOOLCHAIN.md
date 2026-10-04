@@ -35,7 +35,7 @@
 ## ysd-sim — シミュレータ
 `ysd-sim [opts] image.hex` — CPU + MMU + YSD8001/8002/8004(`ref/` の RTL と同一の振る舞い)をクロック精度(命令ごとの `2×バスサイクル+E`)で実行。
 主なオプション: `-q` 統計なし、`-c N` 打切り、`-t/-T` トレース、`-b ADDR` ブレーク、`-r` レジスタ、`-i FILE` UART 入力、`-P CLK` 受信文字間隔、
-`-L ADDR:FILE` 物理 ROM 読込、`-S FILE` SD カードイメージ(YSD8003)、`-F` UART 入力のテストベンチ側フロー制御(`RX_READY=0` を待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
+`-L ADDR:FILE` 物理 ROM 読込、`-S FILE` SD カードイメージ(YSD8003)、`-fifo both|rx|tx|none` UART の FIFO(既定 both = RX・TX とも 16 段。`none` = v0.4 の 1 バイトバッファ)、`-F` UART 入力のテストベンチ側フロー制御(FIFO なしでは `RX_READY=0`、FIFO ありでは満杯でなくなるのを待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
 終了時に総クロック・命令数・カーネルモード占有率・Dhrystone 結果(YSD8002 `SW_START/STOP/SW_RUNS/SCORE`)を stderr へ。シミュレータ制御ポート FFF00(終了)/FFF02(デバッグ文字)。
 
 ### サイクルモデルと性能値の位置づけ
@@ -87,3 +87,4 @@ O2 パス / float(ソフト浮動小数)/ long long / 構造体値渡し / ビ�
 | 0.1.0 | 2026-10-03 | sim_impl_policy 監査対応(FPGA_MAPPING.md): シミュレータの -F/-I オプション、サイクルモデルの位置づけ |
 | 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): ysd-mkdisk、ysd-mkromfs -b、ysd-sim -S を追加 |
 | 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): ysd-mkdisk -a/-d |
+| 0.1.0 | 2026-10-04 | ysd-sim -fifo |

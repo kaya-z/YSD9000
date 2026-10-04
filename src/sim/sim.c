@@ -7,6 +7,7 @@
  *   0.1.0  2026-10-03  UART RX overrun (late character dropped), -F testbench flow control, -I power-on fill, V bits reset.
  *   0.1.0  2026-10-03  YSD8003 storage controller model (-S SD card image), INTC bit1.
  *   0.1.0  2026-10-03  Longest kernel-mode stretch statistic.
+ *   0.1.0  2026-10-04  YSD8001 16-stage RX/TX FIFOs (-fifo), level RX interrupt, TX serializer at 10*(BAUD+1).
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -53,7 +54,7 @@ static uint64_t opt_trace_from;
 static int opt_break = -1;
 static uint32_t dumpaddr, dumplen;
 static uint64_t opt_dhry_runs;
-static uint64_t opt_rx_pace = 4167;      /* clocks between received characters (-P) */
+static uint64_t opt_rx_pace;             /* clocks between received characters (-P); default one character time (4167, FIFO: 10*(BAUD+1)=4170) */
 
 static jmp_buf jb;
 static int exc_vec;
@@ -68,8 +69,15 @@ static struct {
     uint64_t tx_done;
     int tx_busy;
     uint64_t next_rx;
+    /* 16-stage FIFOs (ref/ysd8001_uart_design_v1_4_1.md section 15): RX_FIFO_EN / TX_FIFO_EN */
+    uint8_t rxf[16], txf[16];
+    unsigned rx_n, rx_rd, rx_wr, tx_n, tx_rd, tx_wr;
 } uart = { .stat = 1, .baud = 416 };
-#define TX_CYCLES 4167
+#define TX_CYCLES 4167                 /* one character, legacy single-byte UART (emu23 value) */
+#define FIFO_DEPTH 16
+static int opt_rx_fifo = 1, opt_tx_fifo = 1;   /* -fifo none|rx|tx|both: both stages on by default */
+static uint64_t rx_fifo_ovr, tx_fifo_ovf;      /* debug-port events: a late byte dropped because the RX FIFO was full / a write dropped because the TX FIFO was full */
+static unsigned rx_fifo_max;                   /* deepest RX FIFO fill (rx_lvl_o) */
 static int rx_pulse;
 static uint64_t k_stretch, k_stretch_max, k_stretch_at;   /* longest run of consecutive kernel-mode clocks (= interrupt latency bound) */
 static uint64_t rx_overruns;            /* characters dropped because RX_READY was still set (YSD8001 overrun rule) */
@@ -214,16 +222,37 @@ static int host_getc(void)
 static void dev_tick(void)
 {
     uint32_t cyc32 = (uint32_t)cycles;
-    if (uart.tx_busy && cycles >= uart.tx_done) { uart.tx_busy = 0; uart.stat |= 1; }
-    /* RX arrival: the testbench drives one frame every opt_rx_pace clocks (rx_valid_i pulse).  YSD8001 rule (ref RTL
-     * rx_accept = rx_valid & ~RX_READY): a character arriving while RX_READY is still set is DROPPED (first one wins).
-     * With -F the testbench itself waits for RX_READY=0 before driving the next frame (lossless scripted input). */
+    if (uart.tx_busy && cycles >= uart.tx_done) { uart.tx_busy = 0; if (!opt_tx_fifo) uart.stat |= 1; }
+    if (opt_tx_fifo && !uart.tx_busy && uart.tx_n) {            /* the serializer takes the head of the TX FIFO (baud latched per character) */
+        uint8_t c = uart.txf[uart.tx_rd];
+        uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--;
+        putchar(c);
+        if (c == '\n') fflush(stdout);
+        uart.tx_busy = 1; uart.tx_done = cycles + 10ull * ((unsigned)uart.baud + 1);
+        if (opt_uart_trace) fprintf(stderr, "[uart %llu: TX FIFO -> serializer %02X, %u left]\n", (unsigned long long)cycles, c, uart.tx_n);
+    }
+    if (opt_tx_fifo) uart.stat = (uart.stat & ~1) | (uart.tx_n < FIFO_DEPTH ? 1 : 0);          /* TX_READY = the FIFO is not full */
+    /* RX arrival: the testbench drives one frame every opt_rx_pace clocks (rx_valid_i pulse).
+     * Legacy UART (YSD8001 v0.4, rx_accept = rx_valid & ~RX_READY): a character arriving while RX_READY is still set is
+     * DROPPED (first one wins).  16-stage FIFO: it is pushed unless the FIFO is full (decided on the current fill, a
+     * simultaneous POP does not count) and dropped otherwise.  With -F the testbench itself waits (RX_READY=0 / FIFO not
+     * full) before driving the next frame (lossless scripted input). */
     static unsigned poll_div;
-    if (cycles >= uart.next_rx && (++poll_div & 0x3F) == 0 && !(opt_rx_flow && (uart.stat & 2))) {
+    if (cycles >= uart.next_rx && (++poll_div & 0x3F) == 0 && !(opt_rx_flow && (opt_rx_fifo ? uart.rx_n >= FIFO_DEPTH : (uart.stat & 2)))) {
         int c = host_getc();
         if (c >= 0) {
             uart.next_rx = cycles + opt_rx_pace;
-            if (uart.stat & 2) {
+            if (opt_rx_fifo) {
+                if (uart.rx_n < FIFO_DEPTH) {
+                    uart.rxf[uart.rx_wr] = (uint8_t)c; uart.rx_wr = (uart.rx_wr + 1) & (FIFO_DEPTH - 1); uart.rx_n++;
+                    uart.rx_buf = (uint8_t)c;                                                  /* last value stored */
+                    if (uart.rx_n > rx_fifo_max) rx_fifo_max = uart.rx_n;
+                    if (opt_uart_trace) fprintf(stderr, "[uart %llu: rx accept %02X, FIFO %u]\n", (unsigned long long)cycles, c, uart.rx_n);
+                } else {
+                    rx_overruns++; rx_fifo_ovr++;
+                    if (opt_uart_trace) fprintf(stderr, "[uart %llu: RX FIFO FULL, dropped %02X]\n", (unsigned long long)cycles, c);
+                }
+            } else if (uart.stat & 2) {
                 rx_overruns++;
                 if (opt_uart_trace) fprintf(stderr, "[uart %llu: RX OVERRUN, dropped %02X]\n", (unsigned long long)cycles, c);
             } else {
@@ -232,10 +261,13 @@ static void dev_tick(void)
             }
         }
     }
+    if (opt_rx_fifo) uart.stat = (uart.stat & ~2) | (uart.rx_n ? 2 : 0);                       /* RX_READY = the FIFO is not empty */
     if (tmr.armed && tmr.timer_en && tmr.irq_en && cyc32 >= tmr.cnt) { tmr.armed = 0; tmr.irq_req = 1; }
     /* YSD8004: latch allowed sources */
     sd_tick();
-    uint8_t src = (rx_pulse ? 1 : 0) | (stor_pulse ? 2 : 0) | ((uart.stat & 1) ? 4 : 0);
+    /* YSD8004 sources: RX = a level while the RX FIFO is not empty (FIFO) or a 1-clock pulse (legacy; design 15.3.1 case I-1),
+     * TX = the TX_READY level, STOR = a 1-clock pulse */
+    uint8_t src = ((opt_rx_fifo ? uart.rx_n != 0 : rx_pulse) ? 1 : 0) | (stor_pulse ? 2 : 0) | ((uart.stat & 1) ? 4 : 0);
     rx_pulse = 0; stor_pulse = 0;
     intc.stat |= src & ~intc.mask;
 }
@@ -246,7 +278,11 @@ static uint8_t io_read8(uint32_t pa)
 {
     if (pa >= UART_BASE && pa < UART_BASE + 8) {
         switch (pa - UART_BASE) {
-        case 2: if (opt_uart_trace) fprintf(stderr, "[uart %llu: read RX %02X]\n", (unsigned long long)cycles, uart.rx_buf); return uart.rx_buf;
+        case 2: {
+            uint8_t v = (opt_rx_fifo && uart.rx_n) ? uart.rxf[uart.rx_rd] : uart.rx_buf;       /* the head, or the last value stored when empty */
+            if (opt_uart_trace) fprintf(stderr, "[uart %llu: read RX %02X]\n", (unsigned long long)cycles, v);
+            return v;
+        }
         case 4: return uart.stat;
         case 6: return uart.baud & 0xFF;
         case 7: return uart.baud >> 8;
@@ -293,11 +329,23 @@ static void io_write8(uint32_t pa, uint8_t v)
         switch (pa - UART_BASE) {
         case 0:
             if (opt_uart_trace) fprintf(stderr, "[uart %llu: TX %02X stat=%02X]\n", (unsigned long long)cycles, v, uart.stat);
+            if (opt_tx_fifo) {                                   /* enqueue; a write to a full FIFO is dropped */
+                if (uart.tx_n < FIFO_DEPTH) { uart.txf[uart.tx_wr] = v; uart.tx_wr = (uart.tx_wr + 1) & (FIFO_DEPTH - 1); uart.tx_n++; }
+                else tx_fifo_ovf++;
+                uart.stat = (uart.stat & ~1) | (uart.tx_n < FIFO_DEPTH ? 1 : 0);
+                break;
+            }
             putchar(v);
             if (v == '\n') fflush(stdout);
             uart.stat &= ~1; uart.tx_busy = 1; uart.tx_done = cycles + TX_CYCLES;
             break;
-        case 4: if (v & 2) { uart.stat &= ~2; if (opt_uart_trace) fprintf(stderr, "[uart %llu: W2C RX_READY]\n", (unsigned long long)cycles); } break;
+        case 4:
+            if (v & 2) {
+                if (opt_rx_fifo) { if (uart.rx_n) { uart.rx_rd = (uart.rx_rd + 1) & (FIFO_DEPTH - 1); uart.rx_n--; uart.stat = (uart.stat & ~2) | (uart.rx_n ? 2 : 0); } }   /* POP the head; empty: nothing */
+                else uart.stat &= ~2;
+                if (opt_uart_trace) fprintf(stderr, "[uart %llu: W2C RX_READY%s]\n", (unsigned long long)cycles, opt_rx_fifo ? " (POP)" : "");
+            }
+            break;
         case 6: uart.baud = (uart.baud & 0xFF00) | v; break;
         case 7: uart.baud = (uart.baud & 0x00FF) | (v << 8); break;
         }
@@ -938,7 +986,9 @@ static void report(void)
             (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
             secs > 0 ? insns / secs / 1e6 : 0.0);
     if (sd_reads || sd_errors) fprintf(stderr, "--- YSD8003: %llu sector reads, %llu errors\n", (unsigned long long)sd_reads, (unsigned long long)sd_errors);
-    if (rx_overruns) fprintf(stderr, "--- UART RX overruns (characters dropped while RX_READY was set): %llu\n", (unsigned long long)rx_overruns);
+    if (rx_overruns) fprintf(stderr, "--- UART RX overruns (%s): %llu\n", opt_rx_fifo ? "characters dropped while the 16-stage FIFO was full" : "characters dropped while RX_READY was set", (unsigned long long)rx_overruns);
+    if (opt_rx_fifo && rx_fifo_max > 1) fprintf(stderr, "--- UART RX FIFO: deepest fill %u of %d\n", rx_fifo_max, FIFO_DEPTH);
+    if (tx_fifo_ovf) fprintf(stderr, "--- UART TX FIFO overflows (writes dropped while full): %llu\n", (unsigned long long)tx_fifo_ovf);
     if (kcycles && !opt_quiet) fprintf(stderr, "--- longest uninterrupted kernel-mode stretch (after boot): %llu clocks (ending at clock %llu)\n", (unsigned long long)k_stretch_max, (unsigned long long)k_stretch_at);
     if (kcycles) fprintf(stderr, "--- kernel mode: %llu clocks (%.1f%%), %llu instructions\n", (unsigned long long)kcycles, 100.0 * kcycles / cycles, (unsigned long long)kinsns);
     if (tmr.score && (tmr.sw_runs || opt_dhry_runs)) {
@@ -1002,6 +1052,7 @@ static void usage(void)
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
+        "  -fifo MODE  UART FIFOs: both (default, 16 stages RX and TX), rx, tx, none (single-byte UART of YSD8001 v0.4)\n"
         "  -F          lossless UART input: wait for RX_READY=0 before each frame (default: overrun drops the character, as the RTL)\n"
         "  -I BYTE     power-on fill (hex byte) for RAM, registers and page maps instead of zero (finds reliance on reset state)\n"
         "  -q          no statistics\n");
@@ -1025,6 +1076,14 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-W") && i + 1 < argc) opt_watch = (int)strtol(argv[++i], NULL, 16);
         else if (!strcmp(a, "-q")) opt_quiet = 1;
         else if (!strcmp(a, "-F")) opt_rx_flow = 1;
+        else if (!strcmp(a, "-fifo") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (!strcmp(m, "both")) { opt_rx_fifo = opt_tx_fifo = 1; }
+            else if (!strcmp(m, "rx")) { opt_rx_fifo = 1; opt_tx_fifo = 0; }
+            else if (!strcmp(m, "tx")) { opt_rx_fifo = 0; opt_tx_fifo = 1; }
+            else if (!strcmp(m, "none")) { opt_rx_fifo = opt_tx_fifo = 0; }
+            else die("-fifo expects both|rx|tx|none");
+        }
         else if (!strcmp(a, "-S") && i + 1 < argc) sdfile = argv[++i];
         else if (!strcmp(a, "-I") && i + 1 < argc) opt_fill = (int)strtol(argv[++i], NULL, 16) & 0xFF;
         else if (!strcmp(a, "-p")) opt_prof = 1;
@@ -1041,6 +1100,7 @@ int main(int argc, char **argv)
         else hex = a;
     }
     if (!hex) { usage(); return 2; }
+    if (!opt_rx_pace) opt_rx_pace = (opt_rx_fifo || opt_tx_fifo) ? 4170 : 4167;     /* one character: 10*(BAUD+1) with the FIFO configurations (C-4/C-5) */
     memset(mem, opt_fill < 0 ? 0 : opt_fill, sizeof mem);
     if (opt_fill >= 0) {                                   /* power-on state is undefined in hardware (ISA.md section 6.1) */
         uint16_t pat = (uint16_t)(opt_fill * 0x0101);
@@ -1098,6 +1158,7 @@ int main(int argc, char **argv)
         dev_tick();
         (void)last_sym_pc;
     }
+    while (opt_tx_fifo && uart.tx_n) { putchar(uart.txf[uart.tx_rd]); uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--; }   /* the testbench waits for the TX FIFO to drain */
     fflush(stdout);
     report();
     return exit_code;

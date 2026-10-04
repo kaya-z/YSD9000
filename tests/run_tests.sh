@@ -15,6 +15,7 @@
 #   0.1.0  2026-10-04  Shared memory tests.
 #   0.1.0  2026-10-04  (mmtest covers sbrk shrink and heap trimming).
 #   0.1.0  2026-10-04  /rom tests.
+#   0.1.0  2026-10-04  UART FIFO tests; legacy tests use -fifo none.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -45,11 +46,11 @@ bin/ysd-as -o build/enc.o tests/asm/enc.s && bin/ysd-objdump build/enc.o | sed -
 cmp -s build/enc.out tests/asm/enc.expected && ok "assembler encodings" || bad "assembler encodings" "$(diff build/enc.out tests/asm/enc.expected | head)"
 out=$(sh tests/link/run.sh 2>&1); [ "$out" = "link test OK" ] && ok "linker (objects, archive, COMMON, weak)" || bad "linker" "$out"
 
-out=$(B=build/rxo; mkdir -p $B; printf 'AB' > $B/ab.txt; bin/ysd-as -o $B/rx.o tests/asm/rx_overrun.s && bin/ysd-ld -T os/ld/bare.ld -o $B/rx $B/rx.o build/lib/crt0_bare.o && $SIM -P 4167 -i $B/ab.txt $B/rx.hex 2>&1)
-[ "$out" = "A" ] && ok "UART RX overrun drops the late character (RTL rx_accept rule)" || bad "UART RX overrun" "$out"
-out=$($SIM -F -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1)
+out=$(B=build/rxo; mkdir -p $B; printf 'AB' > $B/ab.txt; bin/ysd-as -o $B/rx.o tests/asm/rx_overrun.s && bin/ysd-ld -T os/ld/bare.ld -o $B/rx $B/rx.o build/lib/crt0_bare.o && $SIM -fifo none -P 4167 -i $B/ab.txt $B/rx.hex 2>&1)
+[ "$out" = "A" ] && ok "legacy single-byte UART (-fifo none): the late character is dropped (v0.4 rx_accept rule)" || bad "UART RX overrun" "$out"
+out=$($SIM -fifo none -F -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1)
 [ "$out" = "AB" ] && ok "UART RX with testbench flow control (-F) is lossless" || bad "UART RX -F" "$out"
-out=$(bin/ysd-sim -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1 | grep -c 'RX overruns.*: 1')
+out=$(bin/ysd-sim -fifo none -P 4167 -i build/rxo/ab.txt build/rxo/rx.hex 2>&1 | grep -c 'RX overruns.*: 1')
 [ "$out" = "1" ] && ok "simulator reports the overrun count" || bad "overrun report" "$out"
 
 echo "== C compiler (-O0 / -O1 / -O2 pipeline)"
@@ -289,6 +290,18 @@ for mode in dos romfs nocard; do
     echo "$out" | grep -q "^hello [0-9]*" && echo "$out" | grep -q "^shmtest " && ok "$mode: ls /rom" || bad "$mode: ls /rom" "$out"
     echo "$out" | grep -q "Hello from a C program in user mode" && ok "$mode: run /rom/hello (the file system server starts a ROM program)" || bad "$mode: run /rom/hello" "$out"
 done
+
+echo "== YSD8001 16-stage FIFOs (design v1.4.1 section 15): RX/TX FIFO, POP on W2C, level interrupt, TX_READY = not full"
+B=build/uart; mkdir -p $B
+printf 'ABCDEFGHIJKLMNOPQRST' > $B/in20.txt
+bin/ysd-cc -c -O1 -I lib/include tests/uart/t_uartfifo.c -o $B/t.o && bin/ysd-ld -T os/ld/bare.ld -o $B/t $B/t.o build/lib/crt0_bare.o build/lib/libbare.a build/lib/libc.a
+bin/ysd-sim -q -P 4170 -i $B/in20.txt $B/t.hex > $B/stdout.txt 2> $B/stderr.txt
+grep -q "t_uartfifo: PASS" $B/stderr.txt && ok "FIFO register behaviour: 16 entries, order, POP, empty W2C, last value, level IRQ, TX_READY" || bad "FIFO behaviour" "$(cat $B/stderr.txt)"
+[ "$(cat $B/stdout.txt)" = "abcdefghijklmnopqZ" ] && ok "TX FIFO: 17 of 40 back-to-back writes are sent (1 in the serializer + 16 queued), the rest dropped; order kept" || bad "TX FIFO stream" "$(cat $B/stdout.txt)"
+bin/ysd-sim -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "RX overruns.*FIFO was full): 4" && ok "simulator reports the 4 bytes dropped by the full RX FIFO" || bad "FIFO overrun report" "$(bin/ysd-sim -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null)"
+bin/ysd-sim -q -fifo none -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "FAIL" && ok "the same program fails on the single-byte UART (positive control)" || bad "positive control" ""
+out=$(bin/ysd-sim -fifo none -R 20000000 -P 4167 -c 60000000 -L 0x80000:build/rom.bin -i build/sd/rate1.txt build/os/kernel.hex 2>&1)
+echo "$out" | grep -q "^commands: ps" && [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "OS on the single-byte UART (-fifo none): line-rate input still works (kernel fast path)" || bad "OS with -fifo none" "$out"
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }
