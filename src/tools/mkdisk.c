@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  YFS volume (-a/-d).
+ *   0.1.0  2026-10-09  Kernels up to 120 sectors (FUZIX port).
  * ============================================================ */
 /* ysd-mkdisk : build an SD card image for the YSD8003 storage controller.
  *
@@ -149,14 +150,14 @@ int main(int argc, char **argv)
         for (char *l = strtok(mt, "\n"); l; l = strtok(NULL, "\n")) {
             char nm[128], sec[64], ty; unsigned a, vma, lma, size;
             if (sscanf(l, "# section %63s vma=%x lma=%x size=%u", sec, &vma, &lma, &size) == 4) {
-                if (strstr(l, " bss") || !strcmp(sec, ".boot") || lma < WIN || lma >= WIN + 0x8000 || !size) continue;
+                if (strstr(l, " bss") || !strcmp(sec, ".boot") || lma < WIN || lma >= WIN + 0xF000 || !size) continue;
                 if (lma - WIN + size > kend) kend = lma - WIN + size;
             } else if (sscanf(l, "%x %c %127s", &a, &ty, nm) == 3 && !strcmp(nm, "__kstart")) { entry = a; have_entry = 1; }
         }
         if (!kend || !have_entry) die("%s: no kernel sections or no __kstart symbol", mapf);
         if (kend > kn) die("kernel image (%u bytes) is longer than %s (%zu)", kend, kfile, kn);
         unsigned ksect = (kend + SECT - 1) / SECT, kfr = (ksect + 7) / 8;
-        if (kend > 0x7000) die("kernel too large: %u bytes (limit 0x7000: page 7 belongs to the boot loader)", kend);
+        if (kend > 0xF000) die("kernel too large: %u bytes (limit 0xF000 = 120 sectors; the loader maps frames 0-6, a larger kernel maps the rest itself)", kend);
         uint8_t *rb = NULL; size_t rn = 0; unsigned psect = 0, pfr = 0;
         if (rfile) {
             rb = (uint8_t *)read_file(rfile, &rn);

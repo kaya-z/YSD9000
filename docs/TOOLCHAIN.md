@@ -49,6 +49,7 @@
 
 パイプライン: **cpp(マクロ/#if/#include) → lex/parse(AST、型検査) → irgen(IR) → opt → regalloc → cg(asm) → ysd-as**
 
+- 隣接する文字列リテラルは連結される(初期化子でも)。`#include <...>` は `-I` の後に組み込みの `lib/include` を探す。
 - 型: char/short/int(16bit)/long(32bit、irgen で 16bit 対に展開、`___mulsi3` 等のヘルパ)/ポインタ(16bit)/配列/struct/union/enum/関数ポインタ/可変長引数。
 - **IR**(`src/cc/ir.h`): 関数ごとの基本ブロック列、三番地コード、無限個の 16bit 仮想レジスタ。命令: MOV/ADD/SUB/…/LOAD/STORE/ADDR/CALL/RET/BR/CBR など。メモリ変数は名前付きスロット。
 - **最適化パス**(`opt.c`): CFG 整理 → ブロック内 定数/コピー伝播・畳み込み・強度削減(乗除→シフト)・アドレス折畳み([Rb+d])→ DCE → レジスタ合体。`-O0` は無効、`-O1` が現在の最大。
@@ -74,6 +75,7 @@ C コンパイラ側で OS 記述に必要な機能: `interrupt` / `naked` / `se
 - レジスタ: データスタック=sp(r15)、rp=r14、ip=r13、w=r12、tos=r11。
 
 ## その他
+- `ysd-mkfuzixbin` — FUZIX 実行形式のヘッダ付け(`docs/FUZIX.md`)。
 - `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — YMK の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
 
 ## 拡張・移植のロードマップ
@@ -88,3 +90,4 @@ O2 パス / float(ソフト浮動小数)/ long long / 構造体値渡し / ビ�
 | 0.1.0 | 2026-10-03 | SD カード対応(YSD8003): ysd-mkdisk、ysd-mkromfs -b、ysd-sim -S を追加 |
 | 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): ysd-mkdisk -a/-d |
 | 0.1.0 | 2026-10-04 | ysd-sim -fifo |
+| 0.1.0 | 2026-10-09 | ysd-cc: 隣接する文字列リテラルの連結、-I の探索順。ysd-mkfuzixbin(FUZIX の移植) |

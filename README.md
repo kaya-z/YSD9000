@@ -35,7 +35,7 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FUZIX の移植](docs/FUZIX.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
 
@@ -47,3 +47,4 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 | 0.1.0 | 2026-10-03 | SD カード上のアプリ起動(YFS): SD カード上のアプリの起動 |
 | 0.1.0 | 2026-10-04 | プロセスサーバ |
 | 0.1.0 | 2026-10-04 | メモリサーバ |
+| 0.1.0 | 2026-10-09 | FUZIX の移植(`make fuzix-src` / `fuzix-image` / `run-fuzix`、`docs/FUZIX.md`) |

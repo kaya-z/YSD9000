@@ -5,6 +5,7 @@
 ; History :
 ;   0.1.0  2026-10-03  Initial release.
 ;   0.1.0  2026-10-03  Boot ROM title and SD card status lines.
+;   0.1.0  2026-10-09  Kernels up to 120 sectors (only frames 0-6 are mapped here; for the FUZIX port).
 ; ============================================================
 ; YMK boot loader (runs from the boot ROM, page 7 = logical 7000, reset vector 0).
 ;
@@ -57,10 +58,10 @@ __reset:
         mov   r0,[HDR+4]                ; version
         cmp   r0,#1
         jne   badhdr
-        mov   r0,[HDR+12]               ; kernel sectors: 1..56 (below page 7 = the boot loader)
+        mov   r0,[HDR+12]               ; kernel sectors: 1..120 (15 frames; only frames 0-6 are mapped here, page 7 is the boot loader)
         tst   r0,r0
         jeq   badhdr
-        cmp   r0,#56
+        cmp   r0,#120
         jhi   badhdr
         add   r0,#7
         shr   r0,#3                     ; kernel frames
@@ -128,6 +129,11 @@ __reset:
         ; ---- map the kernel image at logical 0 and start it
         clr   r2
         mov   r5,[HDR+16]
+        mov   r6,[V_KFR]                ; map at most frames 0-6: a larger kernel maps the rest itself
+        cmp   r6,#7
+        jls   5f
+        mov   r6,#7
+5:
 4:      mov   r3,r2
         or    r3,#16
         mov   r4,r5
@@ -135,7 +141,7 @@ __reset:
         mapw  r3,r4
         inc   r2
         inc   r5
-        cmp   r2,[V_KFR]
+        cmp   r2,r6
         jne   4b
         mov   r0,#1
         mov   r1,[HDR+16]

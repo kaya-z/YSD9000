@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-09  The built-in lib/include is searched after the -I directories.
  * ============================================================ */
 /* ysd-cc driver:  ysd-cc [-S|-c] [-O0|-O1|-O2] [-I dir] [-D name[=val]] [-emit-ir] file.c [-o out] */
 #include "ir.h"
@@ -44,7 +45,6 @@ int main(int argc, char **argv)
     const char *input = NULL;
     char *ed = exe_dir();
     cpp_init();
-    cpp_add_include_dir(xsprintf("%s/../lib/include", ed));
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
         if (!strcmp(a, "-S")) do_s = true;
@@ -65,6 +65,7 @@ int main(int argc, char **argv)
         } else if (a[0] == '-' && a[1]) die("unknown option %s", a);
         else input = a;
     }
+    cpp_add_include_dir(xsprintf("%s/../lib/include", ed));       /* the built-in headers come after the -I directories */
     if (!input) die("usage: ysd-cc [-V] [-S | -c] [-O0|-O1|-O2] [-I dir] [-D name[=val]] file.c [-o out]");
     srcname = input;
     if (!do_s && !do_c) do_s = true;

@@ -302,6 +302,29 @@ bin/ysd-sim -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "RX overru
 bin/ysd-sim -q -fifo none -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "FAIL" && ok "the same program fails on the single-byte UART (positive control)" || bad "positive control" ""
 out=$(bin/ysd-sim -fifo none -R 20000000 -P 4167 -c 60000000 -L 0x80000:build/rom.bin -i build/sd/rate1.txt build/os/kernel.hex 2>&1)
 echo "$out" | grep -q "^commands: ps" && [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "OS on the single-byte UART (-fifo none): line-rate input still works (kernel fast path)" || bad "OS with -fifo none" "$out"
+echo "== FUZIX on the YSD9000_poc (needs the FUZIX sources: make fuzix-src)"
+if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&1; then
+    B=build/fuzix
+    fz() { bin/ysd-sim -q -S $B/fuzix.img -i "$1" -R 40000000 -c ${2:-600000000} build/os/kernel.hex 2>&1; }
+    printf 'echo hello world\ncat /etc/motd\necho test > /tmp/x\ncat /tmp/x\nls /\necho piped | cat\nls /bin | wc\nreboot\n' > $B/t1.txt
+    out=$(fz $B/t1.txt)
+    echo "$out" | grep -q "^FUZIX version" && echo "$out" | grep -q "Mounting root fs (root_dev=0, ro): OK" && ok "fuzix: kernel boots from the SD card and mounts the RAM-disk root" || bad "fuzix: boot" "$out"
+    echo "$out" | grep -q "/ is read-write" && ok "fuzix: init remounts the root read-write" || bad "fuzix: remount" "$out"
+    echo "$out" | grep -q "^hello world" && echo "$out" | grep -q "Welcome to FUZIX" && echo "$out" | grep -q "# test" && ok "fuzix: V7 shell: echo, cat, redirection into the RAM disk" || bad "fuzix: shell" "$out"
+    echo "$out" | grep -q "^# piped" && ok "fuzix: pipe between two processes" || bad "fuzix: pipe" "$out"
+    printf 'forktest\nreboot\n' > $B/t2.txt
+    out=$(fz $B/t2.txt)
+    echo "$out" | grep -q "child 1 exited with 10" && echo "$out" | grep -q "child 1 exited with 12" && echo "$out" | grep -q "pipe: through the pipe" && echo "$out" | grep -q "forktest done" && ok "fuzix: fork, wait, exit codes, pipe, malloc" || bad "fuzix: forktest" "$out"
+    printf 'sigtest\nreboot\n' > $B/t3.txt
+    out=$(fz $B/t3.txt 800000000)
+    echo "$out" | grep -q "handler ran, signal 10" && echo "$out" | grep -q "alarm: 14" && echo "$out" | grep -q "child killed, status 9" && ok "fuzix: signal handler, alarm, SIGKILL of a spinning child (pre-emption)" || bad "fuzix: sigtest (handlers)" "$out"
+    echo "$out" | grep -q "child faulted, status b" && echo "$out" | grep -q "child divided by zero, status 8" && echo "$out" | grep -q "sigtest done" && ok "fuzix: page fault -> SIGSEGV, divide by zero -> SIGFPE" || bad "fuzix: sigtest (faults)" "$out"
+    printf 'sleep 100\n\003echo after-ctrl-c\nreboot\n' > $B/t4.txt
+    out=$(fz $B/t4.txt)
+    echo "$out" | grep -q "after-ctrl-c" && ok "fuzix: Ctrl-C interrupts a running command" || bad "fuzix: ctrl-c" "$out"
+else
+    echo "  SKIP  FUZIX tests (run 'make fuzix-src' first; see docs/FUZIX.md)"
+fi
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

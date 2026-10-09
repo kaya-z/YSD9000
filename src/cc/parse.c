@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-09  Adjacent string literals in array initializers.
  * ============================================================ */
 /* ysd-cc front end, part 2: recursive-descent parser producing a typed AST.
  * int=16, long=32, pointer=16.  No floating point, no bit-fields, no long long. */
@@ -663,6 +664,16 @@ static void skip_excess(token_t **rest, token_t *tok)
 
 static void string_initializer(token_t **rest, token_t *tok, initializer_t *init)
 {
+    if (tok->next && tok->next->kind == TK_STR) {              /* adjacent string literals are one literal */
+        buf_t b = {0};
+        token_t *t = tok;
+        while (t->kind == TK_STR) { buf_put(&b, t->str, t->len - 1); t = t->next; }
+        buf_put8(&b, 0);
+        token_t *m = xcalloc(1, sizeof *m);
+        *m = *tok;
+        m->str = (char *)b.p; m->len = b.len; m->next = t;
+        tok = m;
+    }
     if (init->is_flexible) {
         init->ty = array_of(init->ty->base, tok->len);
         init->children = xcalloc(tok->len, sizeof(initializer_t *));

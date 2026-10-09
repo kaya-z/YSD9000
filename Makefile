@@ -11,6 +11,7 @@
 #   0.1.0  2026-10-04  mm, mmtest, memuse/memhog/memwild, libos os_mm.
 #   0.1.0  2026-10-04  shmtest, shmchild, shmro.
 #   0.1.0  2026-10-04  memtrim.
+#   0.1.0  2026-10-09  include fuzix/fuzix.mk (FUZIX port).
 # ============================================================
 # YSD9000_poc toolchain / libraries / OS
 CC      ?= gcc
@@ -184,3 +185,6 @@ $(BUILD)/uc/%.o: bench/%.c $(YCC) $(YAS) lib/include/*.h os/include/*.h
 	$(YCC) -c $(OPT) $(CINC) -I os/include -DOS_USER $< -o $@
 $(BUILD)/uc/%.yxe: $(BUILD)/uc/%.o libs os/ld/user.ld $(YLD)
 	$(YLD) -T os/ld/user.ld -f yxe -o $@ -m $(BUILD)/uc/$*.map $(BUILD)/lib/crt0_os.o $< $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
+
+# ---- FUZIX port (fuzix/fuzix.mk) ----------------------------------------------------------------
+include fuzix/fuzix.mk
