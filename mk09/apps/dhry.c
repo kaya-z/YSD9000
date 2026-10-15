@@ -406,7 +406,8 @@ int main(int argc, char **argv)
         printf("Microseconds for one run through Dhrystone: %s\n", ul(ticks * (1000000UL / TICK_HZ) / runs));
         printf("Dhrystones per second: %s\n", ul(dps));
         dps = dps * 100UL / 1757UL;
-        printf("VAX MIPS rating (Dhrystones/s / 1757): %s.%s%s\n", ul(dps / 100UL), dps % 100UL < 10UL ? "0" : "", ul(dps % 100UL));
+        printf("VAX MIPS rating (Dhrystones/s / 1757): %s.", ul(dps / 100UL));      /* (ul() has one buffer: one call per printf) */
+        printf("%s%s\n", dps % 100UL < 10UL ? "0" : "", ul(dps % 100UL));
     }
     return 0;
 }
