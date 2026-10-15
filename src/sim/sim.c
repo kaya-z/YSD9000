@@ -889,7 +889,7 @@ static void sys_ctl(int a, uint16_t pcn)
     case CTL_EI: priv(); psw |= PSW_IE; break;
     case CTL_DI: priv(); psw &= ~PSW_IE; break;
     case CTL_BRK: enter_exception(VEC_BRK, pcn); return;
-    case CTL_WAIT: waiting = 1; break;
+    case CTL_WAIT: waiting = 1; fflush(stdout); break;   /* idle: show what was written so far (a prompt has no newline) */
     case CTL_CLC: psw &= ~PSW_C; break;
     case CTL_SEC: psw |= PSW_C; break;
     case CTL_CLV: psw &= ~PSW_V; break;

@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: MIT
+# MK09 on the YSD9000_poc.  Needs the toolchain of the parent directory (make -C .. tools libs).
+#
+#   make            kernel, servers, programs, boot image, disk image (build/)
+#   make run        boot the disk image in the simulator (console on stdin/stdout, ^] ... see ysd-sim)
+#   make test       run the tests (tests/mk09_test.py)
+
+TOP    := ..
+BIN    := $(TOP)/bin
+YCC    := $(BIN)/ysd-cc
+YAS    := $(BIN)/ysd-as
+YLD    := $(BIN)/ysd-ld
+YAR    := $(BIN)/ysd-ar
+YSIM   := $(BIN)/ysd-sim
+PYTHON ?= python3 -X utf8
+B      ?= build
+OPT    ?= -O1
+RT     := $(TOP)/build/lib/rt.o $(TOP)/build/lib/rts.o
+
+INCS    := -Iinclude -Iarch/ysd9000 -Ibsp/ysd9000 -I$(B)
+CFLAGS  := $(OPT) -Dmain=mk_main $(INCS)
+ASFLAGS := -I $(B) -I include
+
+vpath %.c kernel arch/ysd9000 bsp/ysd9000 servers lib apps
+vpath %.s arch/ysd9000 lib
+
+-include $(B)/memmap.gen.mk
+HDRS := $(wildcard include/*.h arch/ysd9000/*.h bsp/ysd9000/*.h) $(B)/memmap.h $(B)/memmap.inc $(B)/sysnum.inc
+
+all: $(B)/boot.img $(B)/mk09.img
+
+$(B):
+	mkdir -p $(B) $(B)/sys
+
+$(B)/memmap.h $(B)/memmap.inc $(B)/memmap.gen.mk $(B)/mod.ld $(B)/kernel.ld: memmap.mk tools/genmap.py | $(B)
+	$(PYTHON) tools/genmap.py memmap.mk $(B)
+
+$(B)/sysnum.inc: include/sysnum.h | $(B)
+	sed -n 's/^\#define \(SYS_[A-Z]*\)[ \t]*\(.*\)/\1\t.equ\t\2/p' $< > $@
+
+$(B)/%.o: %.c $(HDRS)
+	$(YCC) -c $(CFLAGS) $< -o $@
+$(B)/%.o: %.s $(HDRS)
+	$(YAS) $(ASFLAGS) -o $@ $<
+
+# ---- the library for the servers and programs ----
+$(B)/sys/stamp: tools/gensys.py | $(B)
+	$(PYTHON) tools/gensys.py $(B)/sys
+	touch $@
+SYSSTUBS := mk_send mk_recv mk_call mk_reply mk_notify mk_tinfo mk_tkill mk_callg mk_copyfrom mk_copyto mk_tload \
+	mk_sleep mk_ticks mk_yield mk_exit mk_self mk_hook mk_xblk mk_tstart mk_tcreate mk_treap mk_power
+LIBMK_OBJS := $(patsubst %,$(B)/sys_%.o,$(SYSSTUBS)) $(patsubst lib/%.c,$(B)/%.o,$(wildcard lib/mk_*.c))
+$(B)/sys_%.o: $(B)/sys/stamp $(HDRS)
+	$(YAS) $(ASFLAGS) -o $@ $(B)/sys/$*.s
+$(B)/libmk.a: $(LIBMK_OBJS)
+	rm -f $@; $(YAR) rc $@ $^
+
+# ---- system modules ----
+KERNEL_OBJS := $(B)/entry.o $(B)/arch.o $(B)/kernel.o $(B)/bsp.o
+TTY_OBJS    := $(B)/crt0.o $(B)/tty.o
+DISK_OBJS   := $(B)/crt0.o $(B)/disk.o
+FS_OBJS     := $(B)/crt0.o $(B)/fs.o $(B)/fs_core.o $(B)/rtc.o
+PM_OBJS     := $(B)/crt0.o $(B)/pm.o $(B)/rtc.o
+MINSTACK_tty = 180
+MINSTACK_disk = 130
+MINSTACK_fs = 320
+MINSTACK_pm = 200
+
+define SYSMOD
+$(B)/$(1).bin: $$($(2)_OBJS) $(B)/libmk.a $(B)/mod.ld $(YLD) tools/chkmap.py
+	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $$($(2)_OBJS) $(B)/libmk.a $(RT)
+	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $$($(2)_OBJS) $(B)/libmk.a $(RT) >/dev/null
+	$(PYTHON) tools/chkmap.py $(1) $(B)/$(1).map $$($(2)_IMGN) $$($(2)_REGN) $$(MINSTACK_$(1))
+endef
+$(foreach m,TTY DISK FS PM,$(eval $(call SYSMOD,$(shell echo $(m) | tr A-Z a-z),$(m))))
+
+$(B)/kernel.bin: $(KERNEL_OBJS) $(B)/kernel.ld $(B)/libmk.a $(YLD) tools/chkmap.py
+	$(YLD) -T $(B)/kernel.ld -f bin -o $(B)/kernel -m $(B)/kernel.map $(KERNEL_OBJS) $(B)/libmk.a $(RT)
+	$(YLD) -T $(B)/kernel.ld -o $(B)/kernel -m $(B)/kernel.map $(KERNEL_OBJS) $(B)/libmk.a $(RT) >/dev/null
+	$(PYTHON) tools/chkmap.py kernel $(B)/kernel.map $(K_PAGES) $(K_PAGES) 600
+
+SYSMODS := kernel tty disk fs pm
+$(B)/boot.img: $(foreach m,$(SYSMODS),$(B)/$(m).bin) $(B)/memmap.gen.mk tools/mkimage.py
+	$(PYTHON) tools/mkimage.py -o $@ --map $(B)/memmap.gen.mk $(foreach m,$(SYSMODS),$(B)/$(m).bin)
+
+# ---- programs (MX executables): apps/NAME.c -> build/NAME.mx ----
+APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry more grep life
+STACK_sh  := 640
+APPSTACK   = $(or $(STACK_$(1)),512)
+define APP
+$(B)/$(1).mx: $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
+	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(RT)
+	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(RT) >/dev/null
+	$(PYTHON) tools/mkmx.py $(B)/$(1).bin $(B)/$(1).map $$@ --stack $(call APPSTACK,$(1))
+endef
+$(foreach a,$(APPS),$(eval $(call APP,$(a))))
+
+# ---- the file tree of the disk ----
+TREE := $(B)/tree
+$(B)/tree.stamp: $(foreach a,$(APPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/*) Makefile
+	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc
+	for a in $(APPS); do cp $(B)/$$a.mx $(TREE)/bin/$$a.mx; done
+	for d in etc doc; do if [ -d disk/$$d ] && [ -n "$$(ls disk/$$d)" ]; then cp disk/$$d/* $(TREE)/$$d/; fi; done
+	printf '# /ETC/RC.SH - run by the shell when the system starts\nstty utf8\n' > $(TREE)/etc/rc.sh
+	touch $@
+
+DISK_MB ?= 16
+$(B)/mk09.img: $(B)/boot.img $(B)/tree.stamp $(B)/kernel.bin tools/mkdisk.py
+	$(PYTHON) tools/mkdisk.py -o $@ --boot $(B)/boot.img --map $(B)/kernel.map --size-mb $(DISK_MB) $(TREE)
+
+run: all
+	$(YSIM) -S $(B)/mk09.img $(TOP)/build/os/kernel.hex
+
+clean:
+	rm -rf $(B)
+
+.PHONY: all run clean

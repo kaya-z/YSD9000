@@ -188,3 +188,12 @@ $(BUILD)/uc/%.yxe: $(BUILD)/uc/%.o libs os/ld/user.ld $(YLD)
 
 # ---- FUZIX port (fuzix/fuzix.mk) ----------------------------------------------------------------
 include fuzix/fuzix.mk
+
+include fpga/fpga.mk
+
+# ---- MK09 microkernel port (mk09/, docs/MK09.md) -------------------------------------------------
+mk09: $(TOOLS) libs
+	$(MAKE) -C mk09
+run-mk09: mk09 $(BUILD)/os/kernel.hex
+	$(YSIM) -S mk09/build/mk09.img $(BUILD)/os/kernel.hex
+.PHONY: mk09 run-mk09

@@ -1,0 +1,52 @@
+#!/bin/sh
+# ============================================================
+# YSD9000_poc  fpga/scripts/build.sh
+# Version : 0.1.0
+# Date    : 2026-10-12
+# History :
+#   0.1.0  2026-10-12  Initial release.
+# ============================================================
+# Build the bitstream for the Tang Nano 9K with the Gowin IDE (command line).
+#   fpga/scripts/build.sh [IDE_DIR]
+# The boot ROM image is build/fpga/kernel_fpga.hex (`make build/fpga/kernel_fpga.hex`: the YMK kernel with the UART-boot loader).
+# Result: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs     program it with:  openFPGALoader -b tangnano9k FILE
+set -e
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$HERE/.." && pwd)
+IDE=${1:-${GOWIN_IDE:-/usr/local/IDE}}
+B=$ROOT/build/fpga/tn9k
+mkdir -p "$B"
+python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga/kernel_fpga.hex" "$B/bootrom.mem"
+cat "$HERE/constraints/tn9k.cst" > "$B/pins.cst"
+cat "$HERE/constraints/tn9k.sdc" > "$B/timing.sdc"
+cat > "$B/build.tcl" <<EOF
+set_device -name GW1NR-9C GW1NR-LV9QN88PC6/I5
+add_file -type verilog $HERE/rtl/tn9k_top.v
+add_file -type verilog $HERE/rtl/tn9k_pll.v
+add_file -type verilog $HERE/rtl/psram_if.v
+add_file -type verilog $HERE/rtl/ysd_soc.v
+add_file -type verilog $HERE/rtl/ysd9000_cpu.v
+add_file -type verilog $HERE/rtl/ysd_uart.v
+add_file -type verilog $HERE/rtl/ysd_timer.v
+add_file -type verilog $HERE/rtl/ysd_intc.v
+add_file -type verilog $HERE/rtl/ysd_sd.v
+add_file -type verilog $HERE/rtl/ysd_spi.v
+add_file -type verilog $HERE/vendor/psram/psram_controller.v
+add_file -type cst $B/pins.cst
+add_file -type sdc $B/timing.sdc
+set_option -top_module tn9k_top
+set_option -verilog_std sysv2017
+set_option -output_base_name ysd9000_tn9k
+set_option -use_sspi_as_gpio 1
+set_option -use_mspi_as_gpio 1
+set_option -use_ready_as_gpio 1
+set_option -use_done_as_gpio 1
+set_option -use_cpu_as_gpio 1
+set_option -rw_check_on_ram 1
+run all
+exit
+EOF
+cd "$B"
+# the ROM image is read by \$readmemh from the working directory
+env -u DISPLAY QT_QPA_PLATFORM=offscreen "$IDE/bin/gw_sh" build.tcl 2>&1 | tee build.log | grep -v "^qt\." | grep -E 'ERROR|WARN.*(latch|multi)|Resource|LUT|Fmax|Timing|Total' | head -40
+ls -l "$B/impl/pnr/"*.fs

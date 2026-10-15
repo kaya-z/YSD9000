@@ -1,0 +1,200 @@
+// ============================================================
+// YSD9000_poc  fpga/rtl/ysd_soc.v
+// Version : 0.1.0
+// Date    : 2026-10-12
+// History :
+//   0.1.0  2026-10-12  Initial release.
+// ============================================================
+// The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
+// YSD8003 SD controller, YSD8004 interrupt controller and the YSD8F00 exit / debug port.
+//   00000-7FFFF RAM   F0000-F7FFF boot ROM (read only)   F8000-FBFFF boot RAM   FFC80.. I/O   anything else: bus error
+// (the program ROM at 80000-EFFFF of the reference machine is not present: DOS mode only)
+module ysd_soc #(
+    parameter ROM_FILE   = "bootrom.mem",
+    parameter [15:0] BAUD_RST = 16'd585,
+    parameter [31:0] PERIOD_RST = 32'd675000,
+    parameter [7:0]  SD_SLOW_DIV = 8'd83,
+    parameter [7:0]  SD_FAST_DIV = 8'd2
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    // external RAM (word access with byte write)
+    output reg         ram_req,
+    output reg         ram_we,
+    output reg         ram_byte,
+    output reg  [18:0] ram_addr,
+    output reg  [15:0] ram_wdata,
+    input  wire        ram_ack,
+    input  wire [15:0] ram_rdata,
+    // pins
+    output wire        uart_txd,
+    input  wire        uart_rxd,
+    output wire        sd_cs,
+    output wire        sd_clk,
+    output wire        sd_mosi,
+    input  wire        sd_miso,
+    // status
+    output wire        halted,
+    output wire        done,           // the exit port was written
+    output wire [7:0]  exit_code,
+    output wire [3:0]  dbg_state,      // {sd init ok, sd busy, irq1, irq0}
+    output wire [15:0] dbg_pc,
+    output wire        dbg_boundary
+);
+    // ---------------------------------------------------------------- the CPU
+    wire        b_req, b_we, b_byte;
+    wire [19:0] b_addr;
+    wire [15:0] b_wdata;
+    reg         b_ack, b_err;
+    reg  [15:0] b_rdata;
+    wire        irq0_ack, dfault;
+    reg  [31:0] cyc;
+    wire        t_irq, i_irq1;
+    always @(posedge clk) cyc <= rst_n ? cyc + 32'd1 : 32'd0;
+    ysd9000_cpu cpu (.clk(clk), .rst_n(rst_n), .bus_req(b_req), .bus_we(b_we), .bus_byte(b_byte), .bus_addr(b_addr),
+                     .bus_wdata(b_wdata), .bus_ack(b_ack), .bus_rdata(b_rdata), .bus_err(b_err), .irq0(t_irq), .irq1(i_irq1),
+                     .irq0_ack(irq0_ack), .cyc(cyc), .halted(halted), .dfault(dfault), .dbg_pc(dbg_pc), .dbg_psw(), .dbg_boundary(dbg_boundary));
+
+    // ---------------------------------------------------------------- address decode
+    wire is_ram = (b_addr[19] == 1'b0);
+    wire is_rom = (b_addr[19:15] == 5'b11110);              // F0000-F7FFF
+    wire is_bram = (b_addr[19:14] == 6'b111110);            // F8000-FBFFF
+    wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
+    wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
+
+    // ---------------------------------------------------------------- block RAMs
+    reg [15:0] rom [0:16383];
+    reg [8*200-1:0] rom_name;
+    initial begin
+`ifdef VERILATOR
+        if ($value$plusargs("rom=%s", rom_name)) $readmemh(rom_name, rom); else
+`endif
+        $readmemh(ROM_FILE, rom);
+    end
+    reg [7:0]  bram_lo [0:8191];
+    reg [7:0]  bram_hi [0:8191];
+    reg [15:0] rom_q;
+    reg [7:0]  bram_q_lo, bram_q_hi;
+    reg [13:0] a_r;                       // registered word address
+    reg        bram_we_lo, bram_we_hi;
+    reg [7:0]  bram_d_lo, bram_d_hi;
+    always @(posedge clk) begin
+        rom_q <= rom[a_r[13:0]];
+        if (bram_we_lo) bram_lo[a_r[12:0]] <= bram_d_lo;
+        if (bram_we_hi) bram_hi[a_r[12:0]] <= bram_d_hi;
+        bram_q_lo <= bram_lo[a_r[12:0]];
+        bram_q_hi <= bram_hi[a_r[12:0]];
+    end
+
+    // ---------------------------------------------------------------- I/O devices
+    reg         d_rd, d_wr;
+    reg  [11:0] d_a;                       // low 12 bits of the physical byte address
+    reg  [7:0]  d_wd;
+    wire [7:0]  u_rd, t_rd, s_rd, c_rd;
+    reg  [7:0]  d_rdata;
+    reg         d_err;
+    wire        sel_uart = (d_a >= 12'hC80 && d_a <= 12'hC87);
+    wire        sel_tmr  = (d_a >= 12'hC90 && d_a <= 12'hC9F);
+    wire        sel_sd   = (d_a >= 12'hCA0 && d_a <= 12'hCB1);
+    wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
+    wire        sel_sim  = (d_a[11:4] == 8'hF0);
+    wire        sd_ready;
+    reg         x_exit;
+    reg  [7:0]  x_code;
+    reg         dbg_wr;
+    reg  [7:0]  dbg_data;
+    wire        sd_pulse;
+    wire        rx_level, tx_ready;
+    assign done = x_exit;
+    assign exit_code = x_code;
+
+    ysd_uart #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
+        .wdata(d_wd), .rdata(u_rd), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready),
+        .txd(uart_txd), .rxd(uart_rxd));
+    ysd_timer #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
+        .wdata(d_wd), .rdata(t_rd), .cyc(cyc), .irq_req(t_irq), .irq_ack(irq0_ack));
+    ysd_intc intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
+        .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
+    wire [1:0] sd_dbg;
+    ysd_sd #(.SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+        .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
+        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .dbg(sd_dbg));
+    assign dbg_state = {sd_dbg, i_irq1, t_irq};
+
+    always @* begin
+        d_err = 1'b0;
+        if (sel_uart) d_rdata = u_rd;
+        else if (sel_tmr) d_rdata = t_rd;
+        else if (sel_sd) d_rdata = s_rd;
+        else if (sel_intc) d_rdata = c_rd;
+        else if (sel_sim) d_rdata = 8'd0;
+        else begin d_rdata = 8'd0; d_err = 1'b1; end
+    end
+
+    // ---------------------------------------------------------------- bus FSM
+    // IDLE -> (RAM | ROM/BRAM | I/O bytes | error) -> ACK (one clock: b_ack with the data) -> IDLE.
+    // An I/O word access is two byte accesses (even byte first); every byte takes: IO_S (set the address, pulse the
+    // strobe) -> IO_T (the devices see the strobe; the read data is valid; a held SD STAT read repeats the strobe).
+    localparam B_IDLE = 4'd0, B_ROM = 4'd1, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_GAP = 4'd8;
+    reg [3:0]  bst;
+    reg [15:0] wd_r;
+    reg [19:0] ad_r;
+    reg        we_r, by_r, rg_rom, hi_byte, err_r;
+    reg [7:0]  lo_r;
+    always @(posedge clk) begin
+        b_ack <= 1'b0; b_err <= 1'b0; dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0;
+        if (!rst_n) begin
+            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; x_code <= 8'd0; b_rdata <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
+            a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
+        end else case (bst)
+            B_IDLE: if (b_req && !x_exit && !(is_ram && ram_ack)) begin
+                ad_r <= b_addr; wd_r <= b_wdata; we_r <= b_we; by_r <= b_byte; err_r <= 1'b0; hi_byte <= 1'b0; rg_rom <= is_rom;
+                if (is_ram) begin
+                    ram_req <= 1'b1; ram_we <= b_we; ram_byte <= b_byte; ram_addr <= b_addr[18:0]; ram_wdata <= b_wdata; bst <= B_RAM;
+                end else if (is_rom) begin
+                    if (b_we) begin err_r <= 1'b1; bst <= B_ACK; end
+                    else begin a_r <= b_addr[14:1]; bst <= B_ROM; end
+                end else if (is_bram) begin
+                    a_r <= {1'b0, b_addr[13:1]};
+                    if (b_we) begin
+                        if (b_byte) begin
+                            bram_we_lo <= ~b_addr[0]; bram_we_hi <= b_addr[0]; bram_d_lo <= b_wdata[7:0]; bram_d_hi <= b_wdata[7:0];
+                        end else begin
+                            bram_we_lo <= 1'b1; bram_we_hi <= 1'b1; bram_d_lo <= b_wdata[7:0]; bram_d_hi <= b_wdata[15:8];
+                        end
+                        bst <= B_BRAMW;
+                    end else bst <= B_ROM;
+                end else if (is_io || is_sim) begin
+                    d_a <= b_addr[11:0]; d_wd <= b_wdata[7:0]; bst <= B_IO_S;
+                end else begin err_r <= 1'b1; bst <= B_ACK; end
+            end
+            B_BRAMW: bst <= B_ACK;
+            B_ROM: bst <= B_ROM2;
+            B_ROM2: begin b_rdata <= rg_rom ? rom_q : {bram_q_hi, bram_q_lo}; b_ack <= 1'b1; bst <= B_GAP; end
+            B_RAM: if (ram_ack) begin ram_req <= 1'b0; b_rdata <= ram_rdata; b_ack <= 1'b1; bst <= B_GAP; end
+            B_IO_S: begin
+                if (we_r) d_wr <= 1'b1; else d_rd <= 1'b1;
+                bst <= B_IO_T;
+            end
+            B_IO_T: begin
+                if (!we_r && !sd_ready) d_rd <= 1'b1;                      // the SD STAT read waits for the pended EXEC
+                else begin
+                    if (d_err) err_r <= 1'b1;
+                    if (we_r && sel_sim) begin
+                        if (d_a[3:0] == 4'd0) begin x_exit <= 1'b1; x_code <= d_wd; end
+                        if (d_a[3:0] == 4'd2) begin dbg_wr <= 1'b1; dbg_data <= d_wd; end
+                    end
+                    if (!by_r && !hi_byte) begin                           // word access: now the odd byte
+                        lo_r <= d_rdata; hi_byte <= 1'b1; d_a <= d_a + 12'd1; d_wd <= wd_r[15:8]; bst <= B_IO_S;
+                    end else begin
+                        b_rdata <= by_r ? {d_rdata, d_rdata} : {d_rdata, lo_r};
+                        bst <= B_ACK;
+                    end
+                end
+            end
+            B_ACK: begin b_ack <= 1'b1; b_err <= err_r; bst <= B_GAP; end
+            B_GAP: bst <= B_IDLE;                                          // the CPU drops its request after the ack
+            default: bst <= B_IDLE;
+        endcase
+    end
+endmodule

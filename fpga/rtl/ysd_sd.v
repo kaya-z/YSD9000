@@ -1,0 +1,251 @@
+// ============================================================
+// YSD9000_poc  fpga/rtl/ysd_sd.v
+// Version : 0.1.0
+// Date    : 2026-10-12
+// History :
+//   0.1.0  2026-10-12  Initial release.
+// ============================================================
+// YSD8003 storage controller (ref/ysd8003_storage_design_v0_3.md, behaviour of src/sim/sim.c): a read-only SD card in SPI mode.
+// 8-bit registers at +0 CMD, +2 STAT (bit1 ERROR, bit2 READY), +4..7 LBA, +8/9 BUF_PTR, +A DATA, +C IRQ_CTRL, +E..11 DISK size.
+// After the reset the card is initialised by itself (CMD0, CMD8, ACMD41); an EXEC during that is pended.  EXEC reads one
+// 512-byte block (CMD17) into the sector buffer.  `ready` is low while a STAT read must wait for a pended EXEC.
+module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
+                parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
+                parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire       rd,
+    input  wire       wr,
+    input  wire [4:0] a,
+    input  wire [7:0] wdata,
+    output reg  [7:0] rdata,
+    output wire       ready,          // 0: hold the STAT read (the CPU waits)
+    output reg        irq_pulse,
+    output reg        sd_cs,
+    output wire       sd_clk,
+    output wire       sd_mosi,
+    input  wire       sd_miso,
+    output wire [1:0] dbg              // {init_ok, busy}
+);
+    // ---- SPI byte engine (mode 0) ----
+    reg        sp_start;
+    reg  [7:0] sp_tx, sp_div;
+    wire [7:0] sp_rx;
+    wire       sp_busy;
+    ysd_spi spi (.clk(clk), .rst_n(rst_n), .start(sp_start), .tx(sp_tx), .div(sp_div), .rx(sp_rx), .busy(sp_busy),
+                 .sclk(sd_clk), .mosi(sd_mosi), .miso(sd_miso));
+
+    // ---- registers ----
+    reg [7:0]  cmd, irqctrl;
+    reg [1:0]  stat_bits;                    // {READY, ERROR} = stat[2:1]
+    reg [31:0] lba;
+    reg [8:0]  bufptr;
+    reg        busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight;
+    reg [7:0]  sbuf [0:511];
+    reg [7:0]  sbuf_rd;
+    wire [7:0] stat = {5'b0, stat_bits[1], stat_bits[0], 1'b0};
+    wire       stat_idle = (stat[2:1] != 2'b00);
+    assign ready = !(rd && a == 5'h02 && exec_active && !stat_idle);
+    assign dbg = {init_ok, in_flight | init_active};
+
+    // buffer port (CPU side)
+    wire buf_cpu_wr = wr && a == 5'h0A;
+    reg  buf_eng_wr; reg [8:0] buf_eng_addr; reg [7:0] buf_eng_data;
+    always @(posedge clk) begin
+        if (buf_eng_wr) sbuf[buf_eng_addr] <= buf_eng_data;
+        else if (buf_cpu_wr) sbuf[bufptr] <= wdata;
+        sbuf_rd <= sbuf[bufptr];
+    end
+
+    // ---- command FSM: [dummy FF] cmd arg(4) crc, then poll R1 (up to 16 bytes), optionally 4 more bytes (R7), optional CS release ----
+    localparam C_IDLE = 4'd0, C_TX = 4'd1, C_TXW = 4'd2, C_R1 = 4'd3, C_R1W = 4'd4, C_R7 = 4'd5, C_R7W = 4'd6, C_TAIL = 4'd7,
+               C_TAILW = 4'd8, C_END = 4'd9;
+    reg [3:0]  cst;
+    reg        c_go, c_r7, c_keep, c_done;
+    reg [5:0]  c_num;
+    reg [31:0] c_arg;
+    reg [7:0]  c_crc, c_r1;
+    reg [3:0]  c_idx, c_nb;
+    wire [47:0] c_frame = {2'b01, c_num, c_arg, c_crc};
+    wire       sp_free = !sp_busy && !sp_start;
+    always @(posedge clk) begin
+        c_done <= 1'b0; cs_start <= 1'b0;
+        if (!rst_n) begin cst <= C_IDLE; c_idx <= 4'd0; c_nb <= 4'd0; c_r1 <= 8'hFF; c_cs_hi <= 1'b1; end
+        else case (cst)
+            C_IDLE: if (c_go) begin c_cs_hi <= 1'b0; c_idx <= 4'd0; cst <= C_TX; end
+            C_TX: if (sp_free) begin
+                cs_tx <= (c_idx == 4'd0) ? 8'hFF : c_frame[47 - 8*(c_idx - 4'd1) -: 8]; cs_start <= 1'b1; cst <= C_TXW;
+            end
+            C_TXW: if (sp_free && !cs_start) begin
+                c_idx <= c_idx + 4'd1;
+                if (c_idx == 4'd6) begin c_nb <= 4'd0; cst <= C_R1; end else cst <= C_TX;
+            end
+            C_R1: if (sp_free) begin cs_tx <= 8'hFF; cs_start <= 1'b1; cst <= C_R1W; end
+            C_R1W: if (sp_free && !cs_start) begin
+                c_nb <= c_nb + 4'd1;
+                if (sp_rx != 8'hFF) begin c_r1 <= sp_rx; c_nb <= 4'd0; cst <= c_r7 ? C_R7 : C_TAIL; end
+                else if (c_nb == 4'd15) begin c_r1 <= 8'hFF; cst <= C_TAIL; end
+                else cst <= C_R1;
+            end
+            C_R7: if (sp_free) begin cs_tx <= 8'hFF; cs_start <= 1'b1; cst <= C_R7W; end
+            C_R7W: if (sp_free && !cs_start) begin
+                c_nb <= c_nb + 4'd1;
+                cst <= (c_nb == 4'd3) ? C_TAIL : C_R7;
+            end
+            C_TAIL: if (c_keep) cst <= C_END;
+                    else if (sp_free) begin c_cs_hi <= 1'b1; cs_tx <= 8'hFF; cs_start <= 1'b1; cst <= C_TAILW; end
+            C_TAILW: if (sp_free && !cs_start) cst <= C_END;
+            C_END: begin c_done <= 1'b1; cst <= C_IDLE; end
+            default: cst <= C_IDLE;
+        endcase
+    end
+    reg        c_cs_hi, cs_start;
+    reg        blk;                            // a block read is in progress: CS stays low
+    reg  [7:0] cs_tx;
+    // the shared SPI engine: the command FSM or the main FSM (m_start / m_tx) drive it
+    reg        m_start;
+    reg  [7:0] m_tx;
+    always @* begin
+        sp_start = cs_start | m_start;
+        sp_tx = cs_start ? cs_tx : m_tx;
+    end
+
+    // ---- main FSM ----
+    localparam M_POR = 4'd0, M_CLKS = 4'd1, M_CMD0 = 4'd2, M_CMD0R = 4'd3, M_CMD8 = 4'd4, M_CMD8R = 4'd5, M_APP = 4'd6,
+               M_APPR = 4'd7, M_ACMD = 4'd8, M_ACMDR = 4'd9, M_IDLE = 4'd10, M_READ = 4'd11, M_READR = 4'd12, M_TOKEN = 4'd13,
+               M_DATA = 4'd14, M_CRC = 4'd15;
+    reg [3:0]  ms;
+    reg [23:0] tmo;
+    reg [15:0] tries;
+    reg [9:0]  nb;
+    reg        want_exec, wait_byte;
+    always @(posedge clk) sd_cs <= !rst_n ? 1'b1 : ~(((cst != C_IDLE) && !c_cs_hi) || blk);
+
+    task finish_exec(input ok);
+        begin
+            in_flight <= 1'b0; exec_active <= 1'b0; blk <= 1'b0;
+            stat_bits <= ok ? 2'b10 : 2'b01;
+            if (irqctrl[0]) irq_pulse <= 1'b1;
+        end
+    endtask
+
+    always @(posedge clk) begin
+        irq_pulse <= 1'b0; m_start <= 1'b0; buf_eng_wr <= 1'b0; c_go <= 1'b0;
+        if (!rst_n) begin
+            cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
+            init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
+            ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
+            nb <= 10'd0; c_r7 <= 1'b0; c_keep <= 1'b0;
+        end else begin
+            // ---- register interface ----
+            if (rd && a == 5'h02) busy_latch <= 1'b0;
+            if (rd && a == 5'h0A) bufptr <= bufptr + 9'd1;
+            if (buf_cpu_wr) bufptr <= bufptr + 9'd1;
+            if (wr) case (a)
+                5'h00: begin
+                    cmd <= wdata;
+                    if (wdata == 8'd2 && !in_flight && !exec_pending && !want_exec) begin       // EXEC
+                        busy_latch <= 1'b1; stat_bits <= 2'b00; bufptr <= 9'd0;
+                        if (init_active) begin exec_pending <= 1'b1; exec_active <= 1'b1; end
+                        else begin exec_active <= 1'b0; want_exec <= 1'b1; end
+                    end
+                end
+                5'h04: lba[7:0] <= wdata;
+                5'h05: lba[15:8] <= wdata;
+                5'h06: lba[23:16] <= wdata;
+                5'h07: lba[31:24] <= wdata;
+                5'h08: bufptr[7:0] <= wdata;
+                5'h09: bufptr[8] <= wdata[0];
+                5'h0C: irqctrl <= {6'b0, wdata[1:0]};
+                default: ;
+            endcase
+            // ---- sequencing ----
+            case (ms)
+            M_POR: begin tmo <= tmo + 24'd1; if (tmo[16]) begin tmo <= 24'd0; nb <= 10'd0; ms <= M_CLKS; end end
+            M_CLKS: if (cst == C_IDLE && sp_free && !wait_byte) begin               // 10 bytes of clocks with CS high
+                if (nb == 10'd10) begin ms <= M_CMD0; tries <= 16'd0; nb <= 10'd0; end
+                else begin m_tx <= 8'hFF; m_start <= 1'b1; nb <= nb + 10'd1; end
+            end
+            M_CMD0: begin c_num <= 6'd0; c_arg <= 32'd0; c_crc <= 8'h95; c_r7 <= 1'b0; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_CMD0R; end
+            M_CMD0R: if (c_done) begin
+                if (c_r1 == 8'h01) ms <= M_CMD8;
+                else begin tries <= tries + 16'd1; ms <= (tries == 16'd20) ? M_IDLE : M_CMD0; if (tries == 16'd20) fail_init(); end
+            end
+            M_CMD8: begin c_num <= 6'd8; c_arg <= 32'h000001AA; c_crc <= 8'h87; c_r7 <= 1'b1; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_CMD8R; end
+            M_CMD8R: if (c_done) begin
+                if (c_r1 == 8'h01) begin tries <= 16'd0; ms <= M_APP; end
+                else begin ms <= M_IDLE; fail_init(); end                            // not an SDHC/SDXC (version 2) card
+            end
+            M_APP: begin c_num <= 6'd55; c_arg <= 32'd0; c_crc <= 8'h65; c_r7 <= 1'b0; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_APPR; end
+            M_APPR: if (c_done) ms <= M_ACMD;
+            M_ACMD: begin c_num <= 6'd41; c_arg <= 32'h40000000; c_crc <= 8'h77; c_r7 <= 1'b0; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_ACMDR; end
+            M_ACMDR: if (c_done) begin
+                if (c_r1 == 8'h00) begin
+                    init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV; ms <= M_IDLE;
+                    if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
+                end else if (c_r1 == 8'h01 && tries != 16'd30000) begin tries <= tries + 16'd1; ms <= M_APP; end
+                else begin ms <= M_IDLE; fail_init(); end
+            end
+            M_IDLE: if (want_exec) begin
+                want_exec <= 1'b0;
+                if (!init_ok) begin stat_bits <= 2'b01; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
+                else begin in_flight <= 1'b1; ms <= M_READ; end
+            end
+            M_READ: begin blk <= 1'b1; c_num <= 6'd17; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_READR; end
+            M_READR: if (c_done) begin
+                if (c_r1 != 8'h00) begin finish_exec(1'b0); ms <= M_IDLE; end
+                else begin nb <= 10'd0; tmo <= 24'd0; wait_byte <= 1'b0; ms <= M_TOKEN; end
+            end
+            M_TOKEN: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0;
+                    if (sp_rx == 8'hFE) begin nb <= 10'd0; ms <= M_DATA; end
+                    else if (tmo[18]) begin finish_exec(1'b0); ms <= M_IDLE; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; tmo <= tmo + 24'd1; end
+            end
+            M_DATA: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0;
+                    buf_eng_wr <= 1'b1; buf_eng_addr <= nb[8:0]; buf_eng_data <= sp_rx;
+                    nb <= nb + 10'd1;
+                    if (nb == 10'd511) begin nb <= 10'd0; ms <= M_CRC; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_CRC: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (nb == 10'd1) begin finish_exec(1'b1); ms <= M_IDLE; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            default: ms <= M_IDLE;
+            endcase
+        end
+    end
+    task fail_init;
+        begin
+            init_active <= 1'b0; init_ok <= 1'b0; stat_bits <= 2'b01; exec_pending <= 1'b0; exec_active <= 1'b0;
+            if (irqctrl[0]) irq_pulse <= 1'b1;
+        end
+    endtask
+
+    // ---- reads ----
+    always @* begin
+        case (a)
+            5'h00: rdata = cmd;
+            5'h02: rdata = busy_latch ? 8'd1 : stat;
+            5'h04: rdata = lba[7:0];
+            5'h05: rdata = lba[15:8];
+            5'h06: rdata = lba[23:16];
+            5'h07: rdata = lba[31:24];
+            5'h08: rdata = bufptr[7:0];
+            5'h09: rdata = {7'b0, bufptr[8]};
+            5'h0A: rdata = sbuf_rd;
+            5'h0C: rdata = irqctrl;
+            5'h0E: rdata = DISK_SECTORS[7:0];
+            5'h0F: rdata = DISK_SECTORS[15:8];
+            5'h10: rdata = DISK_SECTORS[23:16];
+            5'h11: rdata = DISK_SECTORS[31:24];
+            default: rdata = 8'd0;
+        endcase
+    end
+endmodule

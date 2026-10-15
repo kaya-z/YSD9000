@@ -1,0 +1,22 @@
+# ============================================================
+# YSD9000_poc  fpga/sim/Makefile
+# Version : 0.1.0
+# Date    : 2026-10-12
+# History :
+#   0.1.0  2026-10-12  Initial release.
+# ============================================================
+RTL = ../rtl
+BUILD = ../../build/fpga
+VFLAGS = --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -CFLAGS -O2 -Mdir
+all: $(BUILD)/cpu/Vysd9000_cpu
+$(BUILD)/cpu/Vysd9000_cpu: $(RTL)/ysd9000_cpu.v tb_cpu.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
+	  -CFLAGS -O2 --top-module ysd9000_cpu -Mdir $(BUILD)/cpu $(abspath $(RTL))/ysd9000_cpu.v $(CURDIR)/tb_cpu.cpp -o Vysd9000_cpu
+
+# the whole SoC (UART at 60 clocks per bit to keep the simulation short)
+SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd_uart.v ysd_timer.v ysd_intc.v ysd_sd.v ysd_spi.v)
+soc: $(BUILD)/soc/Vysd_soc
+$(BUILD)/soc/Vysd_soc: $(SOC_SRC) tb_soc.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
+	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 --top-module ysd_soc -GBAUD_RST=16\'d59 \
+	  -GROM_FILE=\"build/fpga/bootrom.mem\" -Mdir $(BUILD)/soc $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc

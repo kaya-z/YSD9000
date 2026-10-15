@@ -8,6 +8,7 @@
 | `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PROGRESS.md |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
+| `mk09/` | MK09 マイクロカーネルの移植(カーネル、TTY/DISK/FS/PM サーバ、シェルとコマンド、ツール、テスト。`docs/MK09.md`) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
 | `forth/` | Forth ランタイム(DTC 内部インタプリタ、コアワード、常駐外部インタプリタ) |
 | `os/` | YMK: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth)・C ユーザプログラム |
@@ -35,7 +36,7 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [FUZIX の移植](docs/FUZIX.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
 
@@ -48,3 +49,5 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 | 0.1.0 | 2026-10-04 | プロセスサーバ |
 | 0.1.0 | 2026-10-04 | メモリサーバ |
 | 0.1.0 | 2026-10-09 | FUZIX の移植(`make fuzix-src` / `fuzix-image` / `run-fuzix`、`docs/FUZIX.md`) |
+| 0.1.0 | 2026-10-12 | FPGA 版(Tang Nano 9K): CPU の RTL、周辺、SoC、UART ブート。実機で YMK と FUZIX が起動(`docs/FPGA.md`) |
+| 0.1.0 | 2026-10-16 | MK09(MC6809 のマイクロカーネル)の移植(`make mk09` / `run-mk09`、`docs/MK09.md`)。シミュレータは WAIT で標準出力を flush |

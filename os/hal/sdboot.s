@@ -5,6 +5,7 @@
 ; History :
 ;   0.1.0  2026-10-03  Initial release.
 ;   0.1.0  2026-10-03  Boot ROM title and SD card status lines.
+;   0.1.0  2026-10-12  UARTBOOT (FPGA build): an image can be loaded over the UART when the card has no OS.
 ;   0.1.0  2026-10-09  Kernels up to 120 sectors (only frames 0-6 are mapped here; for the FUZIX port).
 ; ============================================================
 ; YMK boot loader (runs from the boot ROM, page 7 = logical 7000, reset vector 0).
@@ -29,6 +30,7 @@
         .equ  HDR,    0xB800
         .equ  V_KFR,  0xB7F0            ; kernel frames
         .equ  V_PFR,  0xB7F2            ; program frames
+        .equ  V_UMODE, 0xB7F4           ; 0x5AA5 = the image comes from the UART (FPGA build, UARTBOOT)
 
         .section .boot, "x"
         .align 2
@@ -37,6 +39,7 @@ __reset:
         mov   sp,#0xBFFE
         mov   r6,#msg_title
         call  puts
+read_hdr:
         clr   r0                        ; LBA 0
         clr   r1
         mov   r2,#HDR
@@ -160,6 +163,9 @@ badhdr: mov   r6,#msg_badhdr
 corrupt:mov   r6,#msg_corrupt
 fallback:
         call  puts
+        .ifdef UARTBOOT
+        call  uart_try                  ; no OS on the card: wait a few seconds for an image on the UART (FPGA board)
+        .endif
         clr   r0                        ; MMU off (a no-op if it was never turned on)
         mtsr  mmuctl,r0
         mov   r1,#0xF0                  ; kernel in the boot ROM: frames F0-F7
@@ -171,6 +177,11 @@ fallback:
 
 ; ---- sd_read: r0 = LBA low, r1 = LBA high, r2 = destination (advanced by 512).  r0 = 0 ok / 1 error
 sd_read:
+        .ifdef UARTBOOT
+        mov   r3,[V_UMODE]
+        cmp   r3,#0x5AA5
+        jeq   uart_read
+        .endif
         st    r0,[0xFCA4]
         st    r1,[0xFCA6]
         clr   r0
@@ -192,6 +203,58 @@ sd_read:
         ret
 2:      mov   r0,#1
         ret
+
+        .ifdef UARTBOOT
+; ---- UART boot (FPGA): the sender transmits the SD card image (header sector, kernel, program archive) after the sync byte A5;
+;      the loader sends '.' when it is ready for the next 512-byte sector, so the sender never outruns the 16-byte receive FIFO.
+uart_try:
+        mov   r0,[V_UMODE]
+        cmp   r0,#0x5AA5
+        jeq   9f                        ; the UART image failed once: do not ask again
+        mov   r6,#msg_uart
+        call  puts
+        mov   r8,#0x0100
+1:      mov   r9,#0xFFFF
+2:      ldb   r0,[0xFC84]
+        and   r0,#2
+        jne   3f
+        dec   r9
+        jne   2b
+        dec   r8
+        jne   1b
+9:      ret                             ; timeout: continue with the ROMFS fallback
+3:      ldb   r0,[0xFC82]
+        mov   r1,#2
+        stb   r1,[0xFC84]
+        cmp   r0,#0xA5
+        jne   2b
+        mov   r0,#0x5AA5
+        st    r0,[V_UMODE]
+        clr   r0
+        mtsr  mmuctl,r0
+        mov   sp,#0xBFFE
+        bra   read_hdr
+; uart_read: r2 = destination (advanced by 512) -> r0 = 0.  '.' = ready for the next sector; the sender waits for it
+uart_read:
+1:      ldb   r0,[0xFC84]
+        and   r0,#1
+        jeq   1b
+        mov   r0,#0x2E
+        stb   r0,[0xFC80]               ; '.'
+        mov   r3,#512
+2:      ldb   r0,[0xFC84]
+        and   r0,#2
+        jeq   2b
+        ldb   r0,[0xFC82]
+        mov   r1,#2
+        stb   r1,[0xFC84]
+        stb   r0,[r2]+
+        dec   r3
+        jne   2b
+        clr   r0
+        ret
+msg_uart:   .asciz "  UART boot : send the image now (A5 + SD card image), 5 s\n"
+        .endif
 
 ; ---- sumwords: r2 = address, r3 = word count, r4 = accumulator (16-bit sum)
 sumwords:

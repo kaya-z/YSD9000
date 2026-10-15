@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Tests of MK09 on the YSD9000_poc simulator (ysd-sim).  Run `make` in mk09/ first (and `make` in the top directory).
+
+Boots build/mk09.img (YMK boot loader of ../os/hal/sdboot.s), drives the console through a pipe (one command at a time, waiting for the prompt) and checks the shell,
+the programs, the file system (the writes of the disk server go to a RAM overlay, so the checks read the files back)
+and the kernel's treatment of wrong system calls.      Run:  tests/mk09_test.py [-v]"""
+import os, re, select, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MK = os.path.dirname(HERE)
+TOP = os.path.dirname(MK)
+SIM = os.path.join(TOP, 'bin', 'ysd-sim')
+LOADER = os.path.join(TOP, 'build', 'os', 'kernel.hex')
+IMG = os.path.join(MK, 'build', 'mk09.img')
+VERBOSE = '-v' in sys.argv
+fails = total = 0
+
+
+def check(cond, what, detail=''):
+    global fails, total
+    total += 1
+    fails += not cond
+    print(('PASS ' if cond else 'FAIL ') + what)
+    if not cond and detail:
+        print('     ' + detail.replace('\n', '\n     ')[-1200:])
+
+
+if not (os.path.exists(IMG) and os.path.exists(SIM) and os.path.exists(LOADER)):
+    print('SKIP: run make in mk09/ and in the top directory first')
+    sys.exit(0)
+
+
+PROMPT = r'\n/[A-Z0-9_./]*> '                      # (the prompt shows the current directory)
+
+
+class Sim:
+    def __init__(self, cycles=100000000000):
+        # (stdbuf: the simulator writes through stdio, which buffers a pipe)
+        self.p = subprocess.Popen(['stdbuf', '-o0', SIM, '-q', '-F', '-S', IMG, '-c', str(cycles), LOADER], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+        self.buf = ''
+        self.mark = 0
+
+    def _read(self, timeout):
+        r, _, _ = select.select([self.p.stdout], [], [], timeout)
+        if not r:
+            return False
+        d = os.read(self.p.stdout.fileno(), 65536)
+        if not d:
+            return False
+        self.buf += d.decode('utf-8', 'replace').replace('\r', '')
+        return True
+
+    def expect(self, text, timeout=60):
+        """wait for the regular expression text; returns the output since the last match, up to and including text (None on timeout)"""
+        end = time.time() + timeout
+        while True:
+            m = re.search(text, self.buf[self.mark:])
+            if m:
+                out = self.buf[self.mark:self.mark + m.end()]
+                self.mark += m.end()
+                return out
+            if time.time() > end:
+                return None
+            if not self._read(0.2) and self.p.poll() is not None:
+                return None
+
+    def send(self, s):
+        for ch in s:                                    # (the receiver FIFO is 16 characters deep: -F makes the simulator wait)
+            self.p.stdin.write(ch.encode('utf-8'))
+        time.sleep(0.01)
+
+    def cmd(self, line, timeout=60):
+        """type a line, return everything up to the next prompt (the echo of the line is the first line)"""
+        self.send(line + '\r')
+        return self.expect(PROMPT, timeout) or ''
+
+    def close(self):
+        try:
+            self.p.stdin.close()
+        except Exception:
+            pass
+        try:
+            self.p.wait(timeout=20)
+        except Exception:
+            self.p.kill()
+        self._read(0.1)
+        if VERBOSE:
+            print(self.buf)
+        return self.p.returncode
+
+
+s = Sim()
+boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
+
+# ---- boot, the shell and the programs
+check(s.buf.find('MK09: kernel  TTY DISK FS PM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
+o = s.cmd('ls /')
+check(re.search(r'BIN/\s+DOC/\s+ETC/', o) is not None, 'ls / shows the directories of the volume', o)
+o = s.cmd('ls /bin')
+check(all(n in o for n in ('SH.MX', 'LS.MX', 'CAT.MX', 'GREP.MX')), 'ls /bin lists the programs', o)
+check('stty utf8' in s.cmd('cat /etc/rc.sh'), 'cat reads /etc/rc.sh')
+check(re.search(r'20\d\d-\d\d-\d\d \d\d:\d\d:\d\d', s.cmd('date')) is not None, 'date shows the clock')
+o = s.cmd('ps')
+check(re.search(r'\n\s*1\s+receive', o) is not None and re.search(r'\n\s*\d+\s+running', o) is not None, 'ps lists the tasks (TTY, DISK, FS, PM, the shell and ps)', o)
+check(re.search(r'\n\s*1\s+receive\s+1\s+1000-4000\s+[0-9a-f]{4}\s', o) is not None, 'ps shows the address space of a server and its user stack pointer', o)
+check(re.search(r'cluster \d+ bytes, \d+ clusters, \d+ free', s.cmd('df')) is not None, 'df reports the clusters')
+check('utf8 cooked 80x24 echo' in s.cmd('stty'), 'stty shows the console mode')
+check('nosuch: command not found' in s.cmd('nosuch'), 'an unknown command is reported')
+check('name > file' in s.cmd('help'), 'help prints the usage')
+
+# ---- file system operations (the writes of DISK go to its RAM overlay and are read back)
+o = s.cmd('echo hello world >/t1.txt') + s.cmd('cat /t1.txt') + s.cmd('echo second >>/t1.txt') + s.cmd('cat < /t1.txt')
+check('hello world' in o and 'second' in o, 'redirection with > and >> creates and extends a file', o)
+s.cmd('mkdir /d1')
+s.cmd('mkdir /d1/sub')
+s.cmd('cp /t1.txt /d1/sub/copy.txt')
+check('COPY.TXT' in s.cmd('ls /d1/sub'), 'cp into a new subdirectory')
+s.cmd('mv /d1/sub/copy.txt /d1/moved.txt')
+check(re.search(r'MOVED\.TXT\s+\d+', s.cmd('ls -l /d1')) is not None, 'mv renames across directories, ls -l shows the size')
+s.cmd('rm /d1/moved.txt')
+s.cmd('cd /d1')
+o = s.cmd('pwd')
+s.cmd('cd ..')
+s.cmd('rm /d1/sub')
+s.cmd('rm /d1')
+check('/D1' in o and 'D1/' not in s.cmd('ls /'), 'cd and pwd; rm removes files and empty directories', o)
+check('mkdir: /d1/x: not found' in s.cmd('mkdir /d1/x'), 'mkdir in a missing directory fails')
+check('rm: /nofile: not found' in s.cmd('rm /nofile'), 'rm of a missing file fails')
+check(s.cmd('cat /t1.txt /t1.txt').count('hello world') == 2, 'cat of two files in a row')
+
+# ---- grep
+for c in ('echo apple pie >/g1.txt', 'echo banana split >>/g1.txt', 'echo Apple tart >>/g1.txt'):
+    s.cmd(c)
+o = s.cmd('grep apple /g1.txt').split('\n', 1)[1]
+check('apple pie' in o and 'banana' not in o and 'Apple' not in o, 'grep finds a fixed string', o)
+o = s.cmd('grep -i -n apple /g1.txt')
+check('1:apple pie' in o and '3:Apple tart' in o, 'grep -i -n ignores the case and numbers the lines', o)
+o = s.cmd('grep -v an /g1.txt').split('\n', 1)[1]
+check('apple pie' in o and 'Apple tart' in o and 'banana' not in o, 'grep -v prints the lines that do not match', o)
+check(re.search(r'\n3\s', s.cmd('grep -c a /g1.txt')) is not None, 'grep -c counts the matching lines')
+o = s.cmd('grep ^ban /g1.txt').split('\n', 1)[1]
+check('banana split' in o and 'apple' not in o, 'grep ^ anchors at the start of the line', o)
+o = s.cmd('grep a.*t$ /g1.txt').split('\n', 1)[1]
+check('banana split' in o and 'Apple tart' in o and 'apple pie' not in o, 'grep with . * and $', o)
+check('apple' not in s.cmd('grep zzz /g1.txt').split('\n', 1)[1], 'grep prints nothing when nothing matches')
+o = s.cmd('grep apple /g1.txt /nofile')
+check('/g1.txt:apple pie' in o and 'grep: /nofile: not found' in o, 'grep with several files prefixes the file name and reports a missing file', o)
+
+# ---- the kernel refuses wrong system calls; a program whose stack pointer leaves its memory is stopped
+o = s.cmd('faults')
+want = ['send to task 99: 2', 'send to a task that is not there: 2', 'send to myself: 2', 'message outside my memory: 4',
+        'grant outside my memory: 4', 'copyto without a client: 1', 'create a task: 1', 'kill a task: 1', 'hook the tick: 1',
+        'receive from task 99: 2']
+check(all(w in o for w in want), 'the kernel returns the right errors for wrong system calls (bad task, bad address, no right)', o)
+check('alive' in s.cmd('echo alive'), 'a wild stack pointer stops that program only: the system goes on')
+o = s.cmd('ps')
+check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the faulty program\'s task is gone (7 tasks: idle, 4 servers, the shell and ps)', o)
+
+# ---- ^C stops the foreground program
+s.send('spin\r')
+check(s.expect('spinning', 20) is not None, 'spin starts')
+time.sleep(0.2)
+s.send('\x03')
+check(s.expect(PROMPT, 20) is not None, '^C stops a running program: the shell is back')
+o = s.cmd('ps')
+check('spin' not in o and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the stopped program is gone from the task list', o)
+
+# ---- the file system server as compiled for the YSD9000, with random operations (apps/fstest.c); a big file through the overlay
+o = s.cmd('fstest 7 70', 300)
+o += s.cmd('fstest 12 40', 300)
+check(o.count('fstest: ok') == 2, 'fstest: random file operations, a 60 entry directory and a 70000 byte file, two runs', o[-600:])
+check('FSTEST' not in s.cmd('ls /'), 'the test files of fstest are gone')
+
+# ---- dhrystone, the numbers of the benchmark are the ones of Dhrystone 2.1
+o = s.cmd('dhry 100', 300)
+check('Dhrystone checks OK' in o and 'WRONG' not in o, 'dhry: the final values of Dhrystone 2.1 are right', o[-600:])
+
+# ---- shutdown
+s.send('shutdown\r')
+rc = s.close()
+check(rc == 0, 'shutdown powers the simulator off (exit code 0)', 'rc=%s' % rc)
+
+print('%d checks, %d failed' % (total, fails))
+sys.exit(1 if fails else 0)

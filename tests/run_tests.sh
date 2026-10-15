@@ -325,6 +325,31 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
 else
     echo "  SKIP  FUZIX tests (run 'make fuzix-src' first; see docs/FUZIX.md)"
 fi
+echo "== MK09 microkernel on the YSD9000_poc (mk09/, docs/MK09.md)"
+if make mk09 >build/mk09.make.log 2>&1; then
+    out=$(python3 mk09/tests/mk09_test.py 2>&1)
+    echo "$out" | grep -q '^FAIL' && bad "mk09 tests" "$(echo "$out" | grep -A8 '^FAIL' | head -40)" || ok "mk09: $(echo "$out" | tail -1) (boot from SD, servers, FAT16 shell commands, grep, fstest, faults, ^C, Dhrystone)"
+else
+    bad "mk09: build" "$(tail -5 build/mk09.make.log)"
+fi
+echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
+if command -v verilator >/dev/null 2>&1 && make -C fpga/sim all soc >build/fpga.make.log 2>&1; then
+    for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
+        n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
+        r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
+        echo "$r" | grep -q "traces identical" && ok "fpga: RTL = simulator, instruction trace of $t ($(echo "$r" | sed 's/.*(\([0-9]*\) instr.*/\1/') instructions)" || bad "fpga: trace $t" "$r"
+    done
+    out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
+    echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell" || bad "fpga: SoC boot" "$out"
+    if [ -n "$FPGA_LONG" ]; then
+        python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga.hex build/fpga/bootrom_fpga.mem 2>/dev/null
+        python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
+        out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
+        echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
+    fi
+else
+    echo "  SKIP  FPGA tests (verilator not found, or the models do not build: see build/fpga.make.log)"
+fi
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || { echo "FAILED:$failed"; exit 1; }

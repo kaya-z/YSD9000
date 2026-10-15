@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: MIT */
+/* bsp.c - YSD9000_poc: timer, power control, console output for the kernel */
+#include "bsp.h"
+
+/* the timer's reset value is 100 Hz; the tick of MK09 is 50 Hz */
+void bsp_timer_start(void)
+{
+    u32 p = (u32)TMR_PERIOD_LO | ((u32)TMR_PERIOD_MID << 8) | ((u32)TMR_PERIOD_HI << 16) | ((u32)TMR_PERIOD_TOP << 24);
+    p <<= 1;
+    TMR_PERIOD_LO = (u8)p;
+    TMR_PERIOD_MID = (u8)(p >> 8);
+    TMR_PERIOD_HI = (u8)(p >> 16);
+    TMR_PERIOD_TOP = (u8)(p >> 24);
+    TMR_TCR = 0x23;                 /* enable, interrupt enable, acknowledge and arm */
+}
+
+/* only the timer interrupts: acknowledge it (and arm it again) */
+u8 bsp_timer_fired(void)
+{
+    TMR_TCR = 0x23;
+    return 1;
+}
+
+void bsp_power_off(void)
+{
+    EXIT_PORT = 0;
+    for (;;)
+        ;
+}
+
+void bsp_putc(char c)
+{
+    while (!(UART_STAT & UART_TXRDY))
+        ;
+    UART_TX = (u8)c;
+}

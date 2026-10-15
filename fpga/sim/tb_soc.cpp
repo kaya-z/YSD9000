@@ -1,0 +1,167 @@
+// ============================================================
+// YSD9000_poc  fpga/sim/tb_soc.cpp
+// Version : 0.1.0
+// Date    : 2026-10-12
+// History :
+//   0.1.0  2026-10-12  Initial release.
+// ============================================================
+// Verilator testbench of the whole SoC (ysd_soc): RAM model with wait states, the UART line (decoded / driven at the
+// real bit rate), an SD card in SPI mode (read only, from an image file) and the exit port.
+//   usage: tb_soc [-c MAXCLK] [-l RAMWAIT] [-S sdimage] [-i inputfile] [-R CLK] [-t] [-q]
+#include "Vysd_soc.h"
+#include "Vysd_soc___024root.h"
+#include "verilated.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cstdint>
+#include <vector>
+#include <deque>
+
+static uint16_t ram[1 << 18];                    // 512 KB as words
+static std::vector<uint8_t> sdimg;
+
+// ---- SD card (SPI mode 0) ----
+struct Sd {
+    bool prev_clk = false, prev_cs = true;
+    int bits = 0; uint8_t rx_sh = 0, tx_cur = 0xFF; int tx_bit = 0;
+    std::deque<uint8_t> txq;
+    uint8_t frame[6]; int fl = 0;
+    bool app = false; int acmd_tries = 0; bool ready = false;
+    int miso = 1;
+    void byte_in(uint8_t b) {
+        if (fl == 0 && (b & 0xC0) != 0x40) return;            // idle bytes
+        frame[fl++] = b;
+        if (fl < 6) return;
+        fl = 0;
+        int cmd = frame[0] & 0x3F;
+        uint32_t arg = (frame[1] << 24) | (frame[2] << 16) | (frame[3] << 8) | frame[4];
+        txq.push_back(0xFF);                                    // one idle byte before the response
+        bool was_app = app; app = false;
+        if (cmd == 0) { ready = false; acmd_tries = 0; txq.push_back(0x01); }
+        else if (cmd == 8) { txq.push_back(0x01); txq.push_back(0); txq.push_back(0); txq.push_back(1); txq.push_back(0xAA); }
+        else if (cmd == 55) { app = true; txq.push_back(ready ? 0x00 : 0x01); }
+        else if (cmd == 41 && was_app) {
+            if (++acmd_tries >= 3) ready = true;
+            txq.push_back(ready ? 0x00 : 0x01);
+        }
+        else if (cmd == 17) {
+            if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
+            else {
+                txq.push_back(0x00);
+                for (int i = 0; i < 3; i++) txq.push_back(0xFF);
+                txq.push_back(0xFE);
+                for (int i = 0; i < 512; i++) txq.push_back(sdimg[(size_t)arg * 512 + i]);
+                txq.push_back(0x12); txq.push_back(0x34);
+            }
+        } else txq.push_back(0x04);                              // illegal command
+    }
+    void eval(bool clk, bool cs, bool mosi) {
+        if (cs) { fl = 0; bits = 0; txq.clear(); tx_cur = 0xFF; tx_bit = 0; miso = 1; prev_cs = true; prev_clk = clk; return; }
+        if (prev_cs) { bits = 0; tx_cur = 0xFF; tx_bit = 0; miso = 1; }          // selected: first byte is FF
+        if (clk && !prev_clk) {                                  // rising edge: sample
+            rx_sh = (rx_sh << 1) | (mosi ? 1 : 0);
+            if (++bits == 8) { bits = 0; byte_in(rx_sh); }
+        }
+        if (!clk && prev_clk) {                                  // falling edge: next bit out
+            if (bits == 0) { tx_cur = txq.empty() ? 0xFF : txq.front(); if (!txq.empty()) txq.pop_front(); tx_bit = 7; }
+            miso = (tx_cur >> tx_bit) & 1;
+            if (tx_bit > 0) tx_bit--;
+        }
+        prev_clk = clk; prev_cs = false;
+    }
+};
+
+int main(int argc, char **argv)
+{
+    Verilated::commandArgs(argc, argv);
+    uint64_t maxclk = 400000000ull, rx_delay = 0;
+    int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
+    const char *sdf = NULL, *inf = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "-l") && i + 1 < argc) lat = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
+        else if (!strcmp(argv[i], "-i") && i + 1 < argc) inf = argv[++i];
+        else if (!strcmp(argv[i], "-R") && i + 1 < argc) rx_delay = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "-t")) trace = true;
+        else if (!strcmp(argv[i], "-q")) quiet = true;
+        else if (!strcmp(argv[i], "-d")) dbgsd = true;
+        else if (!strcmp(argv[i], "-v")) showdots = true;
+        else if (!strcmp(argv[i], "-A")) ackmode = true;      // UART boot: after A5 each 512-byte sector waits for the DUT's "."
+    }
+    if (sdf) { FILE *f = fopen(sdf, "rb"); if (!f) { perror(sdf); return 2; } fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); sdimg.resize(n); if (fread(sdimg.data(), 1, n, f) != (size_t)n) return 2; fclose(f); }
+    std::vector<uint8_t> input;
+    if (inf) { FILE *f = fopen(inf, "rb"); if (!f) { perror(inf); return 2; } int c; while ((c = fgetc(f)) != EOF) input.push_back(c); fclose(f); }
+
+    Vysd_soc *t = new Vysd_soc;
+    Sd sd;
+    t->rst_n = 0; t->ram_ack = 0; t->ram_rdata = 0; t->uart_rxd = 1; t->sd_miso = 1;
+    auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); };
+    for (int i = 0; i < 8; i++) tick();
+    t->rst_n = 1;
+
+    const unsigned BIT = 60;                            // UART bit time in clocks (BAUD_RST+1 of the simulation build)
+    int rwait = -1;
+    uint64_t clk = 0;
+    // UART TX decoder
+    int tx_state = 0; unsigned tx_cnt = 0; uint8_t tx_sh = 0; int tx_n = 0; bool tx_prev = true;
+    // UART RX driver
+    size_t in_pos = 0; int rx_phase = -1; unsigned rx_cnt = 0; uint8_t rx_byte = 0; uint64_t rx_next = rx_delay;
+    bool prev_b = false;
+    while (clk < maxclk && !t->done && !t->halted) {
+        // ---- RAM slave
+        t->ram_ack = 0;
+        if (t->ram_req) {
+            if (rwait < 0) rwait = lat;
+            if (rwait == 0) {
+                uint32_t a = t->ram_addr, w = a >> 1;
+                if (t->ram_we) {
+                    if (t->ram_byte) { uint16_t v = ram[w]; if (a & 1) v = (v & 0x00FF) | (t->ram_wdata & 0xFF) << 8; else v = (v & 0xFF00) | (t->ram_wdata & 0xFF); ram[w] = v; }
+                    else ram[w] = t->ram_wdata;
+                } else t->ram_rdata = ram[w];
+                t->ram_ack = 1; rwait = -1;
+            } else rwait--;
+        } else rwait = -1;
+        // ---- SD
+        sd.eval(t->sd_clk, t->sd_cs, t->sd_mosi);
+        t->sd_miso = sd.miso;
+        // ---- UART RX line
+        if (rx_phase < 0) {
+            bool hold = ackmode && in_pos >= 1 && ((in_pos - 1) % 512) == 0 && acks < (int)((in_pos - 1) / 512) + 1;
+            if (in_pos < input.size() && clk >= rx_next && !hold) { rx_byte = input[in_pos++]; rx_phase = 0; rx_cnt = BIT; t->uart_rxd = 0; }
+        } else {
+            if (rx_cnt == 0) {
+                rx_phase++;
+                rx_cnt = BIT;
+                if (rx_phase >= 1 && rx_phase <= 8) t->uart_rxd = (rx_byte >> (rx_phase - 1)) & 1;
+                else if (rx_phase == 9) t->uart_rxd = 1;
+                else if (rx_phase == 10) { rx_phase = -1; rx_next = clk + BIT * 2; }
+            } else rx_cnt--;
+        }
+        tick(); clk++;
+        // ---- UART TX line decoder (8N1)
+        bool l = t->uart_txd;
+        if (tx_state == 0) { if (!l && tx_prev) { tx_state = 1; tx_cnt = BIT + BIT / 2; tx_n = 0; tx_sh = 0; } }
+        else if (--tx_cnt == 0) {
+            tx_cnt = BIT;
+            if (tx_n < 8) { tx_sh |= (l ? 1 : 0) << tx_n; tx_n++; }
+            else { if (tx_sh == '.' && ackmode && in_pos >= 1) { acks++; if (showdots) putchar('.'); } else putchar(tx_sh); if (tx_sh == '\n') fflush(stdout); tx_state = 0; }
+        }
+        tx_prev = l;
+        bool b = t->dbg_boundary;
+        if (trace && b && !prev_b) {
+            auto *r = t->rootp;
+            uint16_t sp = r->ysd_soc__DOT__cpu__DOT__f_u ? r->ysd_soc__DOT__cpu__DOT__sp_u : r->ysd_soc__DOT__cpu__DOT__sp_k;
+            printf("%04X", (unsigned)t->dbg_pc);
+            for (int i = 0; i < 15; i++) printf(" %04X", (unsigned)r->ysd_soc__DOT__cpu__DOT__rf[i]);
+            printf(" %04X %c%c%c%c\n", sp, r->ysd_soc__DOT__cpu__DOT__f_n ? 'N' : '-', r->ysd_soc__DOT__cpu__DOT__f_z ? 'Z' : '-',
+                   r->ysd_soc__DOT__cpu__DOT__f_v ? 'V' : '-', r->ysd_soc__DOT__cpu__DOT__f_c ? 'C' : '-');
+        }
+        prev_b = b;
+        if (dbgsd && (clk % 200000) == 0) { auto *r = t->rootp; fprintf(stderr, "[sd clk %llu ms=%d cst=%d tries=%d init_ok=%d stat=%d]\n", (unsigned long long)clk, (int)r->ysd_soc__DOT__sd__DOT__ms, (int)r->ysd_soc__DOT__sd__DOT__cst, (int)r->ysd_soc__DOT__sd__DOT__tries, (int)r->ysd_soc__DOT__sd__DOT__init_ok, (int)r->ysd_soc__DOT__sd__DOT__stat_bits); }
+    }
+    fflush(stdout);
+    if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code);
+    return t->done ? t->exit_code : 0;
+}
