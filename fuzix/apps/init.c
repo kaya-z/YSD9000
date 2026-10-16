@@ -33,6 +33,12 @@ int main(int argc, char **argv)
 		say("init: cannot remount / read-write\n");
 	else
 		say("init: / is read-write (RAM disk)\n");
+	if (mount("/dev/hd1", "/mnt", 0) == 0)
+		say("init: /mnt is the SD card (read-write)\n");
+	else if (mount("/dev/hd1", "/mnt", MS_RDONLY) == 0)
+		say("init: /mnt is the SD card (read only)\n");
+	else
+		say("init: no file system on the SD card\n");
 	for (;;) {
 		pid = fork();
 		if (pid < 0) {

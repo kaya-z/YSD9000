@@ -31,7 +31,7 @@ $(FZB)/gen/version.c: $(FZ)/.fetched
 # kernel C sources taken from FUZIX
 FZ_KSRC = start devio kdata inode tty process syscall_proc filesys blk512 syscall_fs syscall_fs2 syscall_fs3 \
           syscall_other syscall_exec syscall_exec16 mm devsys timer select usermem
-FZ_PSRC = ysdtrap ysdmm devtty devices devrd libc
+FZ_PSRC = ysdtrap ysdmm devtty devices devrd devsd libc
 FZ_KOBJ = $(FZB)/ysd.o $(addprefix $(FZB)/k_,$(addsuffix .o,$(FZ_KSRC))) $(FZB)/k_version.o $(FZB)/k_memalloc_none.o \
           $(addprefix $(FZB)/p_,$(addsuffix .o,$(FZ_PSRC))) $(BUILD)/lib/rt.o $(BUILD)/lib/rts.o
 
@@ -52,6 +52,8 @@ $(FZB)/ysd.o: fuzix/kernel/platform/ysd.s $(YAS)
 $(FZB)/kernel.bin: $(FZ_KOBJ) fuzix/kernel/fuzix.ld $(YLD)
 	$(YLD) -T fuzix/kernel/fuzix.ld -f bin -o $(FZB)/kernel -m $(FZB)/kernel.map $(FZ_KOBJ)
 	@$(YLD) -T fuzix/kernel/fuzix.ld -o $(FZB)/kernel -m $(FZB)/kernel.map $(FZ_KOBJ) >/dev/null
+	@end=$$(awk '$$3 == "___bss_end" {print $$1}' $(FZB)/kernel.map); \
+	  if [ $$((0x$$end)) -gt $$((0xC000)) ]; then echo "fuzix kernel: bss ends at $$end, above C000 (the u_data page of the running process is mapped there)"; rm -f $(FZB)/kernel.bin; exit 1; fi
 fuzix-kernel: libs $(FZB)/kernel.bin
 .PHONY: fuzix-src fuzix-kernel
 
@@ -137,22 +139,33 @@ $(FZB)/liberror.txt: $(FZ)/.fetched
 	@mkdir -p $(FZB)
 	$(CC) -O1 -w -o $(FZB)/tools-liberror $(FZ)/Library/tools/liberror.c
 	$(FZB)/tools-liberror > $@
-$(FZB)/rootfs.img: fuzix/fuzix.mk $(FZB)/liberror.txt $(FZ_TARGETS) $(FZB)/tools/mkfs $(FZB)/tools/ucp fuzix/rootfs/etc/*
+$(FZB)/rootfs.img: fuzix/fuzix.mk $(FZB)/liberror.txt $(FZ_TARGETS) $(FZB)/tools/mkfs $(FZB)/tools/ucp $(FZB)/tools/fsck fuzix/rootfs/etc/*
 	rm -f $@
-	$(FZB)/tools/mkfs $@ 8 $$(( $(FZROOT_KB) * 2 )) >/dev/null
+	$(FZB)/tools/mkfs $@ 16 $$(( $(FZROOT_KB) * 2 )) >/dev/null
 	( echo "mkdir /dev"; echo "mkdir /bin"; echo "mkdir /etc"; echo "mkdir /tmp"; echo "mkdir /usr"; \
-	  echo "mkdir /usr/lib"; \
+	  echo "mkdir /usr/lib"; echo "mkdir /mnt"; \
 	  echo "mknod /dev/tty1 20666 513"; echo "mknod /dev/null 20666 1024"; echo "mknod /dev/zero 20666 1026"; \
-	  echo "mknod /dev/hd0 60660 0"; echo "mknod /dev/proc 20666 1027"; \
+	  echo "mknod /dev/hd0 60660 0"; echo "mknod /dev/hd1 60660 1"; echo "mknod /dev/proc 20666 1027"; \
 	  echo "bget $(FZB)/bin/init /init"; echo "chmod 755 /init"; \
 	  echo "cd /bin"; \
 	  for b in $(FZ_ROOTBIN); do echo "bget $(FZB)/bin/$$b $$b"; echo "chmod 755 /bin/$$b"; done; \
 	  echo "cd /usr/lib"; echo "bget $(FZB)/liberror.txt liberror.txt"; \
 	  echo "cd /etc"; for f in fuzix/rootfs/etc/*; do echo "bget $$f $$(basename $$f)"; done; \
 	  echo "chmod 1777 /tmp"; echo "quit" ) | $(FZB)/tools/ucp $@ >/dev/null
+	yes | $(FZB)/tools/fsck $@ >/dev/null 2>&1; true      # (ucp leaves the free inode list of the superblock wrong: fsck empties it, the kernel rebuilds it)
 
-$(FZB)/fuzix.img: $(FZB)/kernel.bin $(FZB)/rootfs.img $(YMKDISK)
+# the file system of /dev/hd1 (the SD card from sector SD_FS_LBA = 2048, devsd.h); mounted on /mnt by init
+FZSD_KB ?= 2048
+$(FZB)/sdfs.img: fuzix/fuzix.mk $(FZB)/tools/mkfs $(FZB)/tools/ucp $(FZB)/tools/fsck fuzix/sdfs/*
+	rm -f $@
+	$(FZB)/tools/mkfs $@ 32 $$(( $(FZSD_KB) * 2 )) >/dev/null
+	( echo "mkdir /doc"; echo "cd /doc"; for f in fuzix/sdfs/*; do echo "bget $$f $$(basename $$f)"; done; echo "quit" ) | $(FZB)/tools/ucp $@ >/dev/null
+	yes | $(FZB)/tools/fsck $@ >/dev/null 2>&1; true
+
+$(FZB)/fuzix.img: $(FZB)/kernel.bin $(FZB)/rootfs.img $(FZB)/sdfs.img $(YMKDISK)
 	$(YMKDISK) -o $@ -k $(FZB)/kernel.bin -m $(FZB)/kernel.map -r $(FZB)/rootfs.img -b $(FZROOT_PPN) -n "FUZIX 0.5 (YSD9000_poc)"
+	dd if=/dev/null of=$@ bs=512 seek=2048 2>/dev/null
+	dd if=$(FZB)/sdfs.img of=$@ bs=512 seek=2048 conv=notrunc 2>/dev/null
 fuzix-image: libs $(FZB)/fuzix.img
 run-fuzix: fuzix-image $(YSIM) $(BUILD)/os/kernel.hex
 	$(YSIM) -S $(FZB)/fuzix.img $(BUILD)/os/kernel.hex

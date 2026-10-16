@@ -338,6 +338,22 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
     printf 'sleep 100\n\003echo after-ctrl-c\nreboot\n' > $B/t4.txt
     out=$(fz $B/t4.txt)
     echo "$out" | grep -q "after-ctrl-c" && ok "fuzix: Ctrl-C interrupts a running command" || bad "fuzix: ctrl-c" "$out"
+    # the SD card as /dev/hd1 (mounted on /mnt by init): read only on the YSD8003, read/write on the YSD8003A (docs/FUZIX.md)
+    printf 'cat /mnt/doc/README\recho x > /mnt/f.txt\rreboot\r' > $B/t5.txt
+    out=$(fz $B/t5.txt)
+    echo "$out" | grep -q "hd1: SD card, 2048K from sector 2048, read only" && echo "$out" | grep -q "init: /mnt is the SD card (read only)" && echo "$out" | grep -q "file system of the SD card" && echo "$out" | grep -q "cannot create" && ok "fuzix: /dev/hd1 on the YSD8003: the SD file system mounts read only, files can be read, not created" || bad "fuzix: sd read only" "$out"
+    printf 'echo AAAA > /f1\recho BBBB > /f2\rmkdir /d\rcp /etc/motd /d/m\rcat /f1 /f2\rcat /d/m\rreboot\r' > $B/t6.txt
+    out=$(fz $B/t6.txt)
+    echo "$out" | grep -q "# AAAA" && echo "$out" | grep -q "^BBBB" && echo "$out" | grep -q "# Welcome to FUZIX" && ! echo "$out" | grep -q "cannot\|bad disk inode\|corrupt" && ok "fuzix: several files, a directory and a copy on the RAM disk (kernel bss stays below C000)" || bad "fuzix: file creation" "$out"
+    cp $B/fuzix.img $B/w.img
+    printf 'echo hello > /mnt/f.txt\rmkdir /mnt/d\rcp /mnt/doc/README /mnt/d/r2\rcat /mnt/f.txt\rsync\rreboot\r' > $B/t7.txt
+    out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/w.img -i $B/t7.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | grep -q "init: /mnt is the SD card (read-write)" && echo "$out" | grep -q "# hello" && ok "fuzix: /dev/hd1 on the YSD8003A: files and a directory are created on the card" || bad "fuzix: sd write" "$out"
+    printf 'cat /mnt/f.txt\rcat /mnt/d/r2\rreboot\r' > $B/t8.txt
+    out=$(bin/ysd-sim -q -sd 8003a -S $B/w.img -i $B/t8.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | grep -q "^hello" && echo "$out" | grep -q "file system of the SD card" && ok "fuzix: the files written to the card are there after a restart" || bad "fuzix: sd read back" "$out"
+    out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/w.img -i $B/t5.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | grep -q "init: /mnt is the SD card (read only)" && ok "fuzix: a write protected card is mounted read only" || bad "fuzix: sd write protected" "$out"
 else
     echo "  SKIP  FUZIX tests (run 'make fuzix-src' first; see docs/FUZIX.md)"
 fi

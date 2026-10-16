@@ -43,12 +43,21 @@ make run-fuzix       # シミュレータで起動(キーボード入力は標�
 - 例外 → シグナル: ページ/保護フォールト SIGSEGV、不正命令・特権違反 SIGILL、アドレスエラー・バスエラー SIGBUS、ゼロ除算 SIGFPE。
 - 割込み: IRQ0 = 100 Hz タイマ、IRQ1(YSD8004 bit 0)= UART 受信(16 段 FIFO。割込みごとに空になるまで取り出す)。UART 送信に割込みは無いので、FIFO が満杯で待つ書き手は 100 Hz のタイマで起こす。
 
+## SD カード(`/dev/hd1`、`/mnt`)
+`devsd.c` が SD カードの 2048 セクタ目(1 MB)以降を FUZIX のファイルシステムとしてブロックデバイス `/dev/hd1`(`hd_*` が minor 0 = RAM ディスク、minor 1 = SD を振り分ける)に見せる。`init` が `/mnt` にマウントする。
+- **YSD8003**(読み出し専用): `mount` は `MS_RDONLY`(起動メッセージ `init: /mnt is the SD card (read only)`)。読めるが作れない。
+- **YSD8003A**(`docs/YSD8003A.md`、`ysd-sim -sd 8003a`): 読み書きできる(`init: /mnt is the SD card (read-write)`)。書いた内容は 1 ブロックごとにカードへ書かれる(`sync` でバッファが書き出される)。書込み禁止のカード(`-sdro`)は読み出し専用になる。シミュレータでファイルに残すには `-sdw`(`make fuzix-image` のイメージは `build/fuzix/fuzix.img`、使い捨てにするならコピーして使う)。
+- イメージの作り方: `make fuzix-image` が `fuzix/sdfs/` の内容で 2 MB のファイルシステム(`build/fuzix/sdfs.img`)を作り、`fuzix.img` の 2048 セクタ目に置く。ホストの `fsck` を通して、ucp が残す空き i-node の表を空にしておく(通さないと、カーネルが 2 つ目のファイルを作れない)。
+- 転送は PIO で CPU が待つ(1 セクタあたり実機で約 2 ms)。割込みは使わない。
+
+## カーネルの大きさの制限
+カーネル(bss まで)は論理 0000-BFFF に収まる必要がある。C000 には実行中のプロセスの u_data のページが映るため、その上に置かれた変数は**プロセスごとに別物になる**(i-node の割当やブロックの割当が元に戻るように見える不具合の原因になった)。`make fuzix-image` はカーネルのリンク後に `___bss_end` が C000 以下かを検査する。バッファ数 `NBUFS` を 6 から 4 にして収めた(余裕は約 200 バイト)。
+
 ## ユーザランド
 FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(浮動小数点なし。`double` と `float` は `-D` で `long` にして宣言だけ通す。`atof`/`strtod` は含めない)。実行形式は `ysd-ld -T fuzix/lib/user.ld -f bin` の出力に `ysd-mkfuzixbin` が 16 バイトのヘッダ(`a_cpu` = 14)を付ける。プロセスに与えるメモリは既定で「プログラムの大きさ + 8 KB」。ルートに入るもの: `sh`(V7)、`ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname reboot`、テスト `sigtest forktest`。ルートのファイルシステムは FUZIX の `mkfs`/`ucp`(ホスト用にビルド)で作る。
 
 ## 制限
-- ルートは RAM ディスク(SD から読み込む。変更は再起動で消える。YSD8003 に書込み機能が無いため)。224 KB に収めるためユーティリティは一部。
-- SD カードは FUZIX から使えない(ブロックドライバ未実装)。読み出し専用で `/usr` にマウントする案が次の候補。
+- ルートは RAM ディスク(SD から読み込む。変更は再起動で消える)。224 KB に収めるためユーティリティは一部。永続させたいファイルは SD の `/mnt`(下記)に置く。
 - 同時プロセス 15、メモリは起動時に全部確保、スワップ無し。`ps` の時間・名前表示は不完全。
 - 性能・サイクルはシミュレータの見積りモデル上の値(`ISA.md` §9.0)。
 
@@ -56,3 +65,4 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-09 | 初版(カーネル、libc、V7 sh、RAM ディスクのルート、テスト) |
+| 0.2.0 | 2026-10-17 | SD カードを `/dev/hd1` として使えるように(`/mnt`。YSD8003A なら読み書き、YSD8003 は読み出し専用)。ルートの i-node 表を 16 ブロックに、イメージを `fsck` に通す。カーネルの大きさの検査(bss は C000 以下) |

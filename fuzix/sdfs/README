@@ -1,0 +1,2 @@
+This is the file system of the SD card (/dev/hd1, mounted on /mnt).
+Files written here stay on the card when the controller is a YSD8003A.

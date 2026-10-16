@@ -27,11 +27,11 @@
 #define BOOT_TTY	(512 + 1)	/* first tty */
 #define TTYDEV		BOOT_TTY
 #define NUM_DEV_TTY	1
-#define NBUFS		6
+#define NBUFS		4		/* (the kernel image including bss must stay below C000, where the per-process u_data page is mapped) */
 #define NMOUNTS		2
 #define BOOTDEVICE	0x0000		/* root = block device 0 (the RAM disk loaded from the SD card) */
 #define CMDLINE		NULL
 
-#define MAX_BLKDEV	1
+#define MAX_BLKDEV	2		/* hd0 = RAM disk, hd1 = SD card */
 
 #define plt_copyright()	kputs("YSD9000_poc port\n")

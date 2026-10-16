@@ -12,13 +12,14 @@
 #include <tty.h>
 #include <device.h>
 #include "devrd.h"
+#include "devsd.h"
 
 struct devsw dev_tab[] =  /* The device driver switch table */
 {
 // minor    open         close        read      write       ioctl
 // -----------------------------------------------------------------
-  /* 0: /dev/hd		RAM disk loaded from the SD card */
-  {  rd_open,       no_close,    rd_read,   rd_write,  no_ioctl },
+  /* 0: /dev/hd0 RAM disk loaded from the SD card, /dev/hd1 the file system area of the SD card */
+  {  hd_open,       no_close,    hd_read,   hd_write,  hd_ioctl },
   /* 1: /dev/fd		(absent) */
   {  nxio_open,     no_close,    no_rdwr,   no_rdwr,   no_ioctl },
   /* 2: /dev/tty	TTY devices */
@@ -40,4 +41,5 @@ bool validdev(uint16_t dev)
 void device_init(void)
 {
     rd_init();
+    sd_init();
 }
