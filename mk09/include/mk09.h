@@ -49,6 +49,7 @@ typedef struct msg {
 #define NFY_TICK    0x0001  /* timer tick (to the task that did mk_hook())  */
 #define NFY_EXIT    0x0002  /* a task has exited (to PM)                     */
 #define NFY_INT     0x0004  /* interrupt key (^C) typed on the console (PM)  */
+#define NFY_RX      0x0010  /* the console receiver has data (to the console server, from the interrupt) */
 #define NFY_USER    0x0008  /* free for user protocols                       */
 
 /* ---- status / error codes ------------------------------------------ */
@@ -136,6 +137,7 @@ u8  mk_tinfo(u8 tid, taskinfo_t *ti);
 
 #define TICK_HZ     50
 #define PRIO_IDLE   7
+#define PRIO_CONSOLE 0      /* the console server: it must take the receiver FIFO (16 characters) before other servers finish their slices */
 #define PRIO_SERVER 1
 #define PRIO_USER   4
 

@@ -2,11 +2,11 @@
 /*
  * disk.c - the disk server (TASK 2)
  *
- * Block device for the SD card (YSD8003, 512 byte sectors, read only) behind a volatile write overlay.
- * The client sees 512 byte blocks.  The storage controller can only read, so a block that is written goes to
- * the RAM block store of the kernel (mk_xblk, outside the 64 KB of any task) and from then on is read from
- * there; the card itself is never changed.  The overlay is lost at power off.  (A write capable controller
- * would replace ovl_find / the mk_xblk calls with a sector write.)
+ * Block device for the SD card (512 byte sectors).  The client sees 512 byte blocks.
+ * With a YSD8003A (SD_ID bit0) a block is written to the card (CMD24).  With the read only YSD8003 a block that is
+ * written goes to a volatile overlay in the RAM block store of the kernel (mk_xblk, outside the 64 KB of any task)
+ * and from then on is read from there; the card itself is never changed and the overlay is lost at power off.
+ * A write protected card (SD_ID bit1) refuses writes (E_PERM).
  * The data goes through a 512 byte buffer of this server and is copied to / from the client's granted
  * buffer by the kernel.
  */
@@ -22,6 +22,7 @@
 static u8 buf[BLKSIZE];
 static u16 ovl_lo[OVL_N], ovl_hi[OVL_N];
 static u16 ovl_used;
+static u8 hw_write;                     /* the controller writes (YSD8003A) */
 
 static u16 ovl_hash(u16 lo, u16 hi)
 {
@@ -65,6 +66,26 @@ static u8 sd_read(u16 lo, u16 hi, u8 *p)
     return E_OK;
 }
 
+static u8 sd_write(u16 lo, u16 hi, const u8 *p)
+{
+    u16 i;
+    u8 st;
+    SD_BUFPTR_LO = 0;
+    SD_BUFPTR_HI = 0;
+    for (i = 0; i < BLKSIZE; i++)
+        SD_DATA = p[i];
+    SD_LBA(0) = (u8)lo;
+    SD_LBA(1) = (u8)(lo >> 8);
+    SD_LBA(2) = (u8)hi;
+    SD_LBA(3) = (u8)(hi >> 8);
+    SD_CMD = 1;                         /* WRITE_SETUP (for the next EXEC only) */
+    SD_CMD = 2;                         /* EXEC */
+    do {
+        st = SD_STAT;
+    } while (!(st & (SD_ERROR | SD_READY)));
+    return (st & SD_ERROR) ? E_IO : E_OK;
+}
+
 int main(void)
 {
     msg_t m, r;
@@ -72,6 +93,7 @@ int main(void)
     u16 e, i;
 
     for (i = 0; i < OVL_N; i++) ovl_hi[i] = OVL_EMPTY;
+    hw_write = SD_ID & 1;
     for (;;) {
         if (mk_recv(TID_ANY, &m)) continue;
         if (m.src == TID_HW) continue;
@@ -89,7 +111,9 @@ int main(void)
         case DISK_WRITE:
             if (m.c != BLKSIZE || (m.d & 0xFF) > 0x7F) { r.op = E_INVAL; break; }
             st = mk_copyfrom(m.src, 0, buf, BLKSIZE);
-            if (st == E_OK) {
+            if (st == E_OK && hw_write) {
+                st = (SD_ID & 2) ? E_PERM : sd_write(m.a, m.d & 0xFF, buf);
+            } else if (st == E_OK) {
                 e = ovl_find(m.a, m.d & 0xFF, 1);
                 st = (e == 0xFFFF) ? E_NOSPC : mk_xblk(1, e, buf);
             }

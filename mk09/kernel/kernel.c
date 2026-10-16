@@ -340,6 +340,16 @@ void k_irq(struct frame *f)
     check_stack(f);
 }
 
+/* IRQ1: the UART receive FIFO is not empty.  The interrupt is a level: mask it and tell the console server, which takes the
+ * characters, and unmasks it when the FIFO is empty. */
+void k_irq1(struct frame *f)
+{
+    tasks[cur].sp = (u16)f;
+    bsp_rx_irq();
+    if (tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);
+    check_stack(f);
+}
+
 static u8 sc_tinfo(u8 me, u8 tid, u16 ubuf, struct frame *mf)
 {
     taskinfo_t ti;
@@ -480,7 +490,7 @@ u16 kmain(void)
     i->hi = IDLE_BASE + IDLE_SIZE;
     i->sp = arch_frame_init(0, i->hi, IDLE_BASE, 0);
 
-    boot_task(TID_TTY,  MOD_BASE, MOD_BASE, MOD_BASE + TTY_REGN  * 4096u, PRIO_SERVER, 1, 1);
+    boot_task(TID_TTY,  MOD_BASE, MOD_BASE, MOD_BASE + TTY_REGN  * 4096u, PRIO_CONSOLE, 1, 1);
     boot_task(TID_DISK, MOD_BASE, MOD_BASE, MOD_BASE + DISK_REGN * 4096u, PRIO_SERVER, 0, 1);
     boot_task(TID_FS,   MOD_BASE, MOD_BASE, MOD_BASE + FS_REGN   * 4096u, PRIO_SERVER, 0, 0);
     boot_task(TID_PM,   MOD_BASE, MOD_BASE, MOD_BASE + PM_REGN   * 4096u, PRIO_SERVER, 1, 0);

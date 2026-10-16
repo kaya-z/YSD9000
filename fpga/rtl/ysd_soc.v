@@ -118,7 +118,7 @@ module ysd_soc #(
     wire [1:0] sd_dbg;
     ysd_sd #(.SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
-        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .dbg(sd_dbg));
+        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
     always @* begin

@@ -77,6 +77,17 @@ static void poll_acia(void)
     }
 }
 
+/* the receiver interrupt is a level and the kernel masked it: let it through again when the FIFO is empty (if it is not,
+ * because the input queue is full, the next tick looks again) */
+static void pump(void);
+static void rx_rearm(void)
+{
+    do
+        pump();                             /* (characters that came in while the line editor echoed) */
+    while ((UART_STAT & UART_RXRDY) && qcount() < INQ - 1);
+    if (!(UART_STAT & UART_RXRDY)) INTC_MASK &= (u8)~0x01;
+}
+
 static u8 deq(void)
 {
     u8 c = inq[qt];
@@ -328,6 +339,7 @@ int main(void)
         if (m.src == TID_HW) {
             pump();
             try_reader();
+            rx_rearm();
             continue;
         }
         switch (m.op) {

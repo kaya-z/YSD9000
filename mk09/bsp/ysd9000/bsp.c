@@ -12,13 +12,20 @@ void bsp_timer_start(void)
     TMR_PERIOD_HI = (u8)(p >> 16);
     TMR_PERIOD_TOP = (u8)(p >> 24);
     TMR_TCR = 0x23;                 /* enable, interrupt enable, acknowledge and arm */
+    INTC_MASK = 0x06;               /* IRQ1 carries the UART receiver only (bit 0); the storage controller does not interrupt */
 }
 
-/* only the timer interrupts: acknowledge it (and arm it again) */
+/* IRQ0: the timer.  Acknowledge it (and arm it again) */
 u8 bsp_timer_fired(void)
 {
     TMR_TCR = 0x23;
     return 1;
+}
+
+void bsp_rx_irq(void)
+{
+    INTC_MASK |= 0x01;              /* (a masked source is not latched) */
+    INTC_STAT = 0x01;               /* drop what is latched, or IRQ1 stays asserted */
 }
 
 void bsp_power_off(void)

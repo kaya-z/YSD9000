@@ -24,13 +24,15 @@
 #define IRQ_STAT   (*(volatile unsigned char *)0xFCB2)
 #define IRQ_MASK   (*(volatile unsigned char *)0xFCB4)
 /* YSD8003 storage controller (SD card, SPI mode; 8-bit bus) */
-#define SD_CMD      (*(volatile unsigned char *)0xFCA0)   /* 0 READ_SETUP, 1 WRITE_SETUP (not implemented in RTL), 2 EXEC */
+#define SD_CMD      (*(volatile unsigned char *)0xFCA0)   /* 0 READ_SETUP, 1 WRITE_SETUP (YSD8003A only), 2 EXEC */
+#define SD_ERRCODE  (*(volatile unsigned char *)0xFCA1)   /* YSD8003A: why the last transfer failed (0 none), read only */
 #define SD_STAT     (*(volatile unsigned char *)0xFCA2)   /* bit0 BUSY (first read after EXEC), bit1 ERROR, bit2 READY */
 #define SD_LBA_LO   (*(volatile unsigned int *)0xFCA4)
 #define SD_LBA_HI   (*(volatile unsigned int *)0xFCA6)
 #define SD_BUF_PTR  (*(volatile unsigned int *)0xFCA8)    /* 0..511 */
 #define SD_DATA     (*(volatile unsigned char *)0xFCAA)   /* read/write sector buffer byte, BUF_PTR++ */
 #define SD_IRQ_CTRL (*(volatile unsigned char *)0xFCAC)   /* bit0 IRQ_EN (completion and error) */
+#define SD_ID       (*(volatile unsigned char *)0xFCAD)   /* YSD8003A: bit0 writes supported, bit1 card write protected (0 on the YSD8003) */
 #define SD_DISK_LO  (*(volatile unsigned int *)0xFCAE)    /* total sectors */
 #define SD_DISK_HI  (*(volatile unsigned int *)0xFCB0)
 #define SD_ERROR 2

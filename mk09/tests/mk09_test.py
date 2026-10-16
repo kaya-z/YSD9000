@@ -5,7 +5,7 @@
 Boots build/mk09.img (YMK boot loader of ../os/hal/sdboot.s), drives the console through a pipe (one command at a time, waiting for the prompt) and checks the shell,
 the programs, the file system (the writes of the disk server go to a RAM overlay, so the checks read the files back)
 and the kernel's treatment of wrong system calls.      Run:  tests/mk09_test.py [-v]"""
-import os, re, select, subprocess, sys, time
+import os, re, select, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MK = os.path.dirname(HERE)
@@ -35,9 +35,9 @@ PROMPT = r'\n/[A-Z0-9_./]*> '                      # (the prompt shows the curre
 
 
 class Sim:
-    def __init__(self, cycles=100000000000):
+    def __init__(self, cycles=100000000000, img=IMG, extra=()):
         # (stdbuf: the simulator writes through stdio, which buffers a pipe)
-        self.p = subprocess.Popen(['stdbuf', '-o0', SIM, '-q', '-F', '-S', IMG, '-c', str(cycles), LOADER], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen(['stdbuf', '-o0', SIM, '-q', '-F', '-S', img, '-c', str(cycles)] + list(extra) + [LOADER], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
         self.buf = ''
         self.mark = 0
@@ -91,6 +91,10 @@ class Sim:
         return self.p.returncode
 
 
+def boot_sim(s):
+    return s.expect('type help', 60) and s.expect(PROMPT, 20)
+
+
 s = Sim()
 boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
 
@@ -104,7 +108,7 @@ check('stty utf8' in s.cmd('cat /etc/rc.sh'), 'cat reads /etc/rc.sh')
 check(re.search(r'20\d\d-\d\d-\d\d \d\d:\d\d:\d\d', s.cmd('date')) is not None, 'date shows the clock')
 o = s.cmd('ps')
 check(re.search(r'\n\s*1\s+receive', o) is not None and re.search(r'\n\s*\d+\s+running', o) is not None, 'ps lists the tasks (TTY, DISK, FS, PM, the shell and ps)', o)
-check(re.search(r'\n\s*1\s+receive\s+1\s+1000-4000\s+[0-9a-f]{4}\s', o) is not None, 'ps shows the address space of a server and its user stack pointer', o)
+check(re.search(r'\n\s*1\s+receive\s+0\s+1000-4000\s+[0-9a-f]{4}\s', o) is not None, 'ps shows the address space of a server and its user stack pointer', o)
 check(re.search(r'cluster \d+ bytes, \d+ clusters, \d+ free', s.cmd('df')) is not None, 'df reports the clusters')
 check('utf8 cooked 80x24 echo' in s.cmd('stty'), 'stty shows the console mode')
 check('nosuch: command not found' in s.cmd('nosuch'), 'an unknown command is reported')
@@ -181,6 +185,47 @@ check('Dhrystone checks OK' in o and 'WRONG' not in o, 'dhry: the final values o
 s.send('shutdown\r')
 rc = s.close()
 check(rc == 0, 'shutdown powers the simulator off (exit code 0)', 'rc=%s' % rc)
+
+# ---- YSD8003A: DISK writes to the card; the changes are in the image file (-sdw) and survive a restart, also on a YSD8003
+work = tempfile.mkdtemp(prefix='mk09t_')
+img = os.path.join(work, 'card.img')
+shutil.copy(IMG, img)
+w = Sim(img=img, extra=['-sd', '8003a', '-sdw'])
+boot_sim(w)
+w.cmd('echo persistent data >/keep.txt')
+w.cmd('mkdir /sub')
+w.cmd('cp /keep.txt /sub/copy.txt')
+check('persistent data' in w.cmd('cat /sub/copy.txt'), 'YSD8003A: files are created through DISK writes to the card')
+w.send('shutdown\r')
+w.close()
+for mode in (['-sd', '8003'], ['-sd', '8003a']):
+    w = Sim(img=img, extra=mode)
+    boot_sim(w)
+    o = w.cmd('cat /keep.txt') + w.cmd('cat /sub/copy.txt') + w.cmd('ls /sub')
+    check(o.count('persistent data') == 2 and 'COPY.TXT' in o, 'the files written to the card are there after a restart (%s)' % mode[1], o)
+    w.send('shutdown\r')
+    w.close()
+shutil.copy(IMG, os.path.join(work, 'card2.img'))
+w = Sim(img=os.path.join(work, 'card2.img'), extra=['-sd', '8003a', '-sdro'])
+boot_sim(w)
+o = w.cmd('echo x >/ro.txt')
+check('/ro.txt: error 1' in o, 'a write protected card refuses writes (E_PERM)', o)
+check('RO.TXT' not in w.cmd('ls /'), 'nothing is created on a write protected card')
+w.send('shutdown\r')
+w.close()
+shutil.rmtree(work, ignore_errors=True)
+
+# ---- fast input (paste): the receiver interrupt keeps the 16 character FIFO from overflowing (the simulator runs without -F:
+# a character that finds the FIFO full is lost, as in the hardware)
+paste_dir = tempfile.mkdtemp(prefix='mk09p_')
+line = 'echo ' + ''.join(chr(97 + i % 26) for i in range(70))
+open(os.path.join(paste_dir, 'in.txt'), 'w').write(line + '\rls /\r' + line + '\rshutdown\r')
+p = subprocess.run([SIM, '-R', '12000000', '-S', IMG, '-i', os.path.join(paste_dir, 'in.txt'), '-c', '300000000', LOADER],
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=120)
+o = p.stdout.decode('utf-8', 'replace').replace('\r', '')
+check(o.count(line[5:]) == 4 and 'BIN/' in o, 'two 75 character lines typed at 9600 baud speed arrive complete (echo and the output of echo)', o[-500:])
+check('RX overruns' not in o, 'the receiver FIFO did not overflow (interrupt driven console input)', o[-300:])
+shutil.rmtree(paste_dir, ignore_errors=True)
 
 print('%d checks, %d failed' % (total, fails))
 sys.exit(1 if fails else 0)

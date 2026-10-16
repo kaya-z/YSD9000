@@ -19,6 +19,9 @@
 #define UART_TXRDY      0x01
 #define UART_RXRDY      0x02
 
+#define INTC_STAT       IO8(0xFCB2)             /* YSD8004: bit0 UART receive (level), bit1 storage; write 1 to clear */
+#define INTC_MASK       IO8(0xFCB4)             /* 1 = masked (reset 0x04) */
+
 #define TMR_TCR         IO8(0xFC90)
 #define TMR_PERIOD_HI   IO8(0xFC92)             /* bits 23:16 */
 #define TMR_PERIOD_TOP  IO8(0xFC93)             /* bits 31:24 */
@@ -26,11 +29,13 @@
 #define TMR_PERIOD_MID  IO8(0xFC95)             /* bits 15:8  */
 
 #define SD_CMD          IO8(0xFCA0)
+#define SD_ERRCODE      IO8(0xFCA1)             /* YSD8003A */
 #define SD_STAT         IO8(0xFCA2)
 #define SD_LBA(n)       IO8(0xFCA4 + (n))       /* n = 0..3 (low byte first) */
 #define SD_BUFPTR_LO    IO8(0xFCA8)
 #define SD_BUFPTR_HI    IO8(0xFCA9)
 #define SD_DATA         IO8(0xFCAA)
+#define SD_ID           IO8(0xFCAD)             /* YSD8003A: bit0 = block write, bit1 = card write protected (YSD8003: 0) */
 #define SD_ERROR        0x02
 #define SD_READY        0x04
 
@@ -39,6 +44,7 @@
 /* kernel services of the board */
 void bsp_timer_start(void);      /* start the 50 Hz tick */
 u8   bsp_timer_fired(void);      /* 1 if the tick fired (and acknowledge it) */
+void bsp_rx_irq(void);          /* IRQ1 (the UART receive FIFO is not empty): mask it until the console server has emptied the FIFO */
 void bsp_power_off(void);
 void bsp_putc(char c);           /* polled console output (kernel panic) */
 

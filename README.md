@@ -36,7 +36,7 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
 
@@ -51,3 +51,4 @@ bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
 | 0.1.0 | 2026-10-09 | FUZIX の移植(`make fuzix-src` / `fuzix-image` / `run-fuzix`、`docs/FUZIX.md`) |
 | 0.1.0 | 2026-10-12 | FPGA 版(Tang Nano 9K): CPU の RTL、周辺、SoC、UART ブート。実機で YMK と FUZIX が起動(`docs/FPGA.md`) |
 | 0.1.0 | 2026-10-16 | MK09(MC6809 のマイクロカーネル)の移植(`make mk09` / `run-mk09`、`docs/MK09.md`)。シミュレータは WAIT で標準出力を flush |
+| 0.1.0 | 2026-10-17 | YSD8003A(YSD8003 に 1 ブロック書込みを追加)を設計し、シミュレータに実装(`ysd-sim -sd 8003a`、`docs/YSD8003A.md`) |

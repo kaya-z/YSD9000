@@ -29,7 +29,25 @@ struct Sd {
     uint8_t frame[6]; int fl = 0;
     bool app = false; int acmd_tries = 0; bool ready = false;
     int miso = 1;
+    // block write (CMD24): 0 idle, 1 waiting for the token, 2 receiving 512 data + 2 CRC bytes
+    int wst = 0; uint32_t wlba = 0; std::vector<uint8_t> wbuf; int bad_lba = -1, bad_resp = 0x0B, busy_bytes = 40; bool persist = false; const char *path = NULL;
+    uint64_t writes = 0;
+    void commit() {
+        memcpy(&sdimg[(size_t)wlba * 512], wbuf.data(), 512);
+        writes++;
+        if (persist && path) { FILE *f = fopen(path, "r+b"); if (f) { fseek(f, (long)wlba * 512, SEEK_SET); fwrite(wbuf.data(), 1, 512, f); fclose(f); } }
+    }
     void byte_in(uint8_t b) {
+        if (wst == 1) { if (b == 0xFE) { wst = 2; wbuf.clear(); } return; }
+        if (wst == 2) {
+            wbuf.push_back(b);
+            if (wbuf.size() == 514) {
+                wst = 0;
+                if ((int64_t)wlba == bad_lba) { txq.push_back((uint8_t)bad_resp); for (int i = 0; i < 2; i++) txq.push_back(0xFF); }       // rejected: no programming
+                else { txq.push_back(0x05); for (int i = 0; i < busy_bytes; i++) txq.push_back(0x00); txq.push_back(0xFF); commit(); }
+            }
+            return;
+        }
         if (fl == 0 && (b & 0xC0) != 0x40) return;            // idle bytes
         frame[fl++] = b;
         if (fl < 6) return;
@@ -54,10 +72,13 @@ struct Sd {
                 for (int i = 0; i < 512; i++) txq.push_back(sdimg[(size_t)arg * 512 + i]);
                 txq.push_back(0x12); txq.push_back(0x34);
             }
+        } else if (cmd == 24) {
+            if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
+            else { txq.push_back(0x00); wst = 1; wlba = arg; }
         } else txq.push_back(0x04);                              // illegal command
     }
     void eval(bool clk, bool cs, bool mosi) {
-        if (cs) { fl = 0; bits = 0; txq.clear(); tx_cur = 0xFF; tx_bit = 0; miso = 1; prev_cs = true; prev_clk = clk; return; }
+        if (cs) { wst = 0; fl = 0; bits = 0; txq.clear(); tx_cur = 0xFF; tx_bit = 0; miso = 1; prev_cs = true; prev_clk = clk; return; }
         if (prev_cs) { bits = 0; tx_cur = 0xFF; tx_bit = 0; miso = 1; }          // selected: first byte is FF
         if (clk && !prev_clk) {                                  // rising edge: sample
             rx_sh = (rx_sh << 1) | (mosi ? 1 : 0);
@@ -75,14 +96,17 @@ struct Sd {
 int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
-    uint64_t maxclk = 400000000ull, rx_delay = 0;
+    uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
-    const char *sdf = NULL, *inf = NULL;
+    const char *sdf = NULL, *inf = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-l") && i + 1 < argc) lat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-i") && i + 1 < argc) inf = argv[++i];
+        else if (!strcmp(argv[i], "-P") && i + 1 < argc) rx_pace = strtoull(argv[++i], NULL, 0);   // extra clocks between received characters
+        else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
+        else if (!strcmp(argv[i], "-bad") && i + 1 < argc) bad_arg = atoi(argv[++i]);    // a write to this block gets the data response CRC error
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) rx_delay = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-t")) trace = true;
         else if (!strcmp(argv[i], "-q")) quiet = true;
@@ -96,6 +120,7 @@ int main(int argc, char **argv)
 
     Vysd_soc *t = new Vysd_soc;
     Sd sd;
+    sd.persist = wr_persist; sd.path = sdf; sd.bad_lba = bad_arg;
     t->rst_n = 0; t->ram_ack = 0; t->ram_rdata = 0; t->uart_rxd = 1; t->sd_miso = 1;
     auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); };
     for (int i = 0; i < 8; i++) tick();
@@ -136,7 +161,7 @@ int main(int argc, char **argv)
                 rx_cnt = BIT;
                 if (rx_phase >= 1 && rx_phase <= 8) t->uart_rxd = (rx_byte >> (rx_phase - 1)) & 1;
                 else if (rx_phase == 9) t->uart_rxd = 1;
-                else if (rx_phase == 10) { rx_phase = -1; rx_next = clk + BIT * 2; }
+                else if (rx_phase == 10) { rx_phase = -1; rx_next = clk + BIT * 2 + rx_pace; }
             } else rx_cnt--;
         }
         tick(); clk++;
@@ -162,6 +187,6 @@ int main(int argc, char **argv)
         if (dbgsd && (clk % 200000) == 0) { auto *r = t->rootp; fprintf(stderr, "[sd clk %llu ms=%d cst=%d tries=%d init_ok=%d stat=%d]\n", (unsigned long long)clk, (int)r->ysd_soc__DOT__sd__DOT__ms, (int)r->ysd_soc__DOT__sd__DOT__cst, (int)r->ysd_soc__DOT__sd__DOT__tries, (int)r->ysd_soc__DOT__sd__DOT__init_ok, (int)r->ysd_soc__DOT__sd__DOT__stat_bits); }
     }
     fflush(stdout);
-    if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code);
+    if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u, %llu block writes\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code, (unsigned long long)sd.writes);
     return t->done ? t->exit_code : 0;
 }

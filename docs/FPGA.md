@@ -11,7 +11,7 @@ YSD9000_poc を **Sipeed Tang Nano 9K**(Gowin GW1NR-LV9QN88PC6/I5)の上に作�
                                      ├─ ブート ROM 32KB (F0000-F7FFF、ブロック RAM)  / ブート RAM 16KB (F8000-FBFFF)
                                      ├─ YSD8001 UART (16 段 FIFO)  ── USB シリアル(BL702、115200 8N1)
                                      ├─ YSD8002 タイマ(100 Hz)  YSD8004 割込みコントローラ
-                                     ├─ YSD8003 ストレージ(SPI モードの microSD、読出しのみ)
+                                     ├─ YSD8003A ストレージ(SPI モードの microSD、読出しと 1 ブロック書込み。`WRITE_EN=0` で読出しのみの YSD8003)
                                      └─ YSD8F00 終了・デバッグポート(終了で CPU が止まる。デバッグ文字は UART へ)
 ```
 
@@ -57,7 +57,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 
 ## クロックと速度
 - 27 MHz → PLL → **67.5 MHz**(PSRAM コントローラ。81 MHz では動かない)と、その 1/2 の **33.75 MHz**(CPU と SoC)。2 つのクロックは同じ PLL の整数比で、RAM の受け渡し(`psram_if.v`)は要求/応答のレベルのハンドシェイク(2 段の同期)。
-- CPU は複数サイクルの FSM(1 命令あたり平均 数十クロック)。33.75 MHz 側の Fmax は約 35.8 MHz(配置配線の結果)、67.5 MHz 側は 112 MHz。
+- CPU は複数サイクルの FSM(1 命令あたり平均 数十クロック)。33.75 MHz 側の Fmax は約 34.3 MHz(YSD8003A の書込みを入れた配置配線の結果。入れる前は 35.8 MHz)、67.5 MHz 側は 76 MHz。論理は 4,884 / 8,640(57%)。
 - ペリフェラルの時間は 33.75 MHz のクロック数で決まる: UART は 115200 baud(`UART_BAUD` のリセット値 292。1 ビット = BAUD+1 クロック)、タイマは 100 Hz(`PERIOD` のリセット値 337,500)、`CYCLE` / `CYCLO` はクロックごとに増える自走カウンタ。ボード上の時間は実時間で、`docs/ISA.md` §9 の 4 MHz のサイクル表とは対応しない。
 - SD の SPI クロックは初期化中 約 400 kHz、初期化後 約 8.4 MHz。
 - 資源(GW1NR-9): ロジック 55%(4,743 / 8,640)、レジスタ 24%、ブロック RAM 25 / 26(ROM 16 + RAM 8 + セクタバッファ 1)。
@@ -67,7 +67,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 |---|---|
 | `ysd9000_cpu.v` | CPU コア。バスは `bus_req/we/byte/addr/wdata` → `bus_ack/rdata/err`(要求は応答まで保持)。MMU(KMAP/UMAP 16 エントリ)、例外、割込み、MULDIV(DSP 1 個と 16 クロックの除算)、PUSHM/POPM を持つ。フォルトで命令は途中で止まるが、レジスタ/PC/フラグは最後の状態でだけ書くので再実行できる(POPM は読み出しを 2 回して、フォルトを書込み前に見つける)。レジスタファイルの書込みは 1 つのポート(2 エントリの待ち行列)に集めてあり、これで面積が半分以下(7,685 → 3,196 LUT)になった |
 | `ysd_soc.v` | アドレスデコード、ブロック RAM、I/O ブリッジ、バスエラー、終了ポート |
-| `ysd_uart.v` `ysd_timer.v` `ysd_intc.v` `ysd_sd.v` `ysd_spi.v` | YSD8001 / YSD8002 / YSD8004 / YSD8003 とその SPI。動作の正本は `sim.c`(`ref/` の RTL は YSD8800 用の別バスなので、そのままは使わず、レジスタの意味を合わせて書き直した) |
+| `ysd_uart.v` `ysd_timer.v` `ysd_intc.v` `ysd_sd.v` `ysd_spi.v` | YSD8001 / YSD8002 / YSD8004 / YSD8003A(パラメータ `WRITE_EN`)とその SPI。動作の正本は `sim.c`(`ref/` の RTL は YSD8800 用の別バスなので、そのままは使わず、レジスタの意味を合わせて書き直した) |
 | `psram_if.v` `tn9k_pll.v` `tn9k_top.v` | PSRAM との橋渡し(クロック乗換え)、PLL、トップ(ピン、リセット、LED) |
 
 ## 検証
@@ -86,3 +86,4 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-12 | 初版(CPU RTL、周辺、SoC、Tang Nano 9K、UART ブート、Verilator 検証) |
+| 0.1.0 | 2026-10-17 | YSD8003A(カードへの書込み、`docs/YSD8003A.md`)を RTL に追加。Verilator のカードモデルに CMD24。Gowin のビルドでタイミングを満たすことを確認(実機へは未書込み) |

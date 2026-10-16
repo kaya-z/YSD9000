@@ -135,6 +135,22 @@ B=build/sd; mkdir -p $B
 bin/ysd-mkdisk -o $B/pat8.img -p 8 && bin/ysd-mkdisk -o $B/zero.img -z 64
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
 out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
+# YSD8003A (docs/YSD8003A.md): block write, SD_ERRCODE, SD_ID
+make build/t_sd8003a.hex build/t_sd8003a_f.hex >/dev/null 2>&1
+out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: block write and read back, WRITE_SETUP used up by one EXEC, BUSY latch, errors, IRQ pulse" || bad "t_sd8003a" "$out"
+out=$(bin/ysd-sim -q -sd 8003a -I A5 -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A, -I A5" || bad "t_sd8003a -I A5" "$out"
+out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: write protected card (SD_ID bit1): write -> ERROR code 8, reads work" || bad "t_sd8003a -sdro" "$out"
+out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 (default model): SD_ID and SD_ERRCODE read 0, no write" || bad "t_sd8003a on 8003" "$out"
+for c in 5 6 7; do
+    out=$(bin/ysd-sim -q -sd 8003a -sdbad 6:$c -S $B/pat8.img build/t_sd8003a_f.hex 2>&1 | tr '\n' ' ')
+    want="code=$c clocks=short PASS "; [ $c = 7 ] && want="code=7 clocks=long PASS "
+    [ "$out" = "$want" ] && ok "YSD8003A: card fault $c on a write -> ERROR code $c, the card stays usable" || bad "t_sd8003a_f $c" "$out"
+done
+cp $B/pat8.img $B/w.img
+bin/ysd-sim -q -sd 8003a -S $B/w.img build/t_sd8003a.hex >/dev/null 2>&1
+cmp -s $B/w.img $B/pat8.img && ok "YSD8003A: without -sdw the image file is not changed" || bad "8003a: image changed without -sdw" ""
+bin/ysd-sim -q -sd 8003a -sdw -S $B/w.img build/t_sd8003a.hex >/dev/null 2>&1
+[ "$(cmp -l $B/w.img $B/pat8.img | awk '{print int(($1-1)/512)}' | sort -nu | tr '\n' ' ')" = "3 5 6 7 " ] && ok "YSD8003A: -sdw writes the changed sectors (3 5 6 7) to the image file" || bad "8003a: -sdw" ""
 make -s build/disk.img >/dev/null 2>build/make.err || bad "disk image build" "$(cat build/make.err)"
 cat > $B/in_short.txt <<'EOT'
 progs
@@ -346,6 +362,17 @@ if command -v verilator >/dev/null 2>&1 && make -C fpga/sim all soc >build/fpga.
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
         echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
+        # YSD8003A in the RTL (CMD24): MK09 writes files through its DISK server; the card model (-W) keeps them; a second boot reads them
+        # (-P 2300: one character per 115200 baud character time; the receiver interrupt of MK09 keeps up with that, not with the 600 clocks of the plain testbench)
+        B=build/fpga/mk09; mkdir -p $B; cp mk09/build/mk09.img $B/card.img
+        printf 'echo hi >/w.txt\rcp /w.txt /w2.txt\rshutdown\r' > $B/in1.txt; printf 'ls /\rcat /w2.txt\rshutdown\r' > $B/in2.txt
+        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -W -P 2300 -i $B/in1.txt -R 60000000 -c 400000000 2>&1)
+        echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && ok "fpga: YSD8003A (RTL): MK09 writes files to the card (CMD24, data response, busy)" || bad "fpga: MK09 writes" "$out"
+        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 60000000 -c 400000000 2>&1)
+        echo "$out" | grep -q "W2.TXT" && echo "$out" | grep -q "^hi" && ok "fpga: YSD8003A (RTL): the files are on the card after a restart" || bad "fpga: MK09 read back" "$out"
+        cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
+        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
+        echo "$out" | grep -q "error 14" && ! echo "$out" | grep -q "W.TXT" && ok "fpga: YSD8003A (RTL): a write the card rejects (CRC error response) ends in ERROR, nothing is created" || bad "fpga: MK09 rejected write" "$out"
     fi
 else
     echo "  SKIP  FPGA tests (verilator not found, or the models do not build: see build/fpga.make.log)"

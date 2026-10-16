@@ -101,43 +101,80 @@ static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
  * The card itself is the host file given with -S (an external SD-card model for the testbench).  Timing is an
  * ESTIMATE (ISA.md 9.0): init 6872 clocks with a card (RTL measurement), 4100 without; a 512-byte block read =
  * 16 clocks per byte (SCK 2 MHz) x (6 cmd + 2 R1 + 2 token + 512 data + 2 CRC) + 20; a failed transfer (R1 != 0,
- * no/uninitialised card, LBA beyond the end) = 16 x (6 + 10) + 20 clocks. */
+ * no/uninitialised card, LBA beyond the end) = 16 x (6 + 10) + 20 clocks.
+ *
+ * YSD8003A (-sd 8003a, docs/YSD8003A.md): the same registers plus a working WRITE_SETUP (single-block write, CMD24),
+ * SD_ERRCODE at FFCA1 (why the last transfer failed) and SD_ID at FFCAD (bit0 = writes supported, bit1 = card write
+ * protected).  WRITE_SETUP is consumed by the next EXEC (the default is a read).  A 512-byte block write = 16 clocks per
+ * byte x (6 cmd + 2 R1 + 1 gap + 1 token + 512 data + 2 CRC + 1 response) + 12000 clocks of card programming (an estimate)
+ * + 20; a rejected write = the same without the programming time.  Writes change the card image in memory; -sdw also
+ * writes the sector to the image file. */
 #define STOR_BASE      0xFFCA0
 #define SD_INIT_OK_CLK 6872
 #define SD_INIT_NO_CLK 4100
 #define SD_READ_CLK    (16 * (6 + 2 + 2 + 512 + 2) + 20)
 #define SD_ERR_CLK     (16 * (6 + 10) + 20)
+#define SD_WRITE_CLK   (16 * (6 + 2 + 1 + 1 + 512 + 2 + 1) + 20)   /* + SD_PROG_CLK for an accepted write */
+#define SD_PROG_CLK    12000
+#define SD_WR_TMO_CLK  (CPU_HZ / 4)                         /* host timeout for the programming time: 250 ms */
+enum { SE_NONE, SE_INIT, SE_RANGE, SE_CMD, SE_TOKEN, SE_WCRC, SE_WFAULT, SE_WBUSY, SE_WPROT };   /* SD_ERRCODE */
 static struct {
     uint8_t cmd, stat, irqctrl;               /* stat: bit1 ERROR, bit2 READY (reset: READY) */
     uint32_t lba;
     uint16_t bufptr;                          /* 9 bit */
     int busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight, exec_err;
+    int wr_pend, op_write, errcode;           /* 8003A: WRITE_SETUP given / the transfer in flight is a write / SD_ERRCODE */
     uint64_t init_end, exec_end;
     uint8_t buf[512];
 } sd = { .stat = 4, .init_active = 1 };
 static uint8_t *disk_img; static size_t disk_len; static uint32_t disk_sectors;
 static int stor_pulse;
-static uint64_t sd_reads, sd_errors;
+static uint64_t sd_reads, sd_errors, sd_writes;
+static int opt_sd_a, opt_sd_wr, opt_sd_ro;                  /* -sd 8003a, -sdw (persist writes), -sdro (write protected) */
+static const char *sd_path;
+static int sd_bad_lba = -1, sd_bad_code;                    /* -sdbad LBA:CODE: a write to that block fails with CODE (5, 6 or 7) */
 
 static void sd_start_exec(void)
 {
     int ok = disk_img && sd.init_ok && sd.lba < disk_sectors;
+    sd.op_write = opt_sd_a && sd.wr_pend;                   /* WRITE_SETUP is used up by this EXEC */
+    sd.wr_pend = 0;
+    sd.errcode = SE_NONE;
+    if (!ok) sd.errcode = (disk_img && sd.init_ok) ? SE_RANGE : SE_INIT;
+    else if (sd.op_write && opt_sd_ro) { ok = 0; sd.errcode = SE_WPROT; }
     sd.exec_err = !ok; sd.in_flight = 1;
-    sd.exec_end = cycles + (ok ? SD_READ_CLK : SD_ERR_CLK);
+    sd.exec_end = cycles + (ok ? (sd.op_write ? SD_WRITE_CLK + SD_PROG_CLK : SD_READ_CLK) : SD_ERR_CLK);
+    if (ok && sd.op_write && (int64_t)sd.lba == sd_bad_lba) {         /* injected card fault */
+        sd.exec_err = 1; sd.errcode = sd_bad_code;
+        sd.exec_end = cycles + SD_WRITE_CLK + (sd_bad_code == SE_WBUSY ? SD_WR_TMO_CLK : 0);    /* a card that stays busy runs into the 250 ms timeout */
+    }
+}
+static void sd_persist(void)
+{
+    FILE *f = sd_path ? fopen(sd_path, "r+b") : NULL;
+    if (!f) { fprintf(stderr, "ysd-sim: cannot write %s\n", sd_path ? sd_path : "(no card file)"); return; }
+    fseek(f, (long)sd.lba * 512, SEEK_SET);
+    if (fwrite(disk_img + (size_t)sd.lba * 512, 1, 512, f) != 512) fprintf(stderr, "ysd-sim: write error on %s\n", sd_path);
+    fclose(f);
 }
 static void sd_complete(void)
 {
     sd.in_flight = 0; sd.exec_active = 0;
     if (sd.exec_err) { sd.stat = 2; sd_errors++; }
+    else if (sd.op_write) {
+        memcpy(disk_img + (size_t)sd.lba * 512, sd.buf, 512);
+        if (opt_sd_wr) sd_persist();
+        sd.stat = 4; sd_writes++;
+    }
     else { memcpy(sd.buf, disk_img + (size_t)sd.lba * 512, 512); sd.stat = 4; sd_reads++; }
     if (sd.irqctrl & 1) stor_pulse = 1;
-    if (opt_uart_trace) fprintf(stderr, "[sd %llu: transfer done lba=%u stat=%u]\n", (unsigned long long)cycles, sd.lba, sd.stat);
+    if (opt_uart_trace) fprintf(stderr, "[sd %llu: %s done lba=%u stat=%u err=%d]\n", (unsigned long long)cycles, sd.op_write ? "write" : "transfer", sd.lba, sd.stat, sd.errcode);
 }
 static void sd_init_done(void)
 {
     sd.init_active = 0;
     if (!sd.init_ok) {                                       /* S_ERROR: ERROR, pended EXEC discarded (v0.7 U-15) */
-        sd.stat = 2; sd.exec_pending = 0; sd.exec_active = 0;
+        sd.stat = 2; sd.exec_pending = 0; sd.exec_active = 0; sd.errcode = SE_INIT; sd.wr_pend = 0;
         if (sd.irqctrl & 1) stor_pulse = 1;
     } else if (sd.exec_pending) { sd.exec_pending = 0; sd_start_exec(); }
 }
@@ -157,7 +194,7 @@ static void sd_stall(void)                                   /* ready_o = 0 on a
 static void sd_exec(void)
 {
     if (sd.in_flight || sd.exec_pending) return;
-    sd.busy_latch = 1; sd.stat = 0; sd.bufptr = 0;
+    sd.busy_latch = 1; sd.stat = 0; sd.bufptr = 0; sd.errcode = SE_NONE;
     if (sd.init_active) { sd.exec_pending = 1; sd.exec_active = 1; }
     else { sd.exec_active = 0; sd_start_exec(); }           /* U-13: no wait-state on a direct EXEC */
 }
@@ -165,6 +202,7 @@ static uint8_t sd_read8(unsigned off)
 {
     switch (off) {
     case 0x00: return sd.cmd;
+    case 0x01: return opt_sd_a ? (uint8_t)sd.errcode : 0;                // SD_ERRCODE (8003A)
     case 0x02: {
         if (sd.exec_active && !(sd.stat & 6)) { sd.busy_latch = 0; sd_stall(); }   /* D-10 */
         uint8_t v = sd.busy_latch ? 1 : sd.stat;
@@ -177,8 +215,9 @@ static uint8_t sd_read8(unsigned off)
     case 0x07: return (sd.lba >> 24) & 0xFF;
     case 0x08: return sd.bufptr & 0xFF;
     case 0x09: return sd.bufptr >> 8;
-    case 0x0A: { uint8_t v = sd.buf[sd.bufptr]; sd.bufptr = (sd.bufptr + 1) & 511; return v; }
+    case 0x0A: { uint8_t v = sd.buf[sd.bufptr]; if (!(opt_sd_a && sd.in_flight && sd.op_write)) sd.bufptr = (sd.bufptr + 1) & 511; return v; }   // (8003A: BUF_PTR is the card's address during a write)
     case 0x0C: return sd.irqctrl;
+    case 0x0D: return opt_sd_a ? (uint8_t)(1 | (opt_sd_ro ? 2 : 0)) : 0;   // SD_ID (8003A): bit0 writes, bit1 write protected
     case 0x0E: return disk_sectors & 0xFF;
     case 0x0F: return (disk_sectors >> 8) & 0xFF;
     case 0x10: return (disk_sectors >> 16) & 0xFF;
@@ -189,14 +228,20 @@ static uint8_t sd_read8(unsigned off)
 static void sd_write8(unsigned off, uint8_t v)
 {
     switch (off) {
-    case 0x00: sd.cmd = v; if (v == 2) sd_exec(); break;
+    case 0x00: sd.cmd = v;
+        if (v == 0) sd.wr_pend = 0;
+        else if (v == 1) sd.wr_pend = opt_sd_a;             // 8003: WRITE_SETUP is only held (design doc D-1)
+        else if (v == 2) sd_exec();
+        break;
     case 0x04: sd.lba = (sd.lba & ~0xFFu) | v; break;
     case 0x05: sd.lba = (sd.lba & ~0xFF00u) | ((uint32_t)v << 8); break;
     case 0x06: sd.lba = (sd.lba & ~0xFF0000u) | ((uint32_t)v << 16); break;
     case 0x07: sd.lba = (sd.lba & 0x00FFFFFFu) | ((uint32_t)v << 24); break;
-    case 0x08: sd.bufptr = (sd.bufptr & 0x100) | v; break;
-    case 0x09: sd.bufptr = (sd.bufptr & 0xFF) | ((v & 1) << 8); break;
-    case 0x0A: sd.buf[sd.bufptr] = v; sd.bufptr = (sd.bufptr + 1) & 511; break;
+    case 0x08: if (!(opt_sd_a && sd.in_flight && sd.op_write)) sd.bufptr = (sd.bufptr & 0x100) | v; break;
+    case 0x09: if (!(opt_sd_a && sd.in_flight && sd.op_write)) sd.bufptr = (sd.bufptr & 0xFF) | ((v & 1) << 8); break;
+    case 0x0A:
+        if (opt_sd_a && (sd.in_flight || sd.exec_pending)) break;      // 8003A: no buffer writes during a transfer
+        sd.buf[sd.bufptr] = v; sd.bufptr = (sd.bufptr + 1) & 511; break;
     case 0x0C: sd.irqctrl = v & 3; break;
     default: break;                                          /* STAT, DISK_*: read only */
     }
@@ -985,7 +1030,11 @@ static void report(void)
     fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
             (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
             secs > 0 ? insns / secs / 1e6 : 0.0);
-    if (sd_reads || sd_errors) fprintf(stderr, "--- YSD8003: %llu sector reads, %llu errors\n", (unsigned long long)sd_reads, (unsigned long long)sd_errors);
+    if (sd_reads || sd_errors || sd_writes) {
+        fprintf(stderr, "--- YSD8003%s: %llu sector reads, ", opt_sd_a ? "A" : "", (unsigned long long)sd_reads);
+        if (opt_sd_a) fprintf(stderr, "%llu sector writes, ", (unsigned long long)sd_writes);
+        fprintf(stderr, "%llu errors\n", (unsigned long long)sd_errors);
+    }
     if (rx_overruns) fprintf(stderr, "--- UART RX overruns (%s): %llu\n", opt_rx_fifo ? "characters dropped while the 16-stage FIFO was full" : "characters dropped while RX_READY was set", (unsigned long long)rx_overruns);
     if (opt_rx_fifo && rx_fifo_max > 1) fprintf(stderr, "--- UART RX FIFO: deepest fill %u of %d\n", rx_fifo_max, FIFO_DEPTH);
     if (tx_fifo_ovf) fprintf(stderr, "--- UART TX FIFO overflows (writes dropped while full): %llu\n", (unsigned long long)tx_fifo_ovf);
@@ -1052,6 +1101,10 @@ static void usage(void)
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
+        "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
+        "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
+        "  -sdro       8003a: the card is write protected (writes end in ERROR, SD_ERRCODE 8)\n"
+        "  -sdbad L:C  8003a: a write to block L fails with SD_ERRCODE C (5 CRC rejected, 6 write error, 7 card stays busy)\n"
         "  -fifo MODE  UART FIFOs: both (default, 16 stages RX and TX), rx, tx, none (single-byte UART of YSD8001 v0.4)\n"
         "  -F          lossless UART input: wait for RX_READY=0 before each frame (default: overrun drops the character, as the RTL)\n"
         "  -I BYTE     power-on fill (hex byte) for RAM, registers and page maps instead of zero (finds reliance on reset state)\n"
@@ -1085,6 +1138,19 @@ int main(int argc, char **argv)
             else die("-fifo expects both|rx|tx|none");
         }
         else if (!strcmp(a, "-S") && i + 1 < argc) sdfile = argv[++i];
+        else if (!strcmp(a, "-sd") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (!strcmp(m, "8003")) opt_sd_a = 0;
+            else if (!strcmp(m, "8003a")) opt_sd_a = 1;
+            else die("-sd expects 8003|8003a");
+        }
+        else if (!strcmp(a, "-sdw")) opt_sd_wr = 1;
+        else if (!strcmp(a, "-sdro")) opt_sd_ro = 1;
+        else if (!strcmp(a, "-sdbad") && i + 1 < argc) {
+            unsigned l, c;
+            if (sscanf(argv[++i], "%u:%u", &l, &c) != 2 || c < SE_WCRC || c > SE_WBUSY) die("-sdbad expects LBA:CODE (CODE 5, 6 or 7)");
+            sd_bad_lba = (int)l; sd_bad_code = (int)c;
+        }
         else if (!strcmp(a, "-I") && i + 1 < argc) opt_fill = (int)strtol(argv[++i], NULL, 16) & 0xFF;
         else if (!strcmp(a, "-p")) opt_prof = 1;
         else if (!strcmp(a, "-pk")) { opt_prof = 1; opt_prof_user = 2; }
@@ -1121,7 +1187,7 @@ int main(int argc, char **argv)
         size_t n;
         disk_img = (uint8_t *)read_file(sdfile, &n);
         if (!disk_img) die("cannot read SD image %s", sdfile);
-        disk_len = n; disk_sectors = (uint32_t)(n / 512);
+        disk_len = n; disk_sectors = (uint32_t)(n / 512); sd_path = sdfile;
         sd.init_ok = 1; sd.init_end = SD_INIT_OK_CLK;
     } else sd.init_end = SD_INIT_NO_CLK;                    /* no card: initialisation ends in ERROR */
     memset(sd.buf, opt_fill < 0 ? 0 : opt_fill, sizeof sd.buf);

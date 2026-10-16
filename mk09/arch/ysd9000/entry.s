@@ -19,7 +19,7 @@
         .word xs_bad                     ; 17..31
         .endr
         .word xs_irq0                    ; 32 timer
-        .word xs_bad                     ; 33 interrupt controller (not used: the UART is polled)
+        .word xs_irq1                    ; 33 interrupt controller: the UART receiver has data
         .rept 30
         .word xs_bad
         .endr
@@ -58,8 +58,8 @@ __kstart:
         clr   r7
         st    r7,[r5]+
         bra   3b
-4:      mov   r0,#1
-        mtsr  irqmask,r0                 ; IRQ0 (timer) only
+4:      mov   r0,#3
+        mtsr  irqmask,r0                 ; IRQ0 (timer) and IRQ1 (UART receiver)
         call  _kmain                     ; returns the frame of the first task
         bra   enter
 
@@ -115,6 +115,17 @@ enter:
         mtsr  usp,r1
         popm  #0x7FFF
         reti
+
+        .align 2
+xs_irq1:
+        pushm #0x7FFF
+        mfsr  r1,usp
+        st    r1,-[sp]
+        mov   r1,sp
+        mov   sp,#_kstack+512
+        st    r1,-[sp]
+        call  _k_irq1                    ; void k_irq1(struct frame *)
+        bra   dispatch
 
 ; ---- void arch_mapw(u16 index, u16 entry) ----
         .global _arch_mapw

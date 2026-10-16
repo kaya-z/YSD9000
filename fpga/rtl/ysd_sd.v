@@ -1,15 +1,18 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_sd.v
-// Version : 0.1.0
-// Date    : 2026-10-12
+// Version : 0.2.0
+// Date    : 2026-10-17
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.2.0  2026-10-17  YSD8003A: block write (WRITE_SETUP + EXEC = CMD24), SD_ERRCODE (+1), SD_ID (+D); WRITE_EN = 0 gives the YSD8003.
 // ============================================================
-// YSD8003 storage controller (ref/ysd8003_storage_design_v0_3.md, behaviour of src/sim/sim.c): a read-only SD card in SPI mode.
+// YSD8003A storage controller (docs/YSD8003A.md, ref/ysd8003_storage_design_v0_3.md, behaviour of src/sim/sim.c -sd 8003a): an SD card in SPI mode.
+// WRITE_EN = 0: the read-only YSD8003 (WRITE_SETUP is only held, the registers +1 and +D read 0).
 // 8-bit registers at +0 CMD, +2 STAT (bit1 ERROR, bit2 READY), +4..7 LBA, +8/9 BUF_PTR, +A DATA, +C IRQ_CTRL, +E..11 DISK size.
 // After the reset the card is initialised by itself (CMD0, CMD8, ACMD41); an EXEC during that is pended.  EXEC reads one
-// 512-byte block (CMD17) into the sector buffer.  `ready` is low while a STAT read must wait for a pended EXEC.
+// 512-byte block (CMD17) into the sector buffer; after WRITE_SETUP (used up by that EXEC) it writes the sector buffer to one block (CMD24).  `ready` is low while a STAT read must wait for a pended EXEC.
 module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
+                parameter        WRITE_EN = 1'b1,         // 1: YSD8003A (block write), 0: YSD8003
                 parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
                 parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)
     input  wire       clk,
@@ -25,6 +28,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     output wire       sd_clk,
     output wire       sd_mosi,
     input  wire       sd_miso,
+    input  wire       wp,             // the card is write protected (SD_ID bit1)
     output wire [1:0] dbg              // {init_ok, busy}
 );
     // ---- SPI byte engine (mode 0) ----
@@ -41,6 +45,9 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     reg [31:0] lba;
     reg [8:0]  bufptr;
     reg        busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight;
+    reg        want_exec;                        // an EXEC waits for the main FSM
+    reg        wr_pend, op_write;                // WRITE_SETUP given / the transfer is a write
+    reg [3:0]  errcode;                          // SD_ERRCODE
     reg [7:0]  sbuf [0:511];
     reg [7:0]  sbuf_rd;
     wire [7:0] stat = {5'b0, stat_bits[1], stat_bits[0], 1'b0};
@@ -49,7 +56,9 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     assign dbg = {init_ok, in_flight | init_active};
 
     // buffer port (CPU side)
-    wire buf_cpu_wr = wr && a == 5'h0A;
+    wire xfer_wr    = WRITE_EN && (in_flight || exec_pending || want_exec);       // a transfer (or a pended one): the buffer belongs to the card
+    wire xfer_wr_op = WRITE_EN && in_flight && op_write;                          // a write is sending the buffer: BUF_PTR is its address
+    wire buf_cpu_wr = wr && a == 5'h0A && !xfer_wr;
     reg  buf_eng_wr; reg [8:0] buf_eng_addr; reg [7:0] buf_eng_data;
     always @(posedge clk) begin
         if (buf_eng_wr) sbuf[buf_eng_addr] <= buf_eng_data;
@@ -111,20 +120,22 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     end
 
     // ---- main FSM ----
-    localparam M_POR = 4'd0, M_CLKS = 4'd1, M_CMD0 = 4'd2, M_CMD0R = 4'd3, M_CMD8 = 4'd4, M_CMD8R = 4'd5, M_APP = 4'd6,
-               M_APPR = 4'd7, M_ACMD = 4'd8, M_ACMDR = 4'd9, M_IDLE = 4'd10, M_READ = 4'd11, M_READR = 4'd12, M_TOKEN = 4'd13,
-               M_DATA = 4'd14, M_CRC = 4'd15;
-    reg [3:0]  ms;
+    localparam M_POR = 5'd0, M_CLKS = 5'd1, M_CMD0 = 5'd2, M_CMD0R = 5'd3, M_CMD8 = 5'd4, M_CMD8R = 5'd5, M_APP = 5'd6,
+               M_APPR = 5'd7, M_ACMD = 5'd8, M_ACMDR = 5'd9, M_IDLE = 5'd10, M_READ = 5'd11, M_READR = 5'd12, M_TOKEN = 5'd13,
+               M_DATA = 5'd14, M_CRC = 5'd15,
+               M_WRITE = 5'd16, M_WRITER = 5'd17, M_WGAP = 5'd18, M_WTOK = 5'd19, M_WDATA = 5'd20, M_WCRC = 5'd21,
+               M_WRESP = 5'd22, M_WBUSY = 5'd23;
+    reg [4:0]  ms;
     reg [23:0] tmo;
     reg [15:0] tries;
     reg [9:0]  nb;
-    reg        want_exec, wait_byte;
+    reg        wait_byte;
     always @(posedge clk) sd_cs <= !rst_n ? 1'b1 : ~(((cst != C_IDLE) && !c_cs_hi) || blk);
 
-    task finish_exec(input ok);
+    task finish_exec(input ok, input [3:0] code);
         begin
             in_flight <= 1'b0; exec_active <= 1'b0; blk <= 1'b0;
-            stat_bits <= ok ? 2'b10 : 2'b01;
+            stat_bits <= ok ? 2'b10 : 2'b01; errcode <= ok ? 4'd0 : code;
             if (irqctrl[0]) irq_pulse <= 1'b1;
         end
     endtask
@@ -132,6 +143,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     always @(posedge clk) begin
         irq_pulse <= 1'b0; m_start <= 1'b0; buf_eng_wr <= 1'b0; c_go <= 1'b0;
         if (!rst_n) begin
+            wr_pend <= 1'b0; op_write <= 1'b0; errcode <= 4'd0;
             cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
             init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
             ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
@@ -139,13 +151,15 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
         end else begin
             // ---- register interface ----
             if (rd && a == 5'h02) busy_latch <= 1'b0;
-            if (rd && a == 5'h0A) bufptr <= bufptr + 9'd1;
+            if (rd && a == 5'h0A && !xfer_wr_op) bufptr <= bufptr + 9'd1;
             if (buf_cpu_wr) bufptr <= bufptr + 9'd1;
             if (wr) case (a)
                 5'h00: begin
                     cmd <= wdata;
+                    if (wdata == 8'd0) wr_pend <= 1'b0;                                          // READ_SETUP
+                    if (wdata == 8'd1) wr_pend <= WRITE_EN;                                      // WRITE_SETUP
                     if (wdata == 8'd2 && !in_flight && !exec_pending && !want_exec) begin       // EXEC
-                        busy_latch <= 1'b1; stat_bits <= 2'b00; bufptr <= 9'd0;
+                        busy_latch <= 1'b1; stat_bits <= 2'b00; bufptr <= 9'd0; errcode <= 4'd0;
                         if (init_active) begin exec_pending <= 1'b1; exec_active <= 1'b1; end
                         else begin exec_active <= 1'b0; want_exec <= 1'b1; end
                     end
@@ -154,8 +168,8 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 5'h05: lba[15:8] <= wdata;
                 5'h06: lba[23:16] <= wdata;
                 5'h07: lba[31:24] <= wdata;
-                5'h08: bufptr[7:0] <= wdata;
-                5'h09: bufptr[8] <= wdata[0];
+                5'h08: if (!xfer_wr_op) bufptr[7:0] <= wdata;
+                5'h09: if (!xfer_wr_op) bufptr[8] <= wdata[0];
                 5'h0C: irqctrl <= {6'b0, wdata[1:0]};
                 default: ;
             endcase
@@ -188,19 +202,21 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             end
             M_IDLE: if (want_exec) begin
                 want_exec <= 1'b0;
-                if (!init_ok) begin stat_bits <= 2'b01; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
-                else begin in_flight <= 1'b1; ms <= M_READ; end
+                op_write <= wr_pend && WRITE_EN; wr_pend <= 1'b0;                             // WRITE_SETUP is used up by this EXEC
+                if (!init_ok) begin stat_bits <= 2'b01; errcode <= 4'd1; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
+                else if (WRITE_EN && wr_pend && wp) begin stat_bits <= 2'b01; errcode <= 4'd8; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
+                else begin in_flight <= 1'b1; ms <= (wr_pend && WRITE_EN) ? M_WRITE : M_READ; end
             end
             M_READ: begin blk <= 1'b1; c_num <= 6'd17; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_READR; end
             M_READR: if (c_done) begin
-                if (c_r1 != 8'h00) begin finish_exec(1'b0); ms <= M_IDLE; end
+                if (c_r1 != 8'h00) begin finish_exec(1'b0, 4'd3); ms <= M_IDLE; end
                 else begin nb <= 10'd0; tmo <= 24'd0; wait_byte <= 1'b0; ms <= M_TOKEN; end
             end
             M_TOKEN: if (sp_free && !m_start) begin
                 if (wait_byte) begin
                     wait_byte <= 1'b0;
                     if (sp_rx == 8'hFE) begin nb <= 10'd0; ms <= M_DATA; end
-                    else if (tmo[18]) begin finish_exec(1'b0); ms <= M_IDLE; end
+                    else if (tmo[18]) begin finish_exec(1'b0, 4'd4); ms <= M_IDLE; end
                 end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; tmo <= tmo + 24'd1; end
             end
             M_DATA: if (sp_free && !m_start) begin
@@ -214,8 +230,48 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             M_CRC: if (sp_free && !m_start) begin
                 if (wait_byte) begin
                     wait_byte <= 1'b0; nb <= nb + 10'd1;
-                    if (nb == 10'd1) begin finish_exec(1'b1); ms <= M_IDLE; end
+                    if (nb == 10'd1) begin finish_exec(1'b1, 4'd0); ms <= M_IDLE; end
                 end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            // ---- block write: CMD24, R1, gap, token FE, 512 bytes from the sector buffer (BUF_PTR is the address), CRC FF FF, data response, busy ----
+            M_WRITE: begin blk <= 1'b1; c_num <= 6'd24; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_WRITER; end
+            M_WRITER: if (c_done) begin
+                if (c_r1 != 8'h00) begin finish_exec(1'b0, 4'd3); ms <= M_IDLE; end
+                else begin bufptr <= 9'd0; wait_byte <= 1'b0; ms <= M_WGAP; end
+            end
+            M_WGAP: if (sp_free && !m_start) begin
+                if (wait_byte) begin wait_byte <= 1'b0; ms <= M_WTOK; end
+                else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_WTOK: if (sp_free && !m_start) begin
+                if (wait_byte) begin wait_byte <= 1'b0; nb <= 10'd0; ms <= M_WDATA; end
+                else begin m_tx <= 8'hFE; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_WDATA: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (nb == 10'd511) begin nb <= 10'd0; ms <= M_WCRC; end
+                end else begin m_tx <= sbuf_rd; m_start <= 1'b1; wait_byte <= 1'b1; bufptr <= bufptr + 9'd1; end   // (the next byte is read while this one is sent; 512 steps wrap BUF_PTR to 0)
+            end
+            M_WCRC: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (nb == 10'd1) begin nb <= 10'd0; ms <= M_WRESP; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_WRESP: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0;
+                    if (sp_rx[4:0] == 5'h05) begin tmo <= 24'd0; ms <= M_WBUSY; end                     // accepted
+                    else begin finish_exec(1'b0, (sp_rx[4:0] == 5'h0B) ? 4'd5 : 4'd6); ms <= M_IDLE; end   // CRC error / write error / anything else
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_WBUSY: if (sp_free && !m_start) begin                                                      // the card holds DO low while it programs
+                if (wait_byte) begin
+                    wait_byte <= 1'b0;
+                    if (sp_rx == 8'hFF) begin finish_exec(1'b1, 4'd0); ms <= M_IDLE; end
+                    else if (tmo[19]) begin finish_exec(1'b0, 4'd7); ms <= M_IDLE; end                   // 2^19 bytes: more than 250 ms at the fast SCK
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; tmo <= tmo + 24'd1; end
             end
             default: ms <= M_IDLE;
             endcase
@@ -223,7 +279,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     end
     task fail_init;
         begin
-            init_active <= 1'b0; init_ok <= 1'b0; stat_bits <= 2'b01; exec_pending <= 1'b0; exec_active <= 1'b0;
+            init_active <= 1'b0; init_ok <= 1'b0; stat_bits <= 2'b01; exec_pending <= 1'b0; exec_active <= 1'b0; errcode <= 4'd1; wr_pend <= 1'b0;
             if (irqctrl[0]) irq_pulse <= 1'b1;
         end
     endtask
@@ -232,6 +288,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     always @* begin
         case (a)
             5'h00: rdata = cmd;
+            5'h01: rdata = WRITE_EN ? {4'b0, errcode} : 8'd0;
             5'h02: rdata = busy_latch ? 8'd1 : stat;
             5'h04: rdata = lba[7:0];
             5'h05: rdata = lba[15:8];
@@ -241,6 +298,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             5'h09: rdata = {7'b0, bufptr[8]};
             5'h0A: rdata = sbuf_rd;
             5'h0C: rdata = irqctrl;
+            5'h0D: rdata = WRITE_EN ? {6'b0, wp, 1'b1} : 8'd0;
             5'h0E: rdata = DISK_SECTORS[7:0];
             5'h0F: rdata = DISK_SECTORS[15:8];
             5'h10: rdata = DISK_SECTORS[23:16];
