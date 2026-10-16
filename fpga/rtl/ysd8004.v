@@ -1,5 +1,5 @@
 // ============================================================
-// YSD9000_poc  fpga/rtl/ysd_intc.v
+// YSD9000_poc  fpga/rtl/ysd8004.v
 // Version : 0.1.0
 // Date    : 2026-10-12
 // History :
@@ -7,7 +7,7 @@
 // ============================================================
 // YSD8004 interrupt controller: IRQ_STAT latches the sources not masked (W2C by writing 1), IRQ_MASK resets to 04.
 // A source that is still active re-sets its bit at once ("OR after clear"); the output is IRQ1.
-module ysd_intc (
+module ysd8004 (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       wr,

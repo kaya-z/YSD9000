@@ -67,7 +67,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 |---|---|
 | `ysd9000_cpu.v` | CPU コア。バスは `bus_req/we/byte/addr/wdata` → `bus_ack/rdata/err`(要求は応答まで保持)。MMU(KMAP/UMAP 16 エントリ)、例外、割込み、MULDIV(DSP 1 個と 16 クロックの除算)、PUSHM/POPM を持つ。フォルトで命令は途中で止まるが、レジスタ/PC/フラグは最後の状態でだけ書くので再実行できる(POPM は読み出しを 2 回して、フォルトを書込み前に見つける)。レジスタファイルの書込みは 1 つのポート(2 エントリの待ち行列)に集めてあり、これで面積が半分以下(7,685 → 3,196 LUT)になった |
 | `ysd_soc.v` | アドレスデコード、ブロック RAM、I/O ブリッジ、バスエラー、終了ポート |
-| `ysd_uart.v` `ysd_timer.v` `ysd_intc.v` `ysd_sd.v` `ysd_spi.v` | YSD8001 / YSD8002 / YSD8004 / YSD8003A(パラメータ `WRITE_EN`)とその SPI。動作の正本は `sim.c`(`ref/` の RTL は YSD8800 用の別バスなので、そのままは使わず、レジスタの意味を合わせて書き直した) |
+| `ysd8001.v` `ysd8002.v` `ysd8003.v` `ysd8004.v` `ysd8003_spi.v` | YSD8001 / YSD8002 / YSD8004 / YSD8003A(パラメータ `WRITE_EN`)とその SPI。動作の正本は `sim.c`(`ref/` の RTL は YSD8800 用の別バスなので、そのままは使わず、レジスタの意味を合わせて書き直した) |
 | `psram_if.v` `tn9k_pll.v` `tn9k_top.v` | PSRAM との橋渡し(クロック乗換え)、PLL、トップ(ピン、リセット、LED) |
 
 ## 検証

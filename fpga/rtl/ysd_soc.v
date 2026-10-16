@@ -109,15 +109,15 @@ module ysd_soc #(
     assign done = x_exit;
     assign exit_code = x_code;
 
-    ysd_uart #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
+    ysd8001 #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
         .wdata(d_wd), .rdata(u_rd), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready),
         .txd(uart_txd), .rxd(uart_rxd));
-    ysd_timer #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
+    ysd8002 #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
         .wdata(d_wd), .rdata(t_rd), .cyc(cyc), .irq_req(t_irq), .irq_ack(irq0_ack));
-    ysd_intc intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
+    ysd8004 intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
     wire [1:0] sd_dbg;
-    ysd_sd #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+    ysd8003 #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};

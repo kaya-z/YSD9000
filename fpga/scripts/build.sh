@@ -26,11 +26,11 @@ add_file -type verilog $HERE/rtl/tn9k_pll.v
 add_file -type verilog $HERE/rtl/psram_if.v
 add_file -type verilog $HERE/rtl/ysd_soc.v
 add_file -type verilog $HERE/rtl/ysd9000_cpu.v
-add_file -type verilog $HERE/rtl/ysd_uart.v
-add_file -type verilog $HERE/rtl/ysd_timer.v
-add_file -type verilog $HERE/rtl/ysd_intc.v
-add_file -type verilog $HERE/rtl/ysd_sd.v
-add_file -type verilog $HERE/rtl/ysd_spi.v
+add_file -type verilog $HERE/rtl/ysd8001.v
+add_file -type verilog $HERE/rtl/ysd8002.v
+add_file -type verilog $HERE/rtl/ysd8004.v
+add_file -type verilog $HERE/rtl/ysd8003.v
+add_file -type verilog $HERE/rtl/ysd8003_spi.v
 add_file -type verilog $HERE/vendor/psram/psram_controller.v
 add_file -type cst $B/pins.cst
 add_file -type sdc $B/timing.sdc

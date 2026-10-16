@@ -1,5 +1,5 @@
 // ============================================================
-// YSD9000_poc  fpga/rtl/ysd_sd.v
+// YSD9000_poc  fpga/rtl/ysd8003.v
 // Version : 0.2.0
 // Date    : 2026-10-17
 // History :
@@ -11,7 +11,7 @@
 // 8-bit registers at +0 CMD, +2 STAT (bit1 ERROR, bit2 READY), +4..7 LBA, +8/9 BUF_PTR, +A DATA, +C IRQ_CTRL, +E..11 DISK size.
 // After the reset the card is initialised by itself (CMD0, CMD8, ACMD41); an EXEC during that is pended.  EXEC reads one
 // 512-byte block (CMD17) into the sector buffer; after WRITE_SETUP (used up by that EXEC) it writes the sector buffer to one block (CMD24).  `ready` is low while a STAT read must wait for a pended EXEC.
-module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
+module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 parameter        WRITE_EN = 1'b1,         // 1: YSD8003A (block write), 0: YSD8003
                 parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
                 parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)
@@ -36,7 +36,7 @@ module ysd_sd #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     reg  [7:0] sp_tx, sp_div;
     wire [7:0] sp_rx;
     wire       sp_busy;
-    ysd_spi spi (.clk(clk), .rst_n(rst_n), .start(sp_start), .tx(sp_tx), .div(sp_div), .rx(sp_rx), .busy(sp_busy),
+    ysd8003_spi spi (.clk(clk), .rst_n(rst_n), .start(sp_start), .tx(sp_tx), .div(sp_div), .rx(sp_rx), .busy(sp_busy),
                  .sclk(sd_clk), .mosi(sd_mosi), .miso(sd_miso));
 
     // ---- registers ----

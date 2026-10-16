@@ -1,5 +1,5 @@
 // ============================================================
-// YSD9000_poc  fpga/rtl/ysd_uart.v
+// YSD9000_poc  fpga/rtl/ysd8001.v
 // Version : 0.1.0
 // Date    : 2026-10-12
 // History :
@@ -8,7 +8,7 @@
 // YSD8001 UART with 16-stage RX/TX FIFOs (ref/ysd8001_uart_design_v1_4_1.md section 15; behaviour of src/sim/sim.c).
 //   +0 TX (W)  +2 RX (R)  +4 STAT (R: bit0 TX_READY = TX FIFO not full, bit1 RX_READY = RX FIFO not empty;
 //   W2C of bit1 = pop)  +6/+7 BAUD (one bit = BAUD+1 clocks).  `rx_level` = the RX FIFO is not empty (IRQ source).
-module ysd_uart #(parameter [15:0] BAUD_RST = 16'd585) (
+module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       rd,

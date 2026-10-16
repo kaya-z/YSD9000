@@ -14,7 +14,7 @@ $(BUILD)/cpu/Vysd9000_cpu: $(RTL)/ysd9000_cpu.v tb_cpu.cpp
 	  -CFLAGS -O2 --top-module ysd9000_cpu -Mdir $(BUILD)/cpu $(abspath $(RTL))/ysd9000_cpu.v $(CURDIR)/tb_cpu.cpp -o Vysd9000_cpu
 
 # the whole SoC (UART at 60 clocks per bit to keep the simulation short)
-SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd_uart.v ysd_timer.v ysd_intc.v ysd_sd.v ysd_spi.v)
+SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8003.v ysd8003_spi.v)
 soc: $(BUILD)/soc/Vysd_soc
 $(BUILD)/soc/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \

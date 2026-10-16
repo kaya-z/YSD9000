@@ -1,12 +1,12 @@
 // ============================================================
-// YSD9000_poc  fpga/rtl/ysd_spi.v
+// YSD9000_poc  fpga/rtl/ysd8003_spi.v
 // Version : 0.1.0
 // Date    : 2026-10-12
 // History :
 //   0.1.0  2026-10-12  Initial release.
 // ============================================================
 // SPI master, mode 0, one byte per `start` pulse; SCK half period = div + 1 clocks.
-module ysd_spi (
+module ysd8003_spi (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       start,

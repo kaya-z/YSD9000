@@ -1,5 +1,5 @@
 // ============================================================
-// YSD9000_poc  fpga/rtl/ysd_timer.v
+// YSD9000_poc  fpga/rtl/ysd8002.v
 // Version : 0.1.0
 // Date    : 2026-10-12
 // History :
@@ -7,7 +7,7 @@
 // ============================================================
 // YSD8002 timer (behaviour of src/sim/sim.c): TCR bit0 EN, bit1 IRQ_EN, bit2 SW_START, bit3 SW_STOP, bit5 ACK (re-arm).
 // PERIOD (32 bit) is counted in clk cycles; the reset value gives 100 Hz.  CYCLE is the free-running counter.
-module ysd_timer #(parameter [31:0] PERIOD_RST = 32'd675000) (
+module ysd8002 #(parameter [31:0] PERIOD_RST = 32'd675000) (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        wr,
