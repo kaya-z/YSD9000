@@ -60,7 +60,7 @@ module tn9k_top (
     wire       halted, done;
     wire [7:0] exit_code;
     wire [3:0] dbg;
-    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
+    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .SD_WRITE_EN(1'b0), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg),

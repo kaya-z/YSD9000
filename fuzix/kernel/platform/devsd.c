@@ -40,7 +40,7 @@ void sd_init(void)
 		sd_blocks = total - SD_FS_LBA;
 	sd_writable = (SD_ID & 3) == 1;		/* writes supported and the card is not write protected */
 	if (sd_blocks)
-		kprintf("hd1: SD card, %dK from sector %d, %s\n", (uint16_t)(sd_blocks >> 1), SD_FS_LBA, sd_writable ? "read/write" : "read only");
+		kprintf("hd1: SD card, %dM from sector %d, %s\n", (uint16_t)(sd_blocks >> 11), SD_FS_LBA, sd_writable ? "read/write" : "read only");
 	else
 		kputs("hd1: no SD card file system\n");
 }

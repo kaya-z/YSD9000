@@ -24,7 +24,7 @@ python3 fpga/scripts/uartboot.py build/disk.img          # YMK を UART 経由�
 python3 fpga/scripts/uartboot.py build/fuzix/fuzix.img   # FUZIX
 make fpga-sim        # Verilator のモデル(CPU 単体と SoC 全体)
 ```
-- **コンソール**: ボードを USB につなぐと USB シリアルが 2 つ見える(`/dev/ttyUSB0`, `/dev/ttyUSB1`)。FPGA につながっているのは 2 つめ(`ttyUSB1`)。115200 8N1、フロー制御なし。
+- **コンソール**: ボードを USB につなぐと FT2232 の USB シリアルが 2 つ見える(インターフェース 0 = JTAG、1 = UART)。FPGA につながっているのはインターフェース 1 の方で、`uartboot.py` が USB の ID(0403:6010)から自動で探す(他に USB シリアル、例えば PL2303 があると `ttyUSB` の番号がずれる。`-p` で指定もできる)。115200 8N1、フロー制御なし。
 - **リセット**: ボタン S1(配線は `sys_resetn`)。書き込み直後も同じ手順で始まる。
 - **LED**(点灯 = 1): 0 動作中(点滅)、1 CPU が走っている、2 SD カードの初期化が終わった、3 SD が忙しい/初期化中、4 タイマ割込みを受けた、5 止まった(終了ポート、HALT、ダブルフォルト)。
 - デバッグ出力は簡潔にしてある: ブートローダの 2〜3 行、`uartboot.py` の進捗(64 セクタごと)、LED。
@@ -73,7 +73,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ## 検証
 - **命令トレースの一致**: `fpga/sim/cmp_trace.sh` が C シミュレータ(`ysd-sim -t`)と RTL(Verilator)で同じプログラムを走らせ、命令ごとに PC、R0-R15、NZVC を比べる。`isa_test`(ISA 全体の自己検査。タイマ割込みまで 674 命令)、C のテスト 11 本(`t_ctrl` 39,553 命令、`t_str` 53,116 命令、`t_long` 15,176 命令ほか)が**完全一致**。一致しなくなるのは、UART の送信待ちループやタイマ割込みの到着点がサイクルモデルの違いで変わる場所だけ。
 - **SoC 全体**: Verilator で、SD カードのモデル(SPI)と UART の線を使って YMK を SD から、FUZIX を UART から起動してシェルまで動かした(`fpga/sim/tb_soc.cpp`)。`make test` に入っている。
-- **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。
+- **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は実機では未確認(予備のカードで行う)。
 
 ## 制限
 - プログラム ROM が無いので ROMFS モードは使えない。
@@ -87,3 +87,4 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 |---|---|---|
 | 0.1.0 | 2026-10-12 | 初版(CPU RTL、周辺、SoC、Tang Nano 9K、UART ブート、Verilator 検証) |
 | 0.1.0 | 2026-10-17 | YSD8003A(カードへの書込み、`docs/YSD8003A.md`)を RTL に追加。Verilator のカードモデルに CMD24。Gowin のビルドでタイミングを満たすことを確認(実機へは未書込み) |
+| 0.1.0 | 2026-10-17 | 実機で FUZIX を読出し専用の YSD8003 ビットストリームで確認。`uartboot.py` が UART を USB の ID で探す。`tn9k_top.v` は `SD_WRITE_EN=1'b0`(書込みを有効にするのは予備のカードを用意してから) |

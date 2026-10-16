@@ -1,9 +1,10 @@
 /* ============================================================
  * YSD9000_poc  fuzix/kernel/platform/devtty.c
- * Version : 0.1.0
- * Date    : 2026-10-09
+ * Version : 0.1.1
+ * Date    : 2026-10-17
  * History :
  *   0.1.0  2026-10-09  Initial release (FUZIX port).
+ *   0.1.1  2026-10-17  Receive ring (a paste at 115200 baud overflowed the FIFO on the board).
  * ============================================================ */
 /* Console on the YSD8001 UART (16-stage RX/TX FIFOs).  Receive is interrupt driven (IRQ1, INTC bit 0, level while the
    FIFO is not empty); transmit has no interrupt: a writer that finds the TX FIFO full sleeps and the 100 Hz tick wakes
@@ -77,14 +78,31 @@ void tty_data_consumed(uint8_t minor)
 {
 }
 
-/* IRQ1: the UART receive FIFO is not empty */
+/* IRQ1: the UART receive FIFO is not empty.  Handling a character (tty_inproc and its echo) takes longer than a character
+   takes to arrive at 115200 baud on this machine, so a paste would overflow the 16 character FIFO.  The characters are
+   therefore moved into a ring at once, and the FIFO is looked at again after every character that is processed. */
+#define RXQ		128			/* power of two */
+static uint8_t rxq[RXQ];
+static uint8_t rx_h, rx_t;
+
+static void rx_fill(void)
+{
+	while ((UART_STAT & ST_RXRDY) && ((rx_h + 1) & (RXQ - 1)) != rx_t) {
+		rxq[rx_h] = UART_RX;
+		UART_STAT = ST_RXRDY;		/* W2C: pop */
+		rx_h = (rx_h + 1) & (RXQ - 1);
+	}
+}
+
 void ysd_irq1(void)
 {
 	INTC_STAT = 1;				/* clear the latch first (the level re-asserts it if bytes remain) */
-	while (UART_STAT & ST_RXRDY) {
-		uint8_t c = UART_RX;
-		UART_STAT = ST_RXRDY;		/* W2C: pop */
+	rx_fill();
+	while (rx_h != rx_t) {
+		uint8_t c = rxq[rx_t];
+		rx_t = (rx_t + 1) & (RXQ - 1);
 		tty_inproc(1, c);
+		rx_fill();
 	}
 }
 

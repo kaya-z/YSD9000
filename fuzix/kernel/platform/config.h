@@ -29,6 +29,7 @@
 #define NUM_DEV_TTY	1
 #define NBUFS		4		/* (the kernel image including bss must stay below C000, where the per-process u_data page is mapped) */
 #define NMOUNTS		2
+#define ITABSIZE	16		/* inodes in core (the kernel bss must stay below C000: see NBUFS) */
 #define BOOTDEVICE	0x0000		/* root = block device 0 (the RAM disk loaded from the SD card) */
 #define CMDLINE		NULL
 

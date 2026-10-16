@@ -13,6 +13,7 @@ module ysd_soc #(
     parameter ROM_FILE   = "bootrom.mem",
     parameter [15:0] BAUD_RST = 16'd585,
     parameter [31:0] PERIOD_RST = 32'd675000,
+    parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
     parameter [7:0]  SD_FAST_DIV = 8'd2
 ) (
@@ -116,7 +117,7 @@ module ysd_soc #(
     ysd_intc intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
     wire [1:0] sd_dbg;
-    ysd_sd #(.SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+    ysd_sd #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};

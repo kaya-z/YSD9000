@@ -341,7 +341,7 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
     # the SD card as /dev/hd1 (mounted on /mnt by init): read only on the YSD8003, read/write on the YSD8003A (docs/FUZIX.md)
     printf 'cat /mnt/doc/README\recho x > /mnt/f.txt\rreboot\r' > $B/t5.txt
     out=$(fz $B/t5.txt)
-    echo "$out" | grep -q "hd1: SD card, 2048K from sector 2048, read only" && echo "$out" | grep -q "init: /mnt is the SD card (read only)" && echo "$out" | grep -q "file system of the SD card" && echo "$out" | grep -q "cannot create" && ok "fuzix: /dev/hd1 on the YSD8003: the SD file system mounts read only, files can be read, not created" || bad "fuzix: sd read only" "$out"
+    echo "$out" | grep -q "hd1: SD card, 2M from sector 2048, read only" && echo "$out" | grep -q "init: /mnt is the SD card (read only)" && echo "$out" | grep -q "file system of the SD card" && echo "$out" | grep -q "cannot create" && ok "fuzix: /dev/hd1 on the YSD8003: the SD file system mounts read only, files can be read, not created" || bad "fuzix: sd read only" "$out"
     printf 'echo AAAA > /f1\recho BBBB > /f2\rmkdir /d\rcp /etc/motd /d/m\rcat /f1 /f2\rcat /d/m\rreboot\r' > $B/t6.txt
     out=$(fz $B/t6.txt)
     echo "$out" | grep -q "# AAAA" && echo "$out" | grep -q "^BBBB" && echo "$out" | grep -q "# Welcome to FUZIX" && ! echo "$out" | grep -q "cannot\|bad disk inode\|corrupt" && ok "fuzix: several files, a directory and a copy on the RAM disk (kernel bss stays below C000)" || bad "fuzix: file creation" "$out"
