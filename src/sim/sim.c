@@ -613,6 +613,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         switch (pa - SIMCTL_BASE) {
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
         case 2: fputc(v, stderr); break;   /* debug console (stderr) */
+        case 4: break;                     /* A4: the boot loader has started the OS (the LED of the FPGA board); no effect here */
         }
         return;
     }

@@ -31,7 +31,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     output wire       sd_mosi,
     input  wire       sd_miso,
     input  wire       wp,             // the card is write protected (SD_ID bit1)
-    output wire [1:0] dbg              // {init_ok, busy}
+    output wire [2:0] dbg              // {init failed, init_ok, busy}
 );
     // ---- SPI byte engine (mode 0) ----
     reg        sp_start;
@@ -55,7 +55,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     wire [7:0] stat = {5'b0, stat_bits[1], stat_bits[0], 1'b0};
     wire       stat_idle = (stat[2:1] != 2'b00);
     assign ready = !(rd && a == 5'h02 && exec_active && !stat_idle);
-    assign dbg = {init_ok, in_flight | init_active};
+    assign dbg = {!init_active && !init_ok, init_ok, in_flight | init_active};
 
     // buffer port (CPU side)
     wire xfer_wr    = WRITE_EN && (in_flight || exec_pending || want_exec);       // a transfer (or a pended one): the buffer belongs to the card

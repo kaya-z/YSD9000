@@ -406,7 +406,7 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
     out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
-    echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell" || bad "fpga: SoC boot" "$out"
+    echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"
     if [ -n "$FPGA_LONG" ]; then
         python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin

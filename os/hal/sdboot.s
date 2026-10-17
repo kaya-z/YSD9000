@@ -146,6 +146,8 @@ read_hdr:
         inc   r5
         cmp   r2,r6
         jne   4b
+        mov   r7,#0xA4                  ; tell the hardware that the OS is started (YSD8F00 FFF04: the LED "OS run" of the FPGA board)
+        stb   r7,[0xFF04]
         mov   r0,#1
         mov   r1,[HDR+16]
         mov   r2,[V_KFR]

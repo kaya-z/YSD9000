@@ -73,7 +73,7 @@ UART の送信に追従して 80 × 25 の文字を HDMI(DVI)に出す。レジ�
 CPU へは IRQ1(ベクタ 33)。タイマは直接 IRQ0(ベクタ 32)。
 
 ## YSD8F00 デバッグ・終了ポート(オプション周辺)
-FFF00(バイト書込み): 終了コード(`done_o`)。FFF02(バイト書込み): デバッグ文字(`dbg_valid_o`/`dbg_data_o`)。シミュレータでは終了とstderr出力。FPGA では LED/GPIO とデバッグ UART に接続できる(仕様は `ISA.md` §8)。
+FFF04(バイト書込み): `A4` = ブートローダが OS に制御を渡した(FPGA ボードの LED4 が点く。終了ポートへの書込みとリセットで消える。シミュレータでは何もしない)。FFF00(バイト書込み): 終了コード(`done_o`)。FFF02(バイト書込み): デバッグ文字(`dbg_valid_o`/`dbg_data_o`)。シミュレータでは終了とstderr出力。FPGA では LED/GPIO とデバッグ UART に接続できる(仕様は `ISA.md` §8)。
 
 ## 仕様との適合確認(2026-10-17)
 実装した周辺(YSD8001〜YSD8004。YSD8003A の書込み部分は `docs/YSD8003A.md` で別)が、仕様書(`ref/ysd8001_uart_design_v1_4_1.md`、`ref/ysd8003_storage_design_v0_3.md`、`ref/ysd8004_intc_design_v1_2.md`、タイマーは `ref/ysd8800_ysd8002_v0_4.sv` のヘッダの仕様)どおりかを調べた。

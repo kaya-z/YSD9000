@@ -47,7 +47,8 @@ module ysd_soc #(
     output wire        halted,
     output wire        done,           // the exit port was written
     output wire [7:0]  exit_code,
-    output wire [3:0]  dbg_state,      // {sd init ok, sd busy, irq1, irq0}
+    output wire [4:0]  dbg_state,      // {sd init failed, sd init ok, sd busy, irq1, irq0}
+    output reg         os_run,         // the boot loader has started the OS (it wrote A4 to FFF04); cleared by the reset and by the exit port (LED4)
     output wire [15:0] dbg_pc,
     output wire        dbg_boundary
 );
@@ -127,7 +128,7 @@ module ysd_soc #(
         .wdata(d_wd), .rdata(t_rd), .cyc(cyc), .irq_req(t_irq), .irq_ack(irq0_ack));
     ysd8004 intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
-    wire [1:0] sd_dbg;
+    wire [2:0] sd_dbg;
     ysd8003 #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
@@ -160,7 +161,7 @@ module ysd_soc #(
     always @(posedge clk) begin
         b_ack <= 1'b0; b_err <= 1'b0; dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0;
         if (!rst_n) begin
-            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; x_code <= 8'd0; b_rdata <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
+            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
             a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
         end else case (bst)
             B_IDLE: if (b_req && !x_exit && !(is_ram && ram_ack)) begin
@@ -199,6 +200,8 @@ module ysd_soc #(
                     if (we_r && sel_sim) begin
                         if (d_a[3:0] == 4'd0) begin x_exit <= 1'b1; x_code <= d_wd; end
                         if (d_a[3:0] == 4'd2) begin dbg_wr <= 1'b1; dbg_data <= d_wd; end
+                        if (d_a[3:0] == 4'd4 && d_wd == 8'hA4) os_run <= 1'b1;               // the loader hands over to the OS
+                        if (d_a[3:0] == 4'd0) os_run <= 1'b0;                                 // exit
                     end
                     if (!by_r && !hi_byte) begin                           // word access: now the odd byte
                         lo_r <= d_rdata; hi_byte <= 1'b1; d_a <= d_a + 12'd1; d_wd <= wd_r[15:8]; bst <= B_IO_S;

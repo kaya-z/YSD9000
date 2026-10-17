@@ -7,7 +7,7 @@
 // ============================================================
 // Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 67.5 MHz (PSRAM) and 33.75 MHz (CPU, SoC).  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
 // console = USB serial (115200 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
-//   0 alive (blinks)  1 CPU running  2 SD card initialised  3 SD busy / init  4 timer IRQ seen  5 stopped (exit port, HALT or double fault)
+//   0 alive (blinks)  1 CPU running  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
 `include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
@@ -78,19 +78,19 @@ module tn9k_top (
 
     wire       halted, done;
     wire [7:0] exit_code;
-    wire [3:0] dbg;
+    wire [4:0] dbg;
+    wire       os_run;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
-        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
         .dbg_pc(), .dbg_boundary());
 
     reg [24:0] hb;
-    reg        irq_seen;
     always @(posedge clk) begin
         hb <= hb + 25'd1;
-        if (!rst_n) irq_seen <= 1'b0; else if (dbg[0]) irq_seen <= 1'b1;
     end
-    assign led = ~{halted | done, irq_seen, dbg[2], dbg[3], rst_n & ~halted & ~done, hb[24]};
+    // as on the sbc09 board: LED2 = the card is ready (steady) / failed (blinking), LED4 = the OS has been started (it goes out at the exit / shutdown)
+    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[22] : dbg[3], rst_n & ~halted & ~done, hb[24]};
 endmodule

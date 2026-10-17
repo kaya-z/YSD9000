@@ -216,6 +216,6 @@ int main(int argc, char **argv)
         }
     }
     fflush(stdout);
-    if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u, %llu block writes\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code, (unsigned long long)sd.writes);
+    if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u, %llu block writes, os_run %d, sd_fail %d, sd_ok %d\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code, (unsigned long long)sd.writes, (int)t->os_run, (int)((t->dbg_state >> 4) & 1), (int)((t->dbg_state >> 3) & 1));
     return t->done ? t->exit_code : 0;
 }
