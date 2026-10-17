@@ -132,7 +132,7 @@ include version.fs                 \ generated from src/common/version.h: : .ver
 \ ---- boot -----------------------------------------------------------------------------------------
 : make-idle ( -- )
     new-tcb >r
-    $F0 idle-addr 12 rshift +  PE_RX or  idle-addr 12 rshift  r@ umap-entry!
+    kbase_ppn @ idle-addr 12 rshift +  PE_RX or  idle-addr 12 rshift  r@ umap-entry!   \ the idle task runs the kernel image (RAM frames in DOS mode, the boot ROM in ROMFS mode)
     P_IDLE r@ >prio !
     idle-addr 0 r@ init-frame
     r@ enq  r> drop ;

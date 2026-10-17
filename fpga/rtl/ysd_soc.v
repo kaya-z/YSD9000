@@ -6,13 +6,15 @@
 //   0.1.0  2026-10-12  Initial release.
 // ============================================================
 // The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
-// YSD8003 SD controller, YSD8004 interrupt controller and the YSD8F00 exit / debug port.
+// YSD8003 SD controller, YSD8004 interrupt controller, YSD8005 HDMI text display and the YSD8F00 exit / debug port.
 //   00000-7FFFF RAM   F0000-F7FFF boot ROM (read only)   F8000-FBFFF boot RAM   FFC80.. I/O   anything else: bus error
 // (the program ROM at 80000-EFFFF of the reference machine is not present: DOS mode only)
 module ysd_soc #(
     parameter ROM_FILE   = "bootrom.mem",
     parameter [15:0] BAUD_RST = 16'd585,
     parameter [31:0] PERIOD_RST = 32'd675000,
+    parameter        FONT_FILE   = "ysd8005_font.hex",
+    parameter        ROM_FOLD    = 1'b1,      // 1: the boot ROM is 8 KB (pages 0 and 7 of the 32 KB: the reset vector and the loader) -- the board has no BSRAM to spare; 0: all 32 KB
     parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
     parameter [7:0]  SD_FAST_DIV = 8'd2
@@ -34,6 +36,13 @@ module ysd_soc #(
     output wire        sd_clk,
     output wire        sd_mosi,
     input  wire        sd_miso,
+    // YSD8005 HDMI text display: the pixel clock domain and the TMDS symbols (serialised in the top module)
+    input  wire        clk_pix,
+    input  wire        rst_pix,
+    input  wire        pix_locked,
+    output wire [9:0]  tmds_b,
+    output wire [9:0]  tmds_g,
+    output wire [9:0]  tmds_r,
     // status
     output wire        halted,
     output wire        done,           // the exit port was written
@@ -64,7 +73,7 @@ module ysd_soc #(
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
 
     // ---------------------------------------------------------------- block RAMs
-    reg [15:0] rom [0:16383];
+    reg [15:0] rom [0:(ROM_FOLD ? 4095 : 16383)];
     reg [8*200-1:0] rom_name;
     initial begin
 `ifdef VERILATOR
@@ -80,7 +89,7 @@ module ysd_soc #(
     reg        bram_we_lo, bram_we_hi;
     reg [7:0]  bram_d_lo, bram_d_hi;
     always @(posedge clk) begin
-        rom_q <= rom[a_r[13:0]];
+        rom_q <= ROM_FOLD ? rom[{a_r[13:11] == 3'b111, a_r[10:0]}] : rom[a_r[13:0]];
         if (bram_we_lo) bram_lo[a_r[12:0]] <= bram_d_lo;
         if (bram_we_hi) bram_hi[a_r[12:0]] <= bram_d_hi;
         bram_q_lo <= bram_lo[a_r[12:0]];
@@ -91,12 +100,13 @@ module ysd_soc #(
     reg         d_rd, d_wr;
     reg  [11:0] d_a;                       // low 12 bits of the physical byte address
     reg  [7:0]  d_wd;
-    wire [7:0]  u_rd, t_rd, s_rd, c_rd;
+    wire [7:0]  u_rd, t_rd, s_rd, c_rd, h_rd;
     reg  [7:0]  d_rdata;
     reg         d_err;
     wire        sel_uart = (d_a >= 12'hC80 && d_a <= 12'hC87);
     wire        sel_tmr  = (d_a >= 12'hC90 && d_a <= 12'hC9F);
     wire        sel_sd   = (d_a >= 12'hCA0 && d_a <= 12'hCB1);
+    wire        sel_hdmi = (d_a >= 12'hCC0 && d_a <= 12'hCC7);
     wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
     wire        sel_sim  = (d_a[11:4] == 8'hF0);
     wire        sd_ready;
@@ -105,12 +115,13 @@ module ysd_soc #(
     reg         dbg_wr;
     reg  [7:0]  dbg_data;
     wire        sd_pulse;
-    wire        rx_level, tx_ready;
+    wire        rx_level, tx_ready, hdmi_hold, tx_stb;
+    wire [7:0]  tx_byte;
     assign done = x_exit;
     assign exit_code = x_code;
 
     ysd8001 #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
-        .wdata(d_wd), .rdata(u_rd), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready),
+        .wdata(d_wd), .rdata(u_rd), .tx_hold(hdmi_hold), .tx_stb(tx_stb), .tx_byte(tx_byte), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready),
         .txd(uart_txd), .rxd(uart_rxd));
     ysd8002 #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
         .wdata(d_wd), .rdata(t_rd), .cyc(cyc), .irq_req(t_irq), .irq_ack(irq0_ack));
@@ -120,6 +131,9 @@ module ysd_soc #(
     ysd8003 #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
+    ysd8005 #(.FONT_FILE(FONT_FILE)) hdmi (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
+        .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
+        .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
     always @* begin
@@ -128,6 +142,7 @@ module ysd_soc #(
         else if (sel_tmr) d_rdata = t_rd;
         else if (sel_sd) d_rdata = s_rd;
         else if (sel_intc) d_rdata = c_rd;
+        else if (sel_hdmi) d_rdata = h_rd;
         else if (sel_sim) d_rdata = 8'd0;
         else begin d_rdata = 8'd0; d_err = 1'b1; end
     end

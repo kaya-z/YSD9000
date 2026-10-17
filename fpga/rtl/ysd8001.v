@@ -1,9 +1,11 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8001.v
-// Version : 0.1.0
+// Version : 0.2.0
 // Date    : 2026-10-12
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.1.1  2026-10-17  the receiver latches UART_BAUD at the start bit (design doc 3.4)
+//   0.2.0  2026-10-17  tx_hold / tx_stb / tx_byte: the YSD8005 screen shows what is transmitted and holds the transmitter while it is busy
 // ============================================================
 // YSD8001 UART with 16-stage RX/TX FIFOs (ref/ysd8001_uart_design_v1_4_1.md section 15; behaviour of src/sim/sim.c).
 //   +0 TX (W)  +2 RX (R)  +4 STAT (R: bit0 TX_READY = TX FIFO not full, bit1 RX_READY = RX FIFO not empty;
@@ -16,6 +18,9 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     input  wire [2:0] a,
     input  wire [7:0] wdata,
     output reg  [7:0] rdata,
+    input  wire       tx_hold,          // do not start the next character (the YSD8005 screen is busy)
+    output wire       tx_stb,           // a character starts to be transmitted (copied to the YSD8005 screen) ...
+    output wire [7:0] tx_byte,          // ... this one
     input  wire       dbg_wr,           // a character written to the debug port goes out through the TX FIFO
     input  wire [7:0] dbg_data,
     output wire       rx_level,
@@ -39,7 +44,9 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     wire       tx_busy = (tx_bits != 4'd0);
     wire       tx_push = (wr && a == 3'd0) || dbg_wr;
     wire [7:0] tx_pdat = dbg_wr ? dbg_data : wdata;
-    wire       tx_pop  = !tx_busy && (tx_n != 5'd0);
+    wire       tx_pop  = !tx_busy && (tx_n != 5'd0) && !tx_hold;
+    assign     tx_stb  = tx_pop;
+    assign     tx_byte = txf[tx_rd];
     always @(posedge clk) begin
         if (!rst_n) begin
             tx_n <= 5'd0; tx_wr <= 4'd0; tx_rd <= 4'd0; tx_bits <= 4'd0; txd <= 1'b1; tx_cnt <= 16'd0; tx_div <= 16'd0;
@@ -65,6 +72,7 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     reg        rx_s0, rx_s1;
     reg [3:0]  rb_n;                    // bits received (0 = idle)
     reg [15:0] rb_cnt;
+    reg [15:0] rx_div;                  // UART_BAUD latched at the start bit: a change of UART_BAUD takes effect at the next byte (design doc 3.4)
     reg [7:0]  rb_sh;
     wire       rx_push_ok = (rx_n != 5'd16);
     reg        rx_push;
@@ -77,10 +85,10 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
             rb_n <= 4'd0; rb_cnt <= 16'd0; rx_n <= 5'd0; rx_wr <= 4'd0; rx_rd <= 4'd0; rx_last <= 8'd0; rx_s0 <= 1'b1; rx_s1 <= 1'b1;
         end else begin
             if (rb_n == 4'd0) begin
-                if (!rx_s1) begin rb_n <= 4'd1; rb_cnt <= {1'b0, baud[15:1]}; end         // start edge: sample the middle of the start bit
+                if (!rx_s1) begin rb_n <= 4'd1; rb_cnt <= {1'b0, baud[15:1]}; rx_div <= baud; end         // start edge: sample the middle of the start bit
             end else if (rb_cnt != 16'd0) rb_cnt <= rb_cnt - 16'd1;
             else begin
-                rb_cnt <= baud;
+                rb_cnt <= rx_div;
                 if (rb_n == 4'd1) begin
                     if (rx_s1) rb_n <= 4'd0;                                             // false start
                     else rb_n <= 4'd2;

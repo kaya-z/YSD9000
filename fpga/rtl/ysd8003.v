@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8003.v
-// Version : 0.2.0
+// Version : 0.2.1
 // Date    : 2026-10-17
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.2.1  2026-10-17  time-outs in clocks (INIT_TMO 2 s, EXEC_TMO 0.5 s, programming wait 250 ms; parameter CLK_HZ) instead of counts of bytes and tries
 //   0.2.0  2026-10-17  YSD8003A: block write (WRITE_SETUP + EXEC = CMD24), SD_ERRCODE (+1), SD_ID (+D); WRITE_EN = 0 gives the YSD8003.
 // ============================================================
 // YSD8003A storage controller (docs/YSD8003A.md, ref/ysd8003_storage_design_v0_3.md, behaviour of src/sim/sim.c -sd 8003a): an SD card in SPI mode.
@@ -12,6 +13,7 @@
 // After the reset the card is initialised by itself (CMD0, CMD8, ACMD41); an EXEC during that is pended.  EXEC reads one
 // 512-byte block (CMD17) into the sector buffer; after WRITE_SETUP (used up by that EXEC) it writes the sector buffer to one block (CMD24).  `ready` is low while a STAT read must wait for a pended EXEC.
 module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
+                parameter [31:0] CLK_HZ = 32'd33750000,   // the clock of this module (the time-outs are in clocks: design doc 4.7)
                 parameter        WRITE_EN = 1'b1,         // 1: YSD8003A (block write), 0: YSD8003
                 parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
                 parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)
@@ -126,7 +128,11 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                M_WRITE = 5'd16, M_WRITER = 5'd17, M_WGAP = 5'd18, M_WTOK = 5'd19, M_WDATA = 5'd20, M_WCRC = 5'd21,
                M_WRESP = 5'd22, M_WBUSY = 5'd23;
     reg [4:0]  ms;
-    reg [23:0] tmo;
+    reg [23:0] tmo;                              // the power-up wait
+    reg [31:0] wd;                               // watchdog of the phase (init, a transfer, the programming wait of a write)
+    localparam [31:0] INIT_LIM = {CLK_HZ[30:0], 1'b0};      // INIT_TMO  2 s   (the ACMD41_TMO of 1.5 s is covered by it)
+    localparam [31:0] EXEC_LIM = {1'b0, CLK_HZ[31:1]};      // EXEC_TMO  0.5 s (a block read, and the transfer part of a write)
+    localparam [31:0] WR_LIM   = {2'b0, CLK_HZ[31:2]};      // the card's programming time of a write: 250 ms
     reg [15:0] tries;
     reg [9:0]  nb;
     reg        wait_byte;
@@ -146,7 +152,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             wr_pend <= 1'b0; op_write <= 1'b0; errcode <= 4'd0;
             cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
             init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
-            ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
+            ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; wd <= 32'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
             nb <= 10'd0; c_r7 <= 1'b0; c_keep <= 1'b0;
         end else begin
             // ---- register interface ----
@@ -174,6 +180,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 default: ;
             endcase
             // ---- sequencing ----
+            wd <= wd + 32'd1;                          // (a clear of wd below wins)
             case (ms)
             M_POR: begin tmo <= tmo + 24'd1; if (tmo[16]) begin tmo <= 24'd0; nb <= 10'd0; ms <= M_CLKS; end end
             M_CLKS: if (cst == C_IDLE && sp_free && !wait_byte) begin               // 10 bytes of clocks with CS high
@@ -197,7 +204,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 if (c_r1 == 8'h00) begin
                     init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV; ms <= M_IDLE;
                     if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
-                end else if (c_r1 == 8'h01 && tries != 16'd30000) begin tries <= tries + 16'd1; ms <= M_APP; end
+                end else if (c_r1 == 8'h01) begin ms <= M_APP; end                       // until INIT_TMO
                 else begin ms <= M_IDLE; fail_init(); end
             end
             M_IDLE: if (want_exec) begin
@@ -205,19 +212,18 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 op_write <= wr_pend && WRITE_EN; wr_pend <= 1'b0;                             // WRITE_SETUP is used up by this EXEC
                 if (!init_ok) begin stat_bits <= 2'b01; errcode <= 4'd1; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
                 else if (WRITE_EN && wr_pend && wp) begin stat_bits <= 2'b01; errcode <= 4'd8; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
-                else begin in_flight <= 1'b1; ms <= (wr_pend && WRITE_EN) ? M_WRITE : M_READ; end
+                else begin in_flight <= 1'b1; wd <= 32'd0; ms <= (wr_pend && WRITE_EN) ? M_WRITE : M_READ; end
             end
             M_READ: begin blk <= 1'b1; c_num <= 6'd17; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_READR; end
             M_READR: if (c_done) begin
                 if (c_r1 != 8'h00) begin finish_exec(1'b0, 4'd3); ms <= M_IDLE; end
-                else begin nb <= 10'd0; tmo <= 24'd0; wait_byte <= 1'b0; ms <= M_TOKEN; end
+                else begin nb <= 10'd0; wait_byte <= 1'b0; ms <= M_TOKEN; end
             end
             M_TOKEN: if (sp_free && !m_start) begin
                 if (wait_byte) begin
                     wait_byte <= 1'b0;
                     if (sp_rx == 8'hFE) begin nb <= 10'd0; ms <= M_DATA; end
-                    else if (tmo[18]) begin finish_exec(1'b0, 4'd4); ms <= M_IDLE; end
-                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; tmo <= tmo + 24'd1; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
             end
             M_DATA: if (sp_free && !m_start) begin
                 if (wait_byte) begin
@@ -262,7 +268,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             M_WRESP: if (sp_free && !m_start) begin
                 if (wait_byte) begin
                     wait_byte <= 1'b0;
-                    if (sp_rx[4:0] == 5'h05) begin tmo <= 24'd0; ms <= M_WBUSY; end                     // accepted
+                    if (sp_rx[4:0] == 5'h05) begin wd <= 32'd0; ms <= M_WBUSY; end                      // accepted
                     else begin finish_exec(1'b0, (sp_rx[4:0] == 5'h0B) ? 4'd5 : 4'd6); ms <= M_IDLE; end   // CRC error / write error / anything else
                 end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
             end
@@ -270,11 +276,15 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 if (wait_byte) begin
                     wait_byte <= 1'b0;
                     if (sp_rx == 8'hFF) begin finish_exec(1'b1, 4'd0); ms <= M_IDLE; end
-                    else if (tmo[19]) begin finish_exec(1'b0, 4'd7); ms <= M_IDLE; end                   // 2^19 bytes: more than 250 ms at the fast SCK
-                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; tmo <= tmo + 24'd1; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
             end
             default: ms <= M_IDLE;
             endcase
+            // ---- time-outs (design doc 4.7): they end the phase with an error so that the CPU never waits for ever
+            if (init_active && wd >= INIT_LIM) begin fail_init(); ms <= M_IDLE; end
+            else if (in_flight && (ms == M_WBUSY ? wd >= WR_LIM : wd >= EXEC_LIM)) begin
+                finish_exec(1'b0, (ms == M_WBUSY) ? 4'd7 : (ms >= M_WRITE) ? 4'd6 : 4'd4); ms <= M_IDLE;
+            end
         end
     end
     task fail_init;

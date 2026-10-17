@@ -91,6 +91,175 @@ static struct {
     uint16_t sw_runs, cyc_hi_lat, score_hi_lat;
 } tmr = { 1, 1, 1, 0, 0, 40000, 40000, 0, 0, 0, 0, 0 };
 
+/* YSD8005 HDMI text display (docs/YSD8005.md): an 80x25 terminal for the bytes that the UART transmits (MIRROR) or that are written to DATA.
+ * The picture itself (640x480 DVI) is not simulated; the screen contents are (-screen FILE writes them at exit).  The terminal is the
+ * one of fpga/rtl/ysd8005_term.v: CR LF BS TAB FF, ESC [ A B C D H f J K L M r m s u, ESC 7 8 D E M c, 16 colours.  Registers (8 bit):
+ *   +0 DATA (W)  +2 STATUS (R: bit0 BUSY, bit1 LOCKED)  +4 CTRL (R/W: bit0 MIRROR, bit1 ENABLE; reset 03)  +6 COLS (R)  +7 ROWS (R) */
+#define HDMI_BASE 0xFFCC0
+#define H_COLS 80
+#define H_ROWS 25
+static struct {
+    uint8_t ch[H_ROWS * H_COLS], at[H_ROWS * H_COLS];
+    int row, col, wrap, top, bot, fg, bg, bold, rev, srow, scol, ps, pi, priv;
+    uint8_t pr[4], cmd, ctrl;
+} hd;
+static const char *screen_file;
+
+static uint8_t hd_attr(void)
+{
+    int fge = (hd.bold && !(hd.fg & 8)) ? (hd.fg & 7) | 8 : hd.fg;
+    return hd.rev ? (uint8_t)((fge << 4) | hd.bg) : (uint8_t)((hd.bg << 4) | fge);
+}
+static void hd_fill(int fa, int fn, uint8_t at)
+{
+    while (fn-- > 0 && fa < H_ROWS * H_COLS) { hd.ch[fa] = 0x20; hd.at[fa] = at; fa++; }
+}
+static void hd_scroll(int r0, int r1, int up)           /* up: rows r0+1..r1 -> r0..r1-1, row r1 cleared;  else rows r0..r1-1 -> r0+1..r1, row r0 cleared */
+{
+    uint8_t at = hd_attr();
+    int n = (r1 - r0) * H_COLS;
+    if (up) {
+        memmove(&hd.ch[r0 * H_COLS], &hd.ch[(r0 + 1) * H_COLS], n); memmove(&hd.at[r0 * H_COLS], &hd.at[(r0 + 1) * H_COLS], n);
+        hd_fill(r1 * H_COLS, H_COLS, at);
+    } else {
+        memmove(&hd.ch[(r0 + 1) * H_COLS], &hd.ch[r0 * H_COLS], n); memmove(&hd.at[(r0 + 1) * H_COLS], &hd.at[r0 * H_COLS], n);
+        hd_fill(r0 * H_COLS, H_COLS, at);
+    }
+}
+static void hd_lf(void)
+{
+    hd.wrap = 0;
+    if (hd.row == hd.bot) hd_scroll(hd.top, hd.bot, 1);
+    else if (hd.row != H_ROWS - 1) hd.row++;
+}
+static void hd_reset_screen(uint8_t at) { hd_fill(0, H_ROWS * H_COLS, at); }
+static void hd_init(void)
+{
+    memset(&hd, 0, sizeof hd);
+    hd.ctrl = 3; hd.bot = H_ROWS - 1; hd.fg = 7;
+    hd_reset_screen(0x07);
+}
+static void hd_csi(void)
+{
+    int n1 = hd.pr[0] ? hd.pr[0] : 1, i;
+    uint8_t at = hd_attr();
+    int ca = hd.row * H_COLS + hd.col;
+    if (hd.priv) return;
+    switch (hd.cmd) {
+    case 'A': hd.row = (hd.row >= n1 && n1 < 32) ? hd.row - n1 : 0; hd.wrap = 0; break;
+    case 'B': hd.row = (n1 < 32 && hd.row + n1 < H_ROWS) ? hd.row + n1 : H_ROWS - 1; hd.wrap = 0; break;
+    case 'C': hd.col = (n1 < 128 && hd.col + n1 < H_COLS) ? hd.col + n1 : H_COLS - 1; hd.wrap = 0; break;
+    case 'D': hd.col = (hd.col >= n1 && n1 < 128) ? hd.col - n1 : 0; hd.wrap = 0; break;
+    case 'H': case 'f':
+        hd.row = hd.pr[0] == 0 ? 0 : (hd.pr[0] > H_ROWS ? H_ROWS - 1 : hd.pr[0] - 1);
+        hd.col = hd.pr[1] == 0 ? 0 : (hd.pr[1] > H_COLS ? H_COLS - 1 : hd.pr[1] - 1);
+        hd.wrap = 0; break;
+    case 'J':
+        if (hd.pr[0] == 0) hd_fill(ca, H_ROWS * H_COLS - ca, at);
+        else if (hd.pr[0] == 1) hd_fill(0, ca + 1, at);
+        else hd_fill(0, H_ROWS * H_COLS, at);
+        break;
+    case 'K':
+        if (hd.pr[0] == 0) hd_fill(ca, H_COLS - hd.col, at);
+        else if (hd.pr[0] == 1) hd_fill(hd.row * H_COLS, hd.col + 1, at);
+        else hd_fill(hd.row * H_COLS, H_COLS, at);
+        break;
+    case 'L': case 'M':
+        if (hd.row >= hd.top && hd.row <= hd.bot) {
+            int rep = (n1 > hd.bot - hd.row + 1) ? hd.bot - hd.row + 1 : n1;
+            while (rep-- > 0) hd_scroll(hd.row, hd.bot, hd.cmd == 'M');
+            hd.col = 0; hd.wrap = 0;
+        }
+        break;
+    case 'm':
+        for (i = 0; i <= hd.pi; i++) {
+            int g = hd.pr[i];
+            if (g == 0) { hd.fg = 7; hd.bg = 0; hd.bold = 0; hd.rev = 0; }
+            else if (g == 1) hd.bold = 1;
+            else if (g == 22) hd.bold = 0;
+            else if (g == 7) hd.rev = 1;
+            else if (g == 27) hd.rev = 0;
+            else if (g >= 30 && g <= 37) hd.fg = g - 30;
+            else if (g == 39) hd.fg = 7;
+            else if (g >= 40 && g <= 47) hd.bg = g - 40;
+            else if (g == 49) hd.bg = 0;
+            else if (g >= 90 && g <= 97) { hd.fg = g - 90; hd.bold = 1; }
+        }
+        break;
+    case 'r': {
+        int a = hd.pr[0], b = hd.pr[1];
+        if (a == 0 && b == 0) { hd.top = 0; hd.bot = H_ROWS - 1; }
+        else if ((a == 0 ? 1 : a) < (b == 0 ? H_ROWS : b) && (b == 0 ? H_ROWS : b) <= H_ROWS) { hd.top = a == 0 ? 0 : a - 1; hd.bot = b == 0 ? H_ROWS - 1 : b - 1; }
+        hd.row = 0; hd.col = 0; hd.wrap = 0;
+        break;
+    }
+    case 's': hd.srow = hd.row; hd.scol = hd.col; break;
+    case 'u': hd.row = hd.srow; hd.col = hd.scol; hd.wrap = 0; break;
+    default: break;
+    }
+}
+static void hd_put(uint8_t b)
+{
+    uint8_t at;
+    switch (hd.ps) {
+    case 1:                                                  /* after ESC */
+        hd.ps = 0;
+        switch (b) {
+        case '[': hd.ps = 2; memset(hd.pr, 0, 4); hd.pi = 0; hd.priv = 0; break;
+        case '7': hd.srow = hd.row; hd.scol = hd.col; break;
+        case '8': hd.row = hd.srow; hd.col = hd.scol; hd.wrap = 0; break;
+        case 'D': hd_lf(); break;
+        case 'E': hd.col = 0; hd.wrap = 0; hd_lf(); break;
+        case 'M':
+            hd.wrap = 0;
+            if (hd.row == hd.top) hd_scroll(hd.top, hd.bot, 0);
+            else if (hd.row != 0) hd.row--;
+            break;
+        case 'c':
+            hd.row = 0; hd.col = 0; hd.wrap = 0; hd.top = 0; hd.bot = H_ROWS - 1; hd.fg = 7; hd.bg = 0; hd.bold = 0; hd.rev = 0;
+            hd_reset_screen(0x07); break;
+        case '%': hd.ps = 3; break;
+        case 0x1b: hd.ps = 1; break;
+        default: break;
+        }
+        return;
+    case 2:                                                  /* inside ESC [ */
+        if (b >= '0' && b <= '9') { int v = hd.pr[hd.pi] * 10 + (b & 15); hd.pr[hd.pi] = v > 255 ? 255 : v; }
+        else if (b == ';') { if (hd.pi != 3) hd.pi++; }
+        else if (b == '?' || b == '<' || b == '=' || b == '>') hd.priv = 1;
+        else if (b >= 0x40 && b <= 0x7e) { hd.ps = 0; hd.cmd = b; hd_csi(); }
+        else if (b == 0x1b) hd.ps = 1;
+        else if (b == 0x18 || b == 0x1a) hd.ps = 0;
+        return;
+    case 3: hd.ps = 0; return;                               /* after ESC %: the next byte is taken */
+    default: break;
+    }
+    if (b == 0x1b) hd.ps = 1;
+    else if (b == 0x0a || b == 0x0b) hd_lf();
+    else if (b == 0x0d) { hd.col = 0; hd.wrap = 0; }
+    else if (b == 0x08) { if (hd.col) hd.col--; hd.wrap = 0; }
+    else if (b == 0x09) { hd.col = ((hd.col >> 3) == ((H_COLS - 1) >> 3)) ? H_COLS - 1 : ((hd.col >> 3) + 1) << 3; hd.wrap = 0; }
+    else if (b == 0x0c) { hd.row = 0; hd.col = 0; hd.wrap = 0; hd_reset_screen(hd_attr()); }
+    else if (b >= 0x20 && b != 0x7f) {
+        if (hd.wrap) { hd.col = 0; hd.wrap = 0; hd_lf(); }
+        at = hd_attr();
+        hd.ch[hd.row * H_COLS + hd.col] = b; hd.at[hd.row * H_COLS + hd.col] = at;
+        if (hd.col == H_COLS - 1) hd.wrap = 1; else hd.col++;
+    }
+}
+static void hd_dump(void)
+{
+    FILE *f;
+    int r, c;
+    if (!screen_file) return;
+    f = fopen(screen_file, "w");
+    if (!f) { fprintf(stderr, "ysd-sim: cannot write %s\n", screen_file); return; }
+    for (r = 0; r < H_ROWS; r++) { for (c = 0; c < H_COLS; c++) fprintf(f, "%02X", hd.ch[r * H_COLS + c]); fputc('\n', f); }
+    for (r = 0; r < H_ROWS; r++) { for (c = 0; c < H_COLS; c++) fprintf(f, "%02X", hd.at[r * H_COLS + c]); fputc('\n', f); }
+    fprintf(f, "cursor %d %d\n", hd.row, hd.col);
+    fclose(f);
+}
+
 /* YSD8004 INTC */
 static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
 
@@ -272,6 +441,7 @@ static void dev_tick(void)
         uint8_t c = uart.txf[uart.tx_rd];
         uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--;
         putchar(c);
+        if (hd.ctrl & 1) hd_put(c);
         if (c == '\n') fflush(stdout);
         uart.tx_busy = 1; uart.tx_done = cycles + 10ull * ((unsigned)uart.baud + 1);
         if (opt_uart_trace) fprintf(stderr, "[uart %llu: TX FIFO -> serializer %02X, %u left]\n", (unsigned long long)cycles, c, uart.tx_n);
@@ -356,6 +526,15 @@ static uint8_t io_read8(uint32_t pa)
         }
     }
     if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) return sd_read8(pa - STOR_BASE);
+    if (pa >= HDMI_BASE && pa < HDMI_BASE + 8) {
+        switch (pa - HDMI_BASE) {
+        case 2: return 2;                                        /* LOCKED; never BUSY (the model takes a byte at once) */
+        case 4: return hd.ctrl;
+        case 6: return H_COLS;
+        case 7: return H_ROWS;
+        default: return 0;
+        }
+    }
     if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
         switch (pa - INTC_BASE) {
         case 0: return intc.stat;
@@ -381,6 +560,7 @@ static void io_write8(uint32_t pa, uint8_t v)
                 break;
             }
             putchar(v);
+            if (hd.ctrl & 1) hd_put(v);
             if (v == '\n') fflush(stdout);
             uart.stat &= ~1; uart.tx_busy = 1; uart.tx_done = cycles + TX_CYCLES;
             break;
@@ -415,6 +595,13 @@ static void io_write8(uint32_t pa, uint8_t v)
         return;
     }
     if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) { sd_write8(pa - STOR_BASE, v); return; }
+    if (pa >= HDMI_BASE && pa < HDMI_BASE + 8) {
+        switch (pa - HDMI_BASE) {
+        case 0: hd_put(v); break;
+        case 4: hd.ctrl = v & 3; break;
+        }
+        return;
+    }
     if (pa >= INTC_BASE && pa < INTC_BASE + 4) {
         switch (pa - INTC_BASE) {
         case 0: if (opt_uart_trace) fprintf(stderr, "[intc %llu: W2C %02X (stat was %02X)]\n", (unsigned long long)cycles, v, intc.stat); intc.stat &= ~v; break;
@@ -1025,6 +1212,7 @@ static void report(void)
             fprintf(stderr, "\n");
         }
     }
+    hd_dump();
     if (opt_quiet) return;
     double secs = (double)cycles / CPU_HZ;
     fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
@@ -1101,6 +1289,7 @@ static void usage(void)
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
+        "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
         "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
         "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
         "  -sdro       8003a: the card is write protected (writes end in ERROR, SD_ERRCODE 8)\n"
@@ -1144,6 +1333,7 @@ int main(int argc, char **argv)
             else if (!strcmp(m, "8003a")) opt_sd_a = 1;
             else die("-sd expects 8003|8003a");
         }
+        else if (!strcmp(a, "-screen") && i + 1 < argc) screen_file = argv[++i];
         else if (!strcmp(a, "-sdw")) opt_sd_wr = 1;
         else if (!strcmp(a, "-sdro")) opt_sd_ro = 1;
         else if (!strcmp(a, "-sdbad") && i + 1 < argc) {
@@ -1201,6 +1391,7 @@ int main(int argc, char **argv)
     uint16_t last_sym_pc = 0;
     if (opt_maxcycles == 0) opt_maxcycles = ~0ull;
     setvbuf(stdout, NULL, _IOFBF, 4096);
+    hd_init();
     if (setjmp(jb)) {
         /* fault: deliver exception (a fault while entering an exception is fatal) */
         if (in_exc) {
@@ -1224,7 +1415,7 @@ int main(int argc, char **argv)
         dev_tick();
         (void)last_sym_pc;
     }
-    while (opt_tx_fifo && uart.tx_n) { putchar(uart.txf[uart.tx_rd]); uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--; }   /* the testbench waits for the TX FIFO to drain */
+    while (opt_tx_fifo && uart.tx_n) { putchar(uart.txf[uart.tx_rd]); if (hd.ctrl & 1) hd_put(uart.txf[uart.tx_rd]); uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--; }   /* the testbench waits for the TX FIFO to drain */
     fflush(stdout);
     report();
     return exit_code;

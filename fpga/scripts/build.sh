@@ -9,16 +9,23 @@
 # Build the bitstream for the Tang Nano 9K with the Gowin IDE (command line).
 #   fpga/scripts/build.sh [IDE_DIR]
 # The boot ROM image is build/fpga/kernel_fpga.hex (`make build/fpga/kernel_fpga.hex`: the YMK kernel with the UART-boot loader).
-# Result: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs     program it with:  openFPGALoader -b tangnano9k FILE
+# Result: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs  (SD_WRITE_EN=0, read only: build/fpga/tn9k_ro/impl/pnr/ysd9000_tn9k_ro.fs)     program it with:  openFPGALoader -b tangnano9k FILE
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 IDE=${1:-${GOWIN_IDE:-/usr/local/IDE}}
-B=$ROOT/build/fpga/tn9k
+# SD_WRITE_EN=1 (the default): the YSD8003A, it writes to the card -- the normal build, for the flash.
+# SD_WRITE_EN=0: the read-only YSD8003 (build/fpga/tn9k_ro/...): it cannot change the card in the slot.
+SUF=; WEN=1
+if [ "${SD_WRITE_EN:-1}" = 0 ]; then SUF=_ro; WEN=0; fi
+B=$ROOT/build/fpga/tn9k$SUF
 mkdir -p "$B"
-python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga/kernel_fpga.hex" "$B/bootrom.mem"
-cat "$HERE/constraints/tn9k.cst" > "$B/pins.cst"
-cat "$HERE/constraints/tn9k.sdc" > "$B/timing.sdc"
+echo "\`define SD_WRITE_EN 1'b$WEN" > "$B/tn9k_cfg.vh"
+python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga/kernel_fpga.hex" "$B/bootrom.mem" --fold
+# the tool reads only the last file of a kind: the pin constraints and the timing constraints of all parts go into one file each
+cat "$HERE/constraints/tn9k.cst" "$HERE/constraints/ysd8005.cst" > "$B/pins.cst"
+cat "$HERE/constraints/tn9k.sdc" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"
+cp "$HERE/rtl/ysd8005_font.hex" "$B/ysd8005_font.hex"          # read by $readmemh from the working directory
 cat > "$B/build.tcl" <<EOF
 set_device -name GW1NR-9C GW1NR-LV9QN88PC6/I5
 add_file -type verilog $HERE/rtl/tn9k_top.v
@@ -31,12 +38,18 @@ add_file -type verilog $HERE/rtl/ysd8002.v
 add_file -type verilog $HERE/rtl/ysd8004.v
 add_file -type verilog $HERE/rtl/ysd8003.v
 add_file -type verilog $HERE/rtl/ysd8003_spi.v
+add_file -type verilog $HERE/rtl/ysd8005.v
+add_file -type verilog $HERE/rtl/ysd8005_term.v
+add_file -type verilog $HERE/rtl/ysd8005_video.v
+add_file -type verilog $HERE/rtl/ysd8005_tmds.v
+add_file -type verilog $HERE/rtl/ysd8005_phy.v
 add_file -type verilog $HERE/vendor/psram/psram_controller.v
 add_file -type cst $B/pins.cst
 add_file -type sdc $B/timing.sdc
+set_option -include_path "$B"
 set_option -top_module tn9k_top
 set_option -verilog_std sysv2017
-set_option -output_base_name ysd9000_tn9k
+set_option -output_base_name ysd9000_tn9k$SUF
 set_option -use_sspi_as_gpio 1
 set_option -use_mspi_as_gpio 1
 set_option -use_ready_as_gpio 1

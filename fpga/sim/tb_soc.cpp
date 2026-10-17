@@ -98,13 +98,15 @@ int main(int argc, char **argv)
     Verilated::commandArgs(argc, argv);
     uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
-    const char *sdf = NULL, *inf = NULL; bool wr_persist = false; int bad_arg = -1;
+    const char *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-l") && i + 1 < argc) lat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-i") && i + 1 < argc) inf = argv[++i];
         else if (!strcmp(argv[i], "-P") && i + 1 < argc) rx_pace = strtoull(argv[++i], NULL, 0);   // extra clocks between received characters
+        else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames   // write the YSD8005 screen at exit
         else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
         else if (!strcmp(argv[i], "-bad") && i + 1 < argc) bad_arg = atoi(argv[++i]);    // a write to this block gets the data response CRC error
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) rx_delay = strtoull(argv[++i], NULL, 0);
@@ -122,9 +124,14 @@ int main(int argc, char **argv)
     Sd sd;
     sd.persist = wr_persist; sd.path = sdf; sd.bad_lba = bad_arg;
     t->rst_n = 0; t->ram_ack = 0; t->ram_rdata = 0; t->uart_rxd = 1; t->sd_miso = 1;
-    auto tick = [&]() { t->clk = 0; t->eval(); t->clk = 1; t->eval(); };
+    t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1;
+    double pphase = 0;                                  // the pixel clock (25.2 MHz) against the system clock (33.75 MHz): two edges per pixel clock
+    auto pixhalf = [&]() { pphase += 2.0 * 25.2 / 33.75 / 2.0; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } };
+    auto tick = [&]() { t->clk = 0; pixhalf(); t->eval(); t->clk = 1; pixhalf(); t->eval(); };
     for (int i = 0; i < 8; i++) tick();
     t->rst_n = 1;
+    for (int i = 0; i < 16; i++) tick();
+    t->rst_pix = 0;
 
     const unsigned BIT = 60;                            // UART bit time in clocks (BAUD_RST+1 of the simulation build)
     int rwait = -1;
@@ -185,6 +192,28 @@ int main(int argc, char **argv)
         }
         prev_b = b;
         if (dbgsd && (clk % 200000) == 0) { auto *r = t->rootp; fprintf(stderr, "[sd clk %llu ms=%d cst=%d tries=%d init_ok=%d stat=%d]\n", (unsigned long long)clk, (int)r->ysd_soc__DOT__sd__DOT__ms, (int)r->ysd_soc__DOT__sd__DOT__cst, (int)r->ysd_soc__DOT__sd__DOT__tries, (int)r->ysd_soc__DOT__sd__DOT__init_ok, (int)r->ysd_soc__DOT__sd__DOT__stat_bits); }
+    }
+    if (screen_file) {                                  // let the terminal finish what it has queued, then write the YSD8005 screen (the format of ysd-sim -screen)
+        for (int i = 0; i < 600000; i++) tick();
+        auto *r = t->rootp;
+        if (tmds_file) {                                // two frames of the TMDS symbols (blue, green, red: 3 x 16 bit per pixel clock) for tests/periph/hdmi_check.py
+            FILE *g = fopen(tmds_file, "wb");
+            bool pp = t->clk_pix;
+            long n = 0;
+            auto sample = [&]() { if (t->clk_pix && !pp) { uint16_t v[3] = { (uint16_t)t->tmds_b, (uint16_t)t->tmds_g, (uint16_t)t->tmds_r }; fwrite(v, 2, 3, g); n++; } pp = t->clk_pix; };
+            while (g && n < 2 * 800 * 525 + 100) {      // (the pixel clock can rise in either half of a system clock)
+                t->clk = 0; pixhalf(); t->eval(); sample();
+                t->clk = 1; pixhalf(); t->eval(); sample();
+            }
+            if (g) fclose(g);
+        }
+        FILE *f = fopen(screen_file, "w");
+        if (f) {
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)(r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFF)); fputc('\n', f); }
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)((r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] >> 16) & 0xFF)); fputc('\n', f); }
+            fprintf(f, "cursor %d %d\n", (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__row, (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__col);
+            fclose(f);
+        }
     }
     fflush(stdout);
     if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u, %llu block writes\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code, (unsigned long long)sd.writes);

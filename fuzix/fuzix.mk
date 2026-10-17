@@ -130,7 +130,7 @@ $(FZB)/bin/sh: $(FZSHOBJ) $(FZB)/lib/crt0.o $(FZB)/lib/libc.a fuzix/lib/user.ld 
 	$(BIN)/ysd-mkfuzixbin -s 0 -m $(FZB)/app/sh.map -o $@ $(FZB)/app/sh.bin
 
 # ---- root file system (RAM disk image) and the SD card image --------------------------------------------------------------
-FZ_ROOTBIN  = sh sigtest forktest reboot ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname
+FZ_ROOTBIN  = sh sigtest forktest reboot ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname umount fsck-fuzix
 FZROOT_KB  ?= 224
 FZROOT_PPN ?= 0x48
 FZ_TARGETS  = $(addprefix $(FZB)/bin/,init $(FZ_ROOTBIN))

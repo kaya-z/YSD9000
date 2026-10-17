@@ -165,7 +165,10 @@ fallback:
         call  puts
         .ifdef UARTBOOT
         call  uart_try                  ; no OS on the card: wait a few seconds for an image on the UART (FPGA board)
-        .endif
+        mov   r6,#msg_stop              ; the FPGA boot ROM holds the loader only (no kernel, no program ROM)
+        call  puts
+        halt
+        .else
         clr   r0                        ; MMU off (a no-op if it was never turned on)
         mtsr  mmuctl,r0
         mov   r1,#0xF0                  ; kernel in the boot ROM: frames F0-F7
@@ -174,6 +177,7 @@ fallback:
         mov   r4,#0x70
         mov   r5,#__kstart
         jmp   r5
+        .endif
 
 ; ---- sd_read: r0 = LBA low, r1 = LBA high, r2 = destination (advanced by 512).  r0 = 0 ok / 1 error
 sd_read:
@@ -253,7 +257,9 @@ uart_read:
         jne   2b
         clr   r0
         ret
+msg_stop:   .asciz "  no OS on the card and no image on the UART: stopped\n"
 msg_uart:   .asciz "  UART boot : send the image now (A5 + SD card image), 5 s\n"
+        .align 2                        ; (the code behind the strings starts on an even address)
         .endif
 
 ; ---- sumwords: r2 = address, r3 = word count, r4 = accumulator (16-bit sum)

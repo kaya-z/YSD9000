@@ -93,6 +93,9 @@ $(BUILD)/lib/libbare.a: $(LIBBARE_OBJ) $(YAR)
 $(BUILD)/%.o: tests/c/%.c $(YCC) $(YAS) lib/include/*.h
 	@mkdir -p $(BUILD)
 	$(YCC) -c $(OPT) $(CINC) $< -o $@
+$(BUILD)/%.o: tests/periph/%.c tests/periph/pcheck.h $(YCC) $(YAS) lib/include/*.h
+	@mkdir -p $(BUILD)
+	$(YCC) -c $(OPT) $(CINC) $< -o $@
 $(BUILD)/%.o: bench/%.c $(YCC) $(YAS) lib/include/*.h
 	@mkdir -p $(BUILD)
 	$(YCC) -c $(OPT) $(CINC) $< -o $@

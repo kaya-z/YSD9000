@@ -8,17 +8,20 @@ YSD9000_poc を **Sipeed Tang Nano 9K**(Gowin GW1NR-LV9QN88PC6/I5)の上に作�
  27MHz ─PLL─┬─ 67.5MHz ──▶ PSRAM コントローラ ──▶ 内蔵 PSRAM (RAM 512KB)
             ├─ 67.5MHz 90° ▶ PSRAM クロックピン
             └─ 33.75MHz ──▶ ysd_soc ─┬─ ysd9000_cpu  (16bit、MMU、特権/ユーザ、割込み)
-                                     ├─ ブート ROM 32KB (F0000-F7FFF、ブロック RAM)  / ブート RAM 16KB (F8000-FBFFF)
+                                     ├─ ブート ROM 8KB(F0000-F7FFF の窓の、ページ 0 と 7 だけ。ローダだけが入る)  / ブート RAM 16KB (F8000-FBFFF)
                                      ├─ YSD8001 UART (16 段 FIFO)  ── USB シリアル(BL702、115200 8N1)
                                      ├─ YSD8002 タイマ(100 Hz)  YSD8004 割込みコントローラ
                                      ├─ YSD8003A ストレージ(SPI モードの microSD、読出しと 1 ブロック書込み。`WRITE_EN=0` で読出しのみの YSD8003)
+                                     ├─ YSD8005 HDMI テキストディスプレイ(80x25、640x480@60 の DVI) ── HDMI コネクタ
                                      └─ YSD8F00 終了・デバッグポート(終了で CPU が止まる。デバッグ文字は UART へ)
+ 27MHz ─PLL(別)─ 126MHz ─ OSER10 ─ TMDS(25.2MHz の画素クロックで YSD8005 の端末と表示が動く)
 ```
 
 ## 使い方
 ```
 make                 # ツール一式
-make fpga-bit        # ビットストリーム: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (約 1 分。Gowin IDE は /usr/local/IDE)
+make fpga-bit        # ビットストリーム: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (約 5 分。Gowin IDE は /usr/local/IDE)。通常の運用向け: YSD8003A(カードに書く)
+make fpga-bit-ro     # 読出し専用の YSD8003(カードを書き換えない): build/fpga/tn9k_ro/impl/pnr/ysd9000_tn9k_ro.fs
 make fpga-load       # FPGA の SRAM に書く(電源を切ると消える。ボードのフラッシュは書き換えない)
 python3 fpga/scripts/uartboot.py build/disk.img          # YMK を UART 経由で起動(下記)
 python3 fpga/scripts/uartboot.py build/fuzix/fuzix.img   # FUZIX
@@ -49,9 +52,9 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | 範囲 | 実体 |
 |---|---|
 | 00000-7FFFF | PSRAM(RAM 512KB。電源投入時の内容は不定) |
-| F0000-F7FFF | ブロック RAM のブート ROM(`kernel_fpga.hex` から。書込みはバスエラー) |
+| F0000-F7FFF | ブート ROM(`kernel_fpga.hex` のページ 0 = リセットベクタと、ページ 7 = ローダ。8 KB だけ実体がある。ほかのページは 0。書込みはバスエラー。`ROM_FOLD=0` で 32 KB の全部(Verilator の適合試験用)) |
 | F8000-FBFFF | ブロック RAM(ブート RAM) |
-| FFC80-FFC87 / FFC90-FFC9F / FFCA0-FFCB1 / FFCB2-FFCB5 | YSD8001 UART / YSD8002 タイマ / YSD8003 ストレージ / YSD8004 割込み |
+| FFC80-FFC87 / FFC90-FFC9F / FFCA0-FFCB1 / FFCB2-FFCB5 / FFCC0-FFCC7 | YSD8001 UART / YSD8002 タイマ / YSD8003 ストレージ / YSD8004 割込み / YSD8005 HDMI テキストディスプレイ |
 | FFF00-FFF0F | YSD8F00(`FFF00` に書くと終了、`FFF02` はデバッグ文字 → UART) |
 上のほかはバスエラー。I/O の 16 ビットアクセスは、SoC が下位バイト、上位バイトの順の 2 回の 8 ビットアクセスに分ける(シミュレータと同じ)。
 
@@ -73,13 +76,64 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ## 検証
 - **命令トレースの一致**: `fpga/sim/cmp_trace.sh` が C シミュレータ(`ysd-sim -t`)と RTL(Verilator)で同じプログラムを走らせ、命令ごとに PC、R0-R15、NZVC を比べる。`isa_test`(ISA 全体の自己検査。タイマ割込みまで 674 命令)、C のテスト 11 本(`t_ctrl` 39,553 命令、`t_str` 53,116 命令、`t_long` 15,176 命令ほか)が**完全一致**。一致しなくなるのは、UART の送信待ちループやタイマ割込みの到着点がサイクルモデルの違いで変わる場所だけ。
 - **SoC 全体**: Verilator で、SD カードのモデル(SPI)と UART の線を使って YMK を SD から、FUZIX を UART から起動してシェルまで動かした(`fpga/sim/tb_soc.cpp`)。`make test` に入っている。
-- **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は実機では未確認(予備のカードで行う)。
+- **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は下の「SD カードへの書込みの実機試験」で確認した。
 
 ## 制限
 - プログラム ROM が無いので ROMFS モードは使えない。
-- ボードの SD スロットに入っているカードの内容は触っていない(OS が無いと判定して UART 起動に進む)。SD からの起動はシミュレータ(SD カードモデル)で確認した。実機の SD からの起動は、カードにイメージを書いて試す必要がある。
-- ビットストリームはフラッシュに書いていない(`openFPGALoader -f` で書けるはずだが試していない。書くとボードの既存の設計が消える)。
+- 読出し専用のビットストリーム(`make fpga-bit`)は、スロットのカードを書き換えない(ほかの OS のカードが入っていても安全)。SD からの起動は実機でも確認した(下記)。以前の記述: 実機の SD からの起動は、カードにイメージを書いて試す必要がある。
+- ビットストリームのフラッシュへの書込み: `openFPGALoader -b tangnano9k -f build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs`(書くとフラッシュにあった設計は消える)。通常の運用はこれ: **フラッシュに書いて、電源投入で SD カードから OS を起動し、OS がカードに書く**(下記「通常の運用」)。電源を入れるか `openFPGALoader -b tangnano9k -r` で、フラッシュから読み込んで起動する(カードに OS が無いと UART 起動を 5 秒待つ)。
 - 速度は 33.75 MHz のマルチサイクル設計。FUZIX の起動は数秒。
+
+## HDMI(YSD8005。`docs/YSD8005.md`)
+ボードの HDMI コネクタに、UART の送信と同じ文字が 80 × 25 の文字画面として出る(640 × 480 @ 60 Hz の DVI。音声なし)。ソフトの変更は要らない: YMK、FUZIX、MK09 の出力、ブートローダのメッセージがそのまま映る。入力は USB シリアルのまま。
+- モニタは 640 × 480 @ 60 を受け付けるもの。HDMI の端子に直接つなぐ(KVM スイッチ越しだと映らないモニタがある)。
+- ブロック RAM を節約するため、ブート ROM は 8 KB(リセットベクタとローダだけ)にした(YMK の ROM 版カーネルは入らない。FPGA では SD か UART から読み込んだカーネルだけが動く)。
+- 画素クロックのための 2 つ目の PLL(126 MHz)を使う。ピンは `fpga/constraints/ysd8005.cst`。
+- 検証: Verilator で TMDS の出力を DVI のモニタと同じように復号し、画面の内容とフォントから作った 640 × 480 の画像と一致することを確認した(`tests/periph/hdmi_check.py`)。ボード上の目視は、モニタをつないだ状態で確認すること。
+
+## 資源(LUT 数など)
+`make fpga-bit` で Gowin の合成と配置配線を通した結果(2026-10-17、YSD8003A と YSD8005 を入れた通常のビットストリーム、`SD_WRITE_EN=1`。読出し専用の `fpga-bit-ro` は SD の部分が少し小さい)。モジュールごとの数は合成(配置配線の前)のレポート `ysd9000_tn9k_syn_rsc.xml` から `fpga/scripts/lutreport.py` が作る(ALU は加算器などを表す Gowin の部品で、LUT と別に数える。LUT + ALU がロジックの使用量)。
+| 部分 | LUT | ALU | LUT+ALU | FF | BSRAM | SSRAM | DSP |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| CPU YSD9000 (`ysd9000_cpu.v`) | 3288 | 149 | 3437 | 607 | 0 | 24 | 1 |
+| YSD8001 UART (`ysd8001.v`) | 167 | 20 | 187 | 150 | 0 | 4 | - |
+| YSD8002 timer (`ysd8002.v`) | 78 | 96 | 174 | 181 | 0 | 0 | - |
+| YSD8003A SD controller (`ysd8003.v`, `ysd8003_spi.v`) | 650 | 0 | 650 | 284 | 1 | 0 | - |
+| YSD8004 interrupt controller (`ysd8004.v`) | 9 | 0 | 9 | 11 | 0 | 0 | - |
+| YSD8005 HDMI text display (`ysd8005*.v`) | 1094 | 232 | 1326 | 445 | 10 | 4 | - |
+|   terminal (`ysd8005_term.v`) | 872 | 156 | 1028 | 271 | 2 | 0 | - |
+|   display timing (`ysd8005_video.v`) | 94 | 37 | 131 | 107 | 0 | 4 | - |
+|   TMDS encoders x3 (`ysd8005_tmds.v`) | 105 | 39 | 144 | 33 | 0 | 0 | - |
+|   of YSD8005 itself: CDC, registers, VRAM, font ROM | 23 | 0 | 23 | 34 | 8 | 0 | - |
+| SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM) | 281 | 31 | 312 | 177 | 12 | 0 | - |
+| PSRAM interface (`psram_if.v`) | 14 | 0 | 14 | 63 | 0 | 0 | - |
+| PSRAM controller (`psram_controller.v`) | 76 | 14 | 90 | 112 | 0 | 0 | - |
+| top (`tn9k_top.v`: reset, LEDs, clock domains) | 17 | 39 | 56 | 52 | 0 | 0 | - |
+| **合成の合計(配置配線の前)** | 5674 | 581 | 6255 | 2082 | 23 | 32 | 1 |
+
+配置配線の後(`ysd9000_tn9k.rpt.txt`、Resource Usage Summary):
+* Logic: 6522/8640(76%)
+* LUT / ALU / ROM16: 6330(5663 LUT, 667 ALU, 0 ROM16)
+* SSRAM(RAM16): 32
+* レジスタ(FF): 2075/6480
+* CLS(スライス): 3728/4320(87%)
+* BSRAM: 23/26(89%)
+* DSP: 0.5/10
+* 33.75 MHz 側の Fmax は約 34.7 MHz(制約 33.75 MHz)、67.5 MHz 側は 102 MHz、画素クロックは 47 MHz(制約 25.2 MHz)。
+* BSRAM が 23/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
+
+## SD カードへの書込みの実機試験
+実機(Tang Nano 9K、書込み有効のビットストリーム、スクラッチ用の SD カード)で、FUZIX と MK09 の両方が**カードから起動し、ファイル、ディレクトリ、コピー、大きいファイルをカードに書き、FPGA を書き直して(リセットして)起動し直しても読み戻せる**ことを確認した(2026-10-17、`fpga/scripts/sdtest.py`)。
+手順: (1) **スクラッチ用のカード**に OS のイメージを `dd` で書く(FUZIX は `build/fuzix/fuzix.img`、MK09 は `mk09/build/mk09.img`。大事なカードには使わない)、(2) `make fpga-bit` で書込み有効のビットストリームを作る(読出し専用にしたいときは `make fpga-bit-ro`)、(3) カードをボードに挿して `python3 fpga/scripts/sdtest.py fuzix`(または `mk09`)。スクリプトは SRAM への書込み → カードから起動 → ファイルなどを作る → もう一度 SRAM に書く(= リセット)→ 読み戻して比べる、を行う。
+* FUZIX: 23,086 バイトのファイル、ディレクトリ、コピー、追記。リセットは `sync` だけで行うので、起動時に `init` が `fsck` で整えてから読み書きでマウントする(ここで見つかった欠陥の修正は `docs/FUZIX.md`)。
+* MK09: `shutdown` で同期してからリセット。`wc` の行数、語数、バイト数が元のファイルと同じ。
+* 実機のシリアルの入力は 115200 baud で連続して入るので、MK09 の試験は 1 文字 30 ms で打ち込む(速い貼り付けは未確認)。
+
+## 通常の運用(フラッシュ + SD カード)
+1. `make fpga-bit` のビットストリームをフラッシュに書く(1 回)。以後は電源を入れるだけで、ローダが SD カードの LBA 0 を読み、OS(YMK、FUZIX、MK09)があれば RAM に読み込んで起動する。無いと UART からの画像を 5 秒待ち(開発用: `uartboot.py`)、来なければ停止メッセージを出して止まる。
+2. OS はカードに書く(FUZIX は `/mnt`、MK09 は FAT16 の全体)。**カードにはこのためのイメージを書いておく**(`dd`。FUZIX は `build/fuzix/fuzix.img`、MK09 は `mk09/build/mk09.img`)。ほかの用途のカードを挿しても、OS が無ければ読むだけで止まる(書き込まない)。FUZIX は、FUZIX のファイルシステムでないカードには `fsck` もマウントもしない(`init` が先頭を調べる)。
+3. **電源を切る前に**書き出しを済ませる: FUZIX は `umount /dev/hd1` または `reboot`、MK09 は `shutdown`。そうしないと最後の変更が失われることがある。電源を突然切っても、FUZIX は次の起動で `fsck` が整える。MK09 の FAT16 には整合性を直す仕組みが無いので、ファイルを書いている最中の電源断では FAT が壊れうる(そのときは PC の `fsck.fat` で直せる)。
+4. 読出し専用にしたいとき(カードを守りたいとき)は `make fpga-bit-ro` のビットストリームを書く。
 
 ## 変更履歴
 
@@ -88,3 +142,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | 0.1.0 | 2026-10-12 | 初版(CPU RTL、周辺、SoC、Tang Nano 9K、UART ブート、Verilator 検証) |
 | 0.1.0 | 2026-10-17 | YSD8003A(カードへの書込み、`docs/YSD8003A.md`)を RTL に追加。Verilator のカードモデルに CMD24。Gowin のビルドでタイミングを満たすことを確認(実機へは未書込み) |
 | 0.1.0 | 2026-10-17 | 実機で FUZIX を読出し専用の YSD8003 ビットストリームで確認。`uartboot.py` が UART を USB の ID で探す。`tn9k_top.v` は `SD_WRITE_EN=1'b0`(書込みを有効にするのは予備のカードを用意してから) |
+| 0.1.0 | 2026-10-17 | YSD8005(HDMI テキストディスプレイ)を追加。ブート ROM を 8 KB に(ローダだけ)。資源の表(LUT 数)を追加 |
+| 0.1.0 | 2026-10-17 | 実機で SD カードからの起動と、FUZIX と MK09 のカードへの書込み(リセット後の読み戻しまで)を確認(`make fpga-bit-sdw`、`sdtest.py`) |
+| 0.1.0 | 2026-10-17 | 読出し専用のビットストリームをボードのフラッシュに書いて、電源投入相当の再読み込みで起動することを確認 |
+| 0.1.0 | 2026-10-17 | 通常のビットストリームを書込み有効(YSD8003A)に。読出し専用は `make fpga-bit-ro`。通常の運用(フラッシュ + SD カード)の節を追加 |

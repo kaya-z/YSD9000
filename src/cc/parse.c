@@ -757,6 +757,17 @@ static void union_initializer(token_t **rest, token_t *tok, initializer_t *init)
 static void initializer2(token_t **rest, token_t *tok, initializer_t *init)
 {
     if (init->ty->kind == TY_ARRAY && init->ty->base->kind == TY_CHAR && tok->kind == TK_STR) { string_initializer(rest, tok, init); return; }
+    if (init->ty->kind == TY_ARRAY && init->ty->base->kind == TY_CHAR && equal(tok, "{") && tok->next && tok->next->kind == TK_STR) {
+        token_t *t = tok->next;                                /* char s[] = { "text" };  (the braces around a string literal, C11 6.7.9p14) */
+        while (t->kind == TK_STR) t = t->next;
+        if (equal(t, "}") || (equal(t, ",") && equal(t->next, "}"))) {
+            token_t *after;
+            string_initializer(&after, tok->next, init);
+            if (equal(after, ",")) after = after->next;
+            *rest = skip(after, "}");
+            return;
+        }
+    }
     if (init->ty->kind == TY_ARRAY) {
         if (equal(tok, "{")) array_initializer1(rest, tok, init); else array_initializer2(rest, tok, init);
         return;

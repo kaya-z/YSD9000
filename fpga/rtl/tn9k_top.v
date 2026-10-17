@@ -8,6 +8,7 @@
 // Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 67.5 MHz (PSRAM) and 33.75 MHz (CPU, SoC).  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
 // console = USB serial (115200 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
 //   0 alive (blinks)  1 CPU running  2 SD card initialised  3 SD busy / init  4 timer IRQ seen  5 stopped (exit port, HALT or double fault)
+`include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
     input  wire        sys_resetn,
@@ -23,7 +24,11 @@ module tn9k_top (
     inout  wire [1:0]  IO_psram_rwds,
     inout  wire [15:0] IO_psram_dq,
     output wire [1:0]  O_psram_reset_n,
-    output wire [1:0]  O_psram_cs_n
+    output wire [1:0]  O_psram_cs_n,
+    output wire        tmds_clk_p,           // YSD8005 HDMI (DVI) output
+    output wire        tmds_clk_n,
+    output wire [2:0]  tmds_d_p,
+    output wire [2:0]  tmds_d_n
 );
     wire clk67, clk_p, clk, locked;                 // clk67: PSRAM (67.5 MHz);  clk: CPU and SoC (33.75 MHz)
     tn9k_pll pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
@@ -57,13 +62,28 @@ module tn9k_top (
         .dout(ps_dout), .busy(ps_busy), .O_psram_ck(O_psram_ck), .IO_psram_rwds(IO_psram_rwds), .IO_psram_dq(IO_psram_dq),
         .O_psram_cs_n(O_psram_cs_n));
 
+    wire clk_pix, hlocked;                          // YSD8005: the pixel clock (25.2 MHz) from its own PLL
+    wire [9:0] tmds_b, tmds_g, tmds_r;
+    reg  [3:0] rpx = 4'hf;
+    always @(posedge clk_pix or negedge hlocked) begin
+        if (!hlocked) rpx <= 4'hf;
+        else          rpx <= {rpx[2:0], 1'b0};
+    end
+    wire rst_pix = rpx[3];
+    ysd8005_phy phy (
+        .clkin(sys_clk), .clk_pix(clk_pix), .locked(hlocked), .rst_pix(rst_pix),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r),
+        .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n)
+    );
+
     wire       halted, done;
     wire [7:0] exit_code;
     wire [3:0] dbg;
-    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .SD_WRITE_EN(1'b0), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
+    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
-        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg),
+        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg),
         .dbg_pc(), .dbg_boundary());
 
     reg [24:0] hb;

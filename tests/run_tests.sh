@@ -135,6 +135,25 @@ B=build/sd; mkdir -p $B
 bin/ysd-mkdisk -o $B/pat8.img -p 8 && bin/ysd-mkdisk -o $B/zero.img -z 64
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
 out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
+# peripheral conformance (docs/PERIPHERALS.md, "仕様との適合確認"): the same programs run on the simulator here and on the RTL below
+make build/p8001.hex build/p8002.hex build/p8003.hex build/p8004.hex >/dev/null 2>&1
+printf 'ABCDEFGHIJKLMNOPQRST' > $B/in20.txt
+out=$(bin/ysd-sim -q -R 20000 -i $B/in20.txt build/p8001.hex 2>&1); echo "$out" | grep -q "^p8001: PASS" && ok "conformance YSD8001 (sim): reset state, FIFOs, W2C pop, last value, interrupt levels" || bad "p8001 (sim)" "$out"
+out=$(bin/ysd-sim -q build/p8002.hex 2>&1); echo "$out" | grep -q "^p8002: PASS" && ok "conformance YSD8002 (sim): TCR, PERIOD, CYCLE latch, SW_*, AND enable, ACK" || bad "p8002 (sim)" "$out"
+out=$(bin/ysd-sim -q -S $B/pat8.img build/p8003.hex 2>&1); echo "$out" | grep -q "^p8003: PASS" && ok "conformance YSD8003 (sim): registers, BUF_PTR, BUSY latch, STAT, IRQ pulse" || bad "p8003 (sim)" "$out"
+out=$(bin/ysd-sim -q build/p8004.hex 2>&1); echo "$out" | grep -q "^p8004: PASS" && ok "conformance YSD8004 (sim): reset, W2C, mask at latch, upper bytes, IRQ1" || bad "p8004 (sim)" "$out"
+# YSD8005 HDMI text display (docs/YSD8005.md): registers and the terminal; the screen is written to a file
+make build/p8005.hex >/dev/null 2>&1
+bin/ysd-sim -q -screen build/p8005.sim.scr build/p8005.hex >/dev/null 2>&1; rc=$?
+python3 - build/p8005.sim.scr <<'PY' && [ $rc = 0 ] && ok "YSD8005 (sim): registers, scroll, ESC sequences, colours, wrap, erase, insert/delete lines, regions, UART copy" || bad "p8005 (sim)" "rc=$rc"
+import sys
+t = open(sys.argv[1]).read().split('\n')
+row = lambda r: ''.join(chr(int(t[r][i:i+2], 16)) for i in range(0, 160, 2)).rstrip()
+ok = row(0).startswith('TOP.') and row(2).startswith('TAB:    X       Y') and row(3) == 'BS:aXY' and row(4).startswith('RED GREEN BLUEBG plain') \
+    and row(7).startswith('abcdefghijklmnopqrstuvwxyz') and row(8) == 'cdefg' and row(22).startswith('UART TEXT') and row(17) == 'INS' \
+    and int(t[25 + 4][0:2], 16) == 0x01 and int(t[25 + 4][8:10], 16) == 0x0A and t[50] == 'cursor 23 0'
+sys.exit(0 if ok else 1)
+PY
 # YSD8003A (docs/YSD8003A.md): block write, SD_ERRCODE, SD_ID
 make build/t_sd8003a.hex build/t_sd8003a_f.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: block write and read back, WRITE_SETUP used up by one EXEC, BUSY latch, errors, IRQ pulse" || bad "t_sd8003a" "$out"
@@ -351,9 +370,14 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
     echo "$out" | grep -q "init: /mnt is the SD card (read-write)" && echo "$out" | grep -q "# hello" && ok "fuzix: /dev/hd1 on the YSD8003A: files and a directory are created on the card" || bad "fuzix: sd write" "$out"
     printf 'cat /mnt/f.txt\rcat /mnt/d/r2\rreboot\r' > $B/t8.txt
     out=$(bin/ysd-sim -q -sd 8003a -S $B/w.img -i $B/t8.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
-    echo "$out" | grep -q "^hello" && echo "$out" | grep -q "file system of the SD card" && ok "fuzix: the files written to the card are there after a restart" || bad "fuzix: sd read back" "$out"
+    echo "$out" | tr -d "\r" | grep -q "hello$" && echo "$out" | grep -q "file system of the SD card" && ok "fuzix: the files written to the card are there after a restart (fsck cleans the file system first)" || bad "fuzix: sd read back" "$out"
     out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/w.img -i $B/t5.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "init: /mnt is the SD card (read only)" && ok "fuzix: a write protected card is mounted read only" || bad "fuzix: sd write protected" "$out"
+    # a card that is not a FUZIX file system (here: the superblock of the FUZIX area is zero) is left alone, even by the writing controller
+    cp $B/fuzix.img $B/foreign.img; dd if=/dev/zero of=$B/foreign.img bs=512 seek=2049 count=1 conv=notrunc 2>/dev/null; cp $B/foreign.img $B/foreign0.img
+    printf 'ls /mnt\rreboot\r' > $B/t9.txt
+    out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/foreign.img -i $B/t9.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | grep -q "init: the SD card has no FUZIX file system (left alone)" && cmp -s $B/foreign.img $B/foreign0.img && ok "fuzix: a card without a FUZIX file system is not fsck-ed or changed by the writing controller" || bad "fuzix: foreign card" "$out"
 else
     echo "  SKIP  FUZIX tests (run 'make fuzix-src' first; see docs/FUZIX.md)"
 fi
@@ -365,16 +389,26 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make -C fpga/sim all soc >build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
         echo "$r" | grep -q "traces identical" && ok "fpga: RTL = simulator, instruction trace of $t ($(echo "$r" | sed 's/.*(\([0-9]*\) instr.*/\1/') instructions)" || bad "fpga: trace $t" "$r"
     done
+    mkdir -p build/periph
+    for t in p8001 p8002 p8003 p8004; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
+    rv() { timeout 300 build/fpga/soc_full/Vysd_soc +rom=build/periph/$1.mem "${@:2}" 2>&1; }
+    out=$(rv p8001 -R 2000 -i build/sd/in20.txt); echo "$out" | grep -q "p8001: PASS" && ok "conformance YSD8001 (RTL): same program as the simulator" || bad "p8001 (RTL)" "$out"
+    out=$(rv p8002); echo "$out" | grep -q "p8002: PASS" && ok "conformance YSD8002 (RTL)" || bad "p8002 (RTL)" "$out"
+    out=$(rv p8003 -S build/sd/pat8.img); echo "$out" | grep -q "p8003: PASS" && ok "conformance YSD8003 (RTL)" || bad "p8003 (RTL)" "$out"
+    out=$(rv p8004); echo "$out" | grep -q "p8004: PASS" && ok "conformance YSD8004 (RTL)" || bad "p8004 (RTL)" "$out"
+    make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
+    out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
+    out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
     out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
     echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell" || bad "fpga: SoC boot" "$out"
     if [ -n "$FPGA_LONG" ]; then
-        python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga.hex build/fpga/bootrom_fpga.mem 2>/dev/null
+        python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
         echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
