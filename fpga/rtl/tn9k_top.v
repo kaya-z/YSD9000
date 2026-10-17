@@ -8,7 +8,7 @@
 // Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 72 MHz (PSRAM) and 4 MHz (CPU, SoC: the clock of the specification);
 // the fast build (`CPU_FAST) uses 67.5 MHz and 33.75 MHz.  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
 // console = USB serial (9600 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
-//   0 alive (blinks)  1 CPU running  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
+//   0 alive (blinks)  1 SYSTEM READY (PLL locked, reset released, PSRAM initialised)  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
 `include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); `CPU_FAST: 1'b0 (4 MHz, the normal build) or 1'b1 (33.75 MHz); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
@@ -58,6 +58,16 @@ module tn9k_top (
     wire        ps_rd, ps_wr, ps_bw, ps_busy;
     wire [21:0] ps_addr;
     wire [15:0] ps_din, ps_dout;
+    // SYSTEM READY (LED1): the PLL is locked, the reset is released and the PSRAM has finished its initialisation (the controller is busy until then)
+    reg ps_ready67 = 1'b0;
+    always @(posedge clk67) begin
+        if (!rst_n67) ps_ready67 <= 1'b0;
+        else if (!ps_busy) ps_ready67 <= 1'b1;
+    end
+    reg [1:0] ps_ready_s = 2'b00;                    // into the CPU clock domain
+    always @(posedge clk) ps_ready_s <= {ps_ready_s[0], ps_ready67};
+    wire sys_ready = rst_n & ps_ready_s[1];
+
     psram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .ps_rd(ps_rd), .ps_wr(ps_wr), .ps_addr(ps_addr), .ps_din(ps_din), .ps_bw(ps_bw),
                   .ps_dout(ps_dout), .ps_busy(ps_busy));
@@ -97,5 +107,5 @@ module tn9k_top (
         hb <= hb + 25'd1;
     end
     // as on the sbc09 board: LED2 = the card is ready (steady) / failed (blinking), LED4 = the OS has been started (it goes out at the exit / shutdown)
-    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[FAST ? 22 : 19] : dbg[3], rst_n & ~halted & ~done, hb[FAST ? 24 : 21]};
+    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[FAST ? 22 : 19] : dbg[3], sys_ready, hb[FAST ? 24 : 21]};
 endmodule

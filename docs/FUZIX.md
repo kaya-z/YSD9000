@@ -55,6 +55,7 @@ make run-fuzix       # シミュレータで起動(キーボード入力は標�
 カーネル(bss まで)は論理 0000-BFFF に収まる必要がある。C000 には実行中のプロセスの u_data のページが映るため、その上に置かれた変数は**プロセスごとに別物になる**(i-node の割当やブロックの割当が元に戻るように見える不具合の原因になった)。`make fuzix-image` はカーネルのリンク後に `___bss_end` が C000 以下かを検査する。バッファ数 `NBUFS` を 6 から 4、メモリ上の i-node `ITABSIZE` を 20 から 16 にして収めた(受信リングの 128 バイトを足しても余裕は約 270 バイト)。
 
 ## ユーザランド
+**終了**: `shutdown`(`halt` も同じもの)が、SD カードを `umount`(ファイルシステムを clean にする)して `sync` し、`uadmin(A_SHUTDOWN)` でマシンを止める(`Halted.` を出して終了ポートに書く。ボードでは LED4 が消えて LED5 が点く。この後で電源を切るか、リセットを押す)。`reboot` は `sync` して終了ポートに書くだけで、SD カードの umount はしない(次の起動で `fsck` が走る)。このマシンにはソフトウェアのリセットが無いので、`reboot` も止まるだけ。
 FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(浮動小数点なし。`double` と `float` は `-D` で `long` にして宣言だけ通す。`atof`/`strtod` は含めない)。実行形式は `ysd-ld -T fuzix/lib/user.ld -f bin` の出力に `ysd-mkfuzixbin` が 16 バイトのヘッダ(`a_cpu` = 14)を付ける。プロセスに与えるメモリは既定で「プログラムの大きさ + 8 KB」。ルートに入るもの: `sh`(V7)、`ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname reboot`、テスト `sigtest forktest`。ルートのファイルシステムは FUZIX の `mkfs`/`ucp`(ホスト用にビルド)で作る。
 
 ## 制限
@@ -71,3 +72,4 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 | 0.2.2 | 2026-10-17 | 実機で見つかった入力の取りこぼしを修正(受信リング、`ITABSIZE` 16) |
 | 0.3.0 | 2026-10-17 | `init` が起動時に SD の `/dev/hd1` を `fsck` で整える(書込み可能なカードだけ。dirty のままだとカーネルが読出し専用に落とす)、`/bin/umount`、`/bin/fsck-fuzix`。`ysd-cc` が `char s[] = { "text" };` を受け付けるように。実機で SD からの起動と書込みを確認 |
 | 0.3.1 | 2026-10-18 | 起動時に u_data ページ(C000-CFFF)をゼロクリア(FUZIX は `udata.u_ptab` がゼロの前提。実機の RAM は電源投入時に前回の内容が残っていて、`ptab_alloc` で落ちた。シミュレータの `-I 55` で再現、テストに追加)。`ps` の名前と TIME が正しく出るように、アプリには `p_udata` を足した `proc.h` を使う(カーネルの `struct p_tab` と揃える) |
+| 0.3.2 | 2026-10-18 | `shutdown` と `halt` を追加(`/dev/hd1` を umount、sync、停止)。試験を追加 |

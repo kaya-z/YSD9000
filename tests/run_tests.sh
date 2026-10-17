@@ -374,6 +374,13 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
     printf 'cat /mnt/f.txt\rcat /mnt/d/r2\rreboot\r' > $B/t8.txt
     out=$(bin/ysd-sim -q -sd 8003a -S $B/w.img -i $B/t8.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | tr -d "\r" | grep -q "hello$" && echo "$out" | grep -q "file system of the SD card" && ok "fuzix: the files written to the card are there after a restart (fsck cleans the file system first)" || bad "fuzix: sd read back" "$out"
+    cp $B/fuzix.img $B/w2.img
+    printf 'echo bye > /mnt/s.txt\rshutdown\r' > $B/t10.txt
+    out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/w2.img -i $B/t10.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | grep -q "Halted\." && ok "fuzix: shutdown (also halt) unmounts the card and stops the machine" || bad "fuzix: shutdown" "$out"
+    printf 'cat /mnt/s.txt\rreboot\r' > $B/t11.txt
+    out=$(bin/ysd-sim -q -sd 8003a -S $B/w2.img -i $B/t11.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
+    echo "$out" | tr -d "\r" | grep -q "bye$" && ! echo "$out" | grep -q "not cleanly unmounted" && ok "fuzix: after shutdown the card is clean (no fsck) and the file is there" || bad "fuzix: shutdown clean" "$out"
     out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/w.img -i $B/t5.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "init: /mnt is the SD card (read only)" && ok "fuzix: a write protected card is mounted read only" || bad "fuzix: sd write protected" "$out"
     # a card that is not a FUZIX file system (here: the superblock of the FUZIX area is zero) is left alone, even by the writing controller
