@@ -6,12 +6,12 @@
 //   0.1.0  2026-10-12  Initial release.
 // ============================================================
 // The SoC's RAM port (word read / word write / byte write) on the PSRAM controller of vendor/psram.
-// The SoC runs on clk_c (33.75 MHz), the controller on clk (67.5 MHz, the same PLL, an exact 2:1 ratio).  The request is a level held
+// The SoC runs on clk_c (4 MHz, or 33.75 MHz in the fast build), the controller on clk (72 MHz or 67.5 MHz, the same PLL, an integer ratio of 18 or 2).  The request is a level held
 // until the acknowledge: req / addr / wdata / we / isbyte are stable while req is high; `ack` is a level that falls after req fell.
 module psram_if (
-    input  wire        clk,             // 67.5 MHz
+    input  wire        clk,             // 72 MHz (67.5 MHz in the fast build)
     input  wire        rst_n,
-    input  wire        clk_c,           // 33.75 MHz
+    input  wire        clk_c,           // 4 MHz (33.75 MHz in the fast build)
     input  wire        req,
     input  wire        we,
     input  wire        isbyte,

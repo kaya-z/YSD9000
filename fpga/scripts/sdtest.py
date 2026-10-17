@@ -52,7 +52,7 @@ class Port:
             sys.exit('no serial port')
         tty.setraw(self.fd)
         a = termios.tcgetattr(self.fd)
-        a[4] = a[5] = termios.B115200
+        a[4] = a[5] = termios.B9600
         a[2] = (a[2] & ~(termios.CSIZE | termios.PARENB | termios.CSTOPB | termios.CRTSCTS)) | termios.CS8 | termios.CLOCAL | termios.CREAD
         termios.tcsetattr(self.fd, termios.TCSANOW, a)
         self.buf = ''

@@ -67,7 +67,14 @@ $(FZB)/tools/syscall_ysd9000: fuzix/tools/syscall_ysd9000.c $(FZ)/.fetched
 
 # ---- C library (FUZIX Library/libs compiled with ysd-cc; no floating point) ------------------------------------------
 FZL        = $(FZ)/Library
-FZLINC     = -Ddouble=long -Dfloat=long -I fuzix/lib/include -I $(FZL)/include -I $(FZK)/include
+FZLINC     = -Ddouble=long -Dfloat=long -I fuzix/lib/include -I $(FZB)/inc -I $(FZL)/include -I $(FZK)/include
+# Our cpu.h defines `udata` as a macro, so the kernel's struct p_tab has the member p_udata (kernel.h: #ifdef udata) and the
+# library's proc.h (which has it only for m68k / arm / ns32k) describes a shorter structure: `ps` read every field after p_page2
+# two bytes off (no names, wrong times).  The proc.h for the applications gets the member too.
+$(FZB)/inc/proc.h: $(FZL)/include/proc.h fuzix/fuzix.mk
+	@mkdir -p $(FZB)/inc
+	sed 's|^\( *uint16_t *p_page2;.*\)$$|\1\n    void *      p_udata;        /* YSD9000: udata is a macro in the kernel, see fuzix.mk */|' $< > $@
+	grep -q p_udata $@
 FZLIBSRC   = $(shell cat fuzix/lib/libsrcs.txt)
 FZLIBOBJ   = $(addprefix $(FZB)/lib/,$(FZLIBSRC:.c=.o))
 
@@ -94,10 +101,10 @@ fuzix-libc: libs $(FZB)/lib/libc.a $(FZB)/lib/crt0.o $(BIN)/ysd-mkfuzixbin
 
 # ---- applications -------------------------------------------------------------------------------------------------------
 FZAPPINC   = $(FZLINC)
-$(FZB)/app/%.o: fuzix/apps/%.c $(YCC) $(YAS) $(FZ)/.fetched
+$(FZB)/app/%.o: fuzix/apps/%.c $(YCC) $(YAS) $(FZ)/.fetched $(FZB)/inc/proc.h
 	@mkdir -p $(FZB)/app
 	$(YCC) -c $(OPT) $(FZAPPINC) $< -o $@
-$(FZB)/app/%.o: $(FZ)/Applications/util/%.c $(YCC) $(YAS) $(FZ)/.fetched
+$(FZB)/app/%.o: $(FZ)/Applications/util/%.c $(YCC) $(YAS) $(FZ)/.fetched $(FZB)/inc/proc.h
 	@mkdir -p $(FZB)/app
 	$(YCC) -c $(OPT) $(FZAPPINC) $< -o $@
 FZMEM ?= 0

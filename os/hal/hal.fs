@@ -228,8 +228,15 @@ CODE hal-halt     mov r0,tos
 END-CODE
 CODE halt         halt
 END-CODE
-CODE kemit        mov r0,tos              \ kernel console: polled YSD8001
+CODE kemit        mov r0,tos              \ kernel console: polled YSD8001, LF -> CR LF
                   mov tos,[sp]+
+                  cmp r0,#10
+                  jne 1f
+3:                mov r1,[0xFC84]
+                  and r1,#1
+                  jeq 3b
+                  mov r1,#13
+                  stb r1,[0xFC80]
 1:                mov r1,[0xFC84]
                   and r1,#1
                   jeq 1b

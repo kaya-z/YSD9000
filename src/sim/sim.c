@@ -1285,6 +1285,7 @@ static void usage(void)
         "  -i FILE     feed FILE to the UART receiver instead of stdin\n"
         "  -R CLK      do not deliver the first received character before clock CLK\n"
         "  -P CLK      clocks between received characters (default 4167 = 9600 baud)\n"
+        "  -B N        UART_BAUD reset value (default 416 = 9600 baud at 4 MHz; the board: 34 = 115200 baud); sets the default -P\n"
         "  -m FILE     symbol map (from ysd-ld -m) for profile\n"
         "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0x80000:rom.bin)\n"
         "  -p          profile by symbol\n"
@@ -1348,6 +1349,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-pu")) { opt_prof = 1; opt_prof_user = 1; }
         else if (!strcmp(a, "-i") && i + 1 < argc) infile = argv[++i];
         else if (!strcmp(a, "-P") && i + 1 < argc) opt_rx_pace = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(a, "-B") && i + 1 < argc) uart.baud = (uint16_t)strtoul(argv[++i], NULL, 0);   /* UART_BAUD reset value (the board at 4 MHz: 34 = 115200 baud) */
         else if (!strcmp(a, "-R") && i + 1 < argc) uart.next_rx = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(a, "-m") && i + 1 < argc) mapf = argv[++i];
         else if (!strcmp(a, "-L") && i + 1 < argc) { if (nbins < 8) bins[nbins++] = argv[++i]; else die("too many -L"); }
@@ -1357,7 +1359,7 @@ int main(int argc, char **argv)
         else hex = a;
     }
     if (!hex) { usage(); return 2; }
-    if (!opt_rx_pace) opt_rx_pace = (opt_rx_fifo || opt_tx_fifo) ? 4170 : 4167;     /* one character: 10*(BAUD+1) with the FIFO configurations (C-4/C-5) */
+    if (!opt_rx_pace) opt_rx_pace = (opt_rx_fifo || opt_tx_fifo) ? 10u * ((unsigned)uart.baud + 1) : 10u * ((unsigned)uart.baud + 1) - 3;     /* one character: 10*(BAUD+1) with the FIFO configurations (C-4/C-5) */
     memset(mem, opt_fill < 0 ? 0 : opt_fill, sizeof mem);
     if (opt_fill >= 0) {                                   /* power-on state is undefined in hardware (ISA.md section 6.1) */
         uint16_t pat = (uint16_t)(opt_fill * 0x0101);

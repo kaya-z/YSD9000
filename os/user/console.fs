@@ -22,7 +22,8 @@ $FCB2 CONSTANT IRQ_STAT
 $FCB4 CONSTANT IRQ_MASK
 
 : tx-wait   begin UART_STAT c@ 1 and until ;
-: tx        ( c -- )  tx-wait UART_TX c! ;
+: tx-raw    ( c -- )  tx-wait UART_TX c! ;
+: tx        ( c -- )  dup 10 = if 13 tx-raw then tx-raw ;     \ LF -> CR LF
 
 \ UART receive ring, filled by the kernel's IRQ1 fast path (hal.fs): head/tail words and 256 data bytes in page C
 $C000 CONSTANT RING_HEAD

@@ -97,6 +97,7 @@ int main(int argc, char **argv)
 {
     Verilated::commandArgs(argc, argv);
     uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
+    unsigned bit_arg = 60, gap_bits = 2;                // -b: bit time of the UART (BAUD_RST+1 of the build), -g: idle bits between received characters
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
     const char *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
@@ -110,6 +111,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
         else if (!strcmp(argv[i], "-bad") && i + 1 < argc) bad_arg = atoi(argv[++i]);    // a write to this block gets the data response CRC error
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) rx_delay = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit_arg = (unsigned)strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "-g") && i + 1 < argc) gap_bits = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-t")) trace = true;
         else if (!strcmp(argv[i], "-q")) quiet = true;
         else if (!strcmp(argv[i], "-d")) dbgsd = true;
@@ -133,7 +136,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 16; i++) tick();
     t->rst_pix = 0;
 
-    const unsigned BIT = 60;                            // UART bit time in clocks (BAUD_RST+1 of the simulation build)
+    const unsigned BIT = bit_arg;                       // UART bit time in clocks (BAUD_RST+1 of the simulation build; -b)
     int rwait = -1;
     uint64_t clk = 0;
     // UART TX decoder
@@ -168,7 +171,7 @@ int main(int argc, char **argv)
                 rx_cnt = BIT;
                 if (rx_phase >= 1 && rx_phase <= 8) t->uart_rxd = (rx_byte >> (rx_phase - 1)) & 1;
                 else if (rx_phase == 9) t->uart_rxd = 1;
-                else if (rx_phase == 10) { rx_phase = -1; rx_next = clk + BIT * 2 + rx_pace; }
+                else if (rx_phase == 10) { rx_phase = -1; rx_next = clk + BIT * gap_bits + rx_pace; }
             } else rx_cnt--;
         }
         tick(); clk++;

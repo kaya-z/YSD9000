@@ -66,6 +66,16 @@ __kstart:
         mov   r6,#30
         mapw  r6,r7
         mov   sp,#0xD000
+        ; clear the boot u_data page (C000-CFFF; the stack is at its top and still empty): FUZIX expects udata to be zero at start
+        ; (udata.u_ptab is tested in ptab_alloc), and the RAM of the board holds whatever was there before
+        mov   r5,#0xC000
+        mov   r6,#0xD000
+4:      cmp   r5,r6
+        jhs   5f
+        clr   r7
+        st    r7,[r5]+
+        bra   4b
+5:
         ; clear .bss
         mov   r5,#___bss_start
         mov   r6,#___bss_end

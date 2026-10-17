@@ -285,7 +285,7 @@ for mode in dos romfs; do
     else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "pmtest: PASS" && ok "$mode: pmtest (spawn, run, wait, exit codes, kill, list, errors, policy)" || bad "$mode: pmtest" "$out"
     echo "$out" | grep -q "no such program (try: progs, ls /bin)" && ok "$mode: shell run reports an unknown program" || bad "$mode: unknown program" "$out"
-    echo "$out" | grep -q "^[0-9]*  [a-z]* *[0-9]*  [0-9]*  pm$" && echo "$out" | grep -q "console$" && ok "$mode: ps lists names and parents from the process server" || bad "$mode: ps rows" "$out"
+    echo "$out" | tr -d "\r" | grep -q "^[0-9]*  [a-z]* *[0-9]*  [0-9]*  pm$" && echo "$out" | tr -d "\r" | grep -q "console$" && ok "$mode: ps lists names and parents from the process server" || bad "$mode: ps rows" "$out"
 done
 
 echo "== memory server (mm): demand paging, quotas, statistics"
@@ -299,7 +299,7 @@ for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
     else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "mmtest: PASS" && ok "$mode: mmtest (lazy heap, zero fill, quota kill, frames returned, kernel prefault, privileges)" || bad "$mode: mmtest" "$out"
-    echo "$out" | grep -q "^memory: 512 KB total, [0-9]* KB free, [0-9]* KB reserved" && echo "$out" | grep -q " mm$" && ok "$mode: free shows the system totals and per-task usage" || bad "$mode: free" "$out"
+    echo "$out" | tr -d "\r" | grep -q "^memory: 512 KB total, [0-9]* KB free, [0-9]* KB reserved" && echo "$out" | tr -d "\r" | grep -q " mm$" && ok "$mode: free shows the system totals and per-task usage" || bad "$mode: free" "$out"
     echo "$out" | grep -q "\[ ok \] memory server (pager)" && ok "$mode: boot status line for the memory server" || bad "$mode: mm status line" "$out"
 done
 out=$(bin/ysd-sim -q -I A5 -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
@@ -341,11 +341,14 @@ echo "== FUZIX on the YSD9000_poc (needs the FUZIX sources: make fuzix-src)"
 if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&1; then
     B=build/fuzix
     fz() { bin/ysd-sim -q -S $B/fuzix.img -i "$1" -R 40000000 -c ${2:-600000000} build/os/kernel.hex 2>&1; }
-    printf 'echo hello world\ncat /etc/motd\necho test > /tmp/x\ncat /tmp/x\nls /\necho piped | cat\nls /bin | wc\nreboot\n' > $B/t1.txt
+    printf 'echo hello world\ncat /etc/motd\necho test > /tmp/x\ncat /tmp/x\nls /\necho piped | cat\nls /bin | wc\nps\nreboot\n' > $B/t1.txt
     out=$(fz $B/t1.txt)
     echo "$out" | grep -q "^FUZIX version" && echo "$out" | grep -q "Mounting root fs (root_dev=0, ro): OK" && ok "fuzix: kernel boots from the SD card and mounts the RAM-disk root" || bad "fuzix: boot" "$out"
     echo "$out" | grep -q "/ is read-write" && ok "fuzix: init remounts the root read-write" || bad "fuzix: remount" "$out"
     echo "$out" | grep -q "^hello world" && echo "$out" | grep -q "Welcome to FUZIX" && echo "$out" | grep -q "# test" && ok "fuzix: V7 shell: echo, cat, redirection into the RAM disk" || bad "fuzix: shell" "$out"
+    echo "$out" | grep -q "^ *1 *tty1 00:00:0[0-9] /init" && echo "$out" | grep -q "^ *[0-9]* *tty1 00:00:0[0-9] ps" && ok "fuzix: ps shows the process names and sane times (the library proc.h matches the kernel p_tab)" || bad "fuzix: ps" "$out"
+    out55=$(bin/ysd-sim -q -I 55 -S $B/fuzix.img -i $B/t1.txt -R 40000000 -c 600000000 build/os/kernel.hex 2>&1)
+    echo "$out55" | grep -q "^hello world" && ! echo "$out55" | grep -q "KERNEL FAULT" && ok "fuzix: boots and runs with the RAM filled with 55 (the board's RAM holds garbage at power-up; udata must be cleared)" || bad "fuzix: RAM fill" "$out55"
     echo "$out" | grep -q "^# piped" && ok "fuzix: pipe between two processes" || bad "fuzix: pipe" "$out"
     printf 'forktest\nreboot\n' > $B/t2.txt
     out=$(fz $B/t2.txt)
@@ -397,7 +400,7 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
     done
     mkdir -p build/periph
     for t in p8001 p8002 p8003 p8004; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
-    rv() { timeout 300 build/fpga/soc_full/Vysd_soc +rom=build/periph/$1.mem "${@:2}" 2>&1; }
+    rv() { _t=$1; shift; timeout 300 build/fpga/soc_full/Vysd_soc +rom=build/periph/$_t.mem "$@" 2>&1; }
     out=$(rv p8001 -R 2000 -i build/sd/in20.txt); echo "$out" | grep -q "p8001: PASS" && ok "conformance YSD8001 (RTL): same program as the simulator" || bad "p8001 (RTL)" "$out"
     out=$(rv p8002); echo "$out" | grep -q "p8002: PASS" && ok "conformance YSD8002 (RTL)" || bad "p8002 (RTL)" "$out"
     out=$(rv p8003 -S build/sd/pat8.img); echo "$out" | grep -q "p8003: PASS" && ok "conformance YSD8003 (RTL)" || bad "p8003 (RTL)" "$out"
@@ -416,9 +419,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
         # (-P 2300: one character per 115200 baud character time; the receiver interrupt of MK09 keeps up with that, not with the 600 clocks of the plain testbench)
         B=build/fpga/mk09; mkdir -p $B; cp mk09/build/mk09.img $B/card.img
         printf 'echo hi >/w.txt\rcp /w.txt /w2.txt\rshutdown\r' > $B/in1.txt; printf 'ls /\rcat /w2.txt\rshutdown\r' > $B/in2.txt
-        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -W -P 2300 -i $B/in1.txt -R 60000000 -c 400000000 2>&1)
+        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -W -P 2300 -i $B/in1.txt -R 150000000 -c 500000000 2>&1)
         echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && ok "fpga: YSD8003A (RTL): MK09 writes files to the card (CMD24, data response, busy)" || bad "fpga: MK09 writes" "$out"
-        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 60000000 -c 400000000 2>&1)
+        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 150000000 -c 500000000 2>&1)
         echo "$out" | grep -q "W2.TXT" && echo "$out" | grep -q "^hi" && ok "fpga: YSD8003A (RTL): the files are on the card after a restart" || bad "fpga: MK09 read back" "$out"
         cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
         out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)

@@ -7,21 +7,35 @@
 # ============================================================
 # Tang Nano 9K build.  `make fpga-bit` builds build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (the YSD8003A: it writes to the SD card; `make fpga-bit-ro` the read-only YSD8003) (boot ROM = the YMK kernel image with the
 # UART-boot loader); `make fpga-load` writes it to the FPGA's SRAM; `make fpga-sim` builds the Verilator models (fpga/sim).
-FPGA_KOBJ = $(BUILD)/fpga/fboot.o                 # the boot ROM of the board holds the loader only (the kernels come from the card or the UART)
-$(BUILD)/fpga/fboot.o: fpga/boot/fboot.s os/hal/sdboot.s $(YAS)
-	@mkdir -p $(BUILD)/fpga
-	$(YAS) -I os/hal -o $@ $<
-$(BUILD)/fpga/kernel_fpga.hex: $(FPGA_KOBJ) os/ld/kernel.ld $(YLD)
-	$(YLD) -T os/ld/kernel.ld -o $(BUILD)/fpga/kernel_fpga -m $(BUILD)/fpga/kernel_fpga.map $(FPGA_KOBJ)
-$(BUILD)/fpga/bootrom.mem: $(BUILD)/fpga/kernel_fpga.hex fpga/scripts/hex2mem.py
-	python3 fpga/scripts/hex2mem.py $< $@ --fold
+# The boot ROM of the board holds the loader only (the kernels come from the card or the UART).  Two clocks: build/fpga = 4 MHz (the clock of the specification, the normal build),
+# build/fpga33 = 33.75 MHz (CPU_FAST=1).  They differ in the length of the wait for a UART image (UART_WAIT, in fclk.s: 65535 x UART_WAIT loops of 78 clocks = 5 s).
+FPGA_WAIT_4 = 4
+FPGA_WAIT_33 = 33
+define FBOOT_RULES
+$$(BUILD)/$(1)/fclk.s: fpga/fpga.mk
+	@mkdir -p $$(BUILD)/$(1)
+	echo "        .equ  UART_WAIT, $(2)" > $$@
+$$(BUILD)/$(1)/fboot.o: fpga/boot/fboot.s os/hal/sdboot.s $$(BUILD)/$(1)/fclk.s $$(YAS)
+	$$(YAS) -I os/hal -I $$(BUILD)/$(1) -o $$@ $$<
+$$(BUILD)/$(1)/kernel_fpga.hex: $$(BUILD)/$(1)/fboot.o os/ld/kernel.ld $$(YLD)
+	$$(YLD) -T os/ld/kernel.ld -o $$(BUILD)/$(1)/kernel_fpga -m $$(BUILD)/$(1)/kernel_fpga.map $$(BUILD)/$(1)/fboot.o
+$$(BUILD)/$(1)/bootrom.mem: $$(BUILD)/$(1)/kernel_fpga.hex fpga/scripts/hex2mem.py
+	python3 fpga/scripts/hex2mem.py $$< $$@ --fold
+endef
+$(eval $(call FBOOT_RULES,fpga,$(FPGA_WAIT_4)))
+$(eval $(call FBOOT_RULES,fpga33,$(FPGA_WAIT_33)))
 fpga-bit: $(BUILD)/fpga/kernel_fpga.hex
 	sh fpga/scripts/build.sh
 # the read-only YSD8003 (it cannot change the card in the slot): build/fpga/tn9k_ro/impl/pnr/ysd9000_tn9k_ro.fs
 fpga-bit-ro: $(BUILD)/fpga/kernel_fpga.hex
 	SD_WRITE_EN=0 sh fpga/scripts/build.sh
+# the 33.75 MHz builds (CPU_FAST=1): build/fpga/tn9k_fast/..., build/fpga/tn9k_ro_fast/...
+fpga-bit-fast: $(BUILD)/fpga33/kernel_fpga.hex
+	CPU_FAST=1 sh fpga/scripts/build.sh
+fpga-bit-ro-fast: $(BUILD)/fpga33/kernel_fpga.hex
+	CPU_FAST=1 SD_WRITE_EN=0 sh fpga/scripts/build.sh
 fpga-load:
 	openFPGALoader -b tangnano9k $(BUILD)/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 fpga-sim: $(BUILD)/fpga/bootrom.mem
 	$(MAKE) -C fpga/sim all soc soc_full
-.PHONY: fpga-bit fpga-bit-ro fpga-load fpga-sim
+.PHONY: fpga-bit fpga-bit-ro fpga-bit-fast fpga-bit-ro-fast fpga-load fpga-sim

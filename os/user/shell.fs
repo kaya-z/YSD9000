@@ -110,7 +110,7 @@ VARIABLE pm-tid  VARIABLE pr1
         12 0 do pment 8 + i + c@ ?dup if emit else leave then loop cr
     then ;
 : ps       ." tid state prio parent program" cr  16 1 do i ps-row loop ;
-: uptime   ticks drop . ." ticks (100 Hz)" cr ;
+: uptime   ticks drop u. ." ticks (100 Hz)" cr ;
 : shutdown  0 0 0 pm-req!  PM_SHUTDOWN pm-call drop ;
 : help
     ." commands: ps  progs  run <prog|/path>  ls [/path]  cat <path>  free  uptime  kill  words  shutdown" cr

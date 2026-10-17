@@ -13,7 +13,7 @@
 // After the reset the card is initialised by itself (CMD0, CMD8, ACMD41); an EXEC during that is pended.  EXEC reads one
 // 512-byte block (CMD17) into the sector buffer; after WRITE_SETUP (used up by that EXEC) it writes the sector buffer to one block (CMD24).  `ready` is low while a STAT read must wait for a pended EXEC.
 module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
-                parameter [31:0] CLK_HZ = 32'd33750000,   // the clock of this module (the time-outs are in clocks: design doc 4.7)
+                parameter [31:0] CLK_HZ = 32'd33750000,   // the clock of this module (tn9k_top.v passes the real one) (the time-outs are in clocks: design doc 4.7)
                 parameter        WRITE_EN = 1'b1,         // 1: YSD8003A (block write), 0: YSD8003
                 parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
                 parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)

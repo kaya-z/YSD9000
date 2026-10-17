@@ -17,7 +17,8 @@ module ysd_soc #(
     parameter        ROM_FOLD    = 1'b1,      // 1: the boot ROM is 8 KB (pages 0 and 7 of the 32 KB: the reset vector and the loader) -- the board has no BSRAM to spare; 0: all 32 KB
     parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
-    parameter [7:0]  SD_FAST_DIV = 8'd2
+    parameter [7:0]  SD_FAST_DIV = 8'd2,
+    parameter [31:0] CLK_HZ      = 32'd33750000    // the clock of the SoC (time-outs of the SD controller)
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -129,7 +130,7 @@ module ysd_soc #(
     ysd8004 intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
     wire [2:0] sd_dbg;
-    ysd8003 #(.WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+    ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
     ysd8005 #(.FONT_FILE(FONT_FILE)) hdmi (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),

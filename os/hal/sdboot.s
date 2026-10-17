@@ -219,7 +219,7 @@ uart_try:
         jeq   9f                        ; the UART image failed once: do not ask again
         mov   r6,#msg_uart
         call  puts
-        mov   r8,#0x0100
+        mov   r8,#UART_WAIT             ; outer loop count: about 5 s (set for the clock by fpga/fpga.mk: fclk.s)
 1:      mov   r9,#0xFFFF
 2:      ldb   r0,[0xFC84]
         and   r0,#2
@@ -317,6 +317,13 @@ load_image:
 puts:   ldb   r0,[r6]+
         tst   r0,r0
         jeq   2f
+        cmp   r0,#10                    ; LF -> CR LF (terminals do not return to column 0 on LF)
+        jne   1f
+3:      ldb   r1,[0xFC84]
+        and   r1,#1
+        jeq   3b
+        mov   r1,#13
+        stb   r1,[0xFC80]
 1:      ldb   r1,[0xFC84]
         and   r1,#1
         jeq   1b

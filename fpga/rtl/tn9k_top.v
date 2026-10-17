@@ -5,10 +5,11 @@
 // History :
 //   0.1.0  2026-10-12  Initial release.
 // ============================================================
-// Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 67.5 MHz (PSRAM) and 33.75 MHz (CPU, SoC).  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
-// console = USB serial (115200 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
+// Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 72 MHz (PSRAM) and 4 MHz (CPU, SoC: the clock of the specification);
+// the fast build (`CPU_FAST) uses 67.5 MHz and 33.75 MHz.  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
+// console = USB serial (9600 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
 //   0 alive (blinks)  1 CPU running  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
-`include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); written by fpga/scripts/build.sh
+`include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); `CPU_FAST: 1'b0 (4 MHz, the normal build) or 1'b1 (33.75 MHz); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
     input  wire        sys_resetn,
@@ -30,8 +31,11 @@ module tn9k_top (
     output wire [2:0]  tmds_d_p,
     output wire [2:0]  tmds_d_n
 );
-    wire clk67, clk_p, clk, locked;                 // clk67: PSRAM (67.5 MHz);  clk: CPU and SoC (33.75 MHz)
-    tn9k_pll pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
+    localparam FAST = `CPU_FAST;
+    localparam [31:0] RAM_HZ = FAST ? 32'd67_500_000 : 32'd72_000_000;
+    localparam [31:0] CPU_HZ = FAST ? 32'd33_750_000 : 32'd4_000_000;
+    wire clk67, clk_p, clk, locked;                 // clk67: PSRAM (72 or 67.5 MHz);  clk: CPU and SoC (4 or 33.75 MHz)
+    tn9k_pll #(.FAST(FAST)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
 
     reg [2:0]  btn;
     reg [15:0] por = 16'd0;
@@ -57,7 +61,7 @@ module tn9k_top (
     psram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .ps_rd(ps_rd), .ps_wr(ps_wr), .ps_addr(ps_addr), .ps_din(ps_din), .ps_bw(ps_bw),
                   .ps_dout(ps_dout), .ps_busy(ps_busy));
-    PsramController #(.FREQ(67_500_000), .LATENCY(3)) psram (
+    PsramController #(.FREQ(RAM_HZ), .LATENCY(3)) psram (
         .clk(clk67), .clk_p(clk_p), .resetn(rst_n67), .read(ps_rd), .write(ps_wr), .addr(ps_addr), .din(ps_din), .byte_write(ps_bw),
         .dout(ps_dout), .busy(ps_busy), .O_psram_ck(O_psram_ck), .IO_psram_rwds(IO_psram_rwds), .IO_psram_dq(IO_psram_dq),
         .O_psram_cs_n(O_psram_cs_n));
@@ -80,7 +84,8 @@ module tn9k_top (
     wire [7:0] exit_code;
     wire [4:0] dbg;
     wire       os_run;
-    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd292), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN), .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1)) soc (
+    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
+                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
@@ -92,5 +97,5 @@ module tn9k_top (
         hb <= hb + 25'd1;
     end
     // as on the sbc09 board: LED2 = the card is ready (steady) / failed (blinking), LED4 = the OS has been started (it goes out at the exit / shutdown)
-    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[22] : dbg[3], rst_n & ~halted & ~done, hb[24]};
+    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[FAST ? 22 : 19] : dbg[3], rst_n & ~halted & ~done, hb[FAST ? 24 : 21]};
 endmodule
