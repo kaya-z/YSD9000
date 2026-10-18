@@ -21,7 +21,7 @@
 #include "bsp.h"
 #include "mkstr.h"
 
-#define INQ         128             /* input ring (power of two) */
+#define INQ         256             /* input ring (power of two, at most 256: the indices are bytes). A paste of several lines queues up while a command runs. */
 #define LINEMAX     120
 #define CHUNK       48
 
@@ -68,24 +68,22 @@ static u8 qcount(void)
     return (u8)(qh - qt) & (INQ - 1);
 }
 
+/* take what the receiver interrupt has queued in the kernel (the interrupt empties the FIFO by itself, also during a long system
+ * call) and add it to the input ring */
 static void poll_acia(void)
 {
-    while ((UART_STAT & UART_RXRDY) && (u8)((qh + 1) & (INQ - 1)) != qt) {
-        inq[qh] = UART_RX;
-        UART_STAT = UART_RXRDY;             /* take the byte off the receive FIFO */
-        qh = (u8)((qh + 1) & (INQ - 1));
-    }
-}
-
-/* the receiver interrupt is a level and the kernel masked it: let it through again when the FIFO is empty (if it is not,
- * because the input queue is full, the next tick looks again) */
-static void pump(void);
-static void rx_rearm(void)
-{
-    do
-        pump();                             /* (characters that came in while the line editor echoed) */
-    while ((UART_STAT & UART_RXRDY) && qcount() < INQ - 1);
-    if (!(UART_STAT & UART_RXRDY)) INTC_MASK &= (u8)~0x01;
+    u8 tmp[32];
+    u16 n, i, room;
+    do {
+        room = (u16)(INQ - 1) - (u16)qcount();
+        if (room > sizeof(tmp)) room = sizeof(tmp);
+        if (!room) break;
+        n = mk_rxget(tmp, room);
+        for (i = 0; i < n; i++) {
+            inq[qh] = tmp[i];
+            qh = (u8)((qh + 1) & (INQ - 1));
+        }
+    } while (n == room);
 }
 
 static u8 deq(void)
@@ -318,10 +316,14 @@ static void do_ioctl(msg_t *m)
         pump();
         r.a = (mode & TM_RAW) ? (u16)qcount() : (lready ? (u16)(llen - lpos) : (u16)0);
         break;
-    case TTYC_FLUSH:
+    case TTYC_FLUSH: {
+        u8 tmp[32];
         qh = qt = 0;
+        while (mk_rxget(tmp, sizeof(tmp)))      /* (and what the kernel has queued) */
+            ;
         reset_line();
         break;
+    }
     default:
         r.op = E_INVAL;
     }
@@ -339,7 +341,6 @@ int main(void)
         if (m.src == TID_HW) {
             pump();
             try_reader();
-            rx_rearm();
             continue;
         }
         switch (m.op) {

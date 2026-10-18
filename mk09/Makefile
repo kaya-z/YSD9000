@@ -36,7 +36,7 @@ $(B)/memmap.h $(B)/memmap.inc $(B)/memmap.gen.mk $(B)/mod.ld $(B)/kernel.ld: mem
 	$(PYTHON) tools/genmap.py memmap.mk $(B)
 
 $(B)/sysnum.inc: include/sysnum.h | $(B)
-	sed -n 's/^\#define \(SYS_[A-Z]*\)[ \t]*\(.*\)/\1\t.equ\t\2/p' $< > $@
+	sed -n 's/^\#define \(SYS_[A-Z]*\)[ \t]*\([0-9]*\).*/        .equ    \1, \2/p' $< > $@
 
 $(B)/%.o: %.c $(HDRS)
 	$(YCC) -c $(CFLAGS) $< -o $@
@@ -48,7 +48,7 @@ $(B)/sys/stamp: tools/gensys.py | $(B)
 	$(PYTHON) tools/gensys.py $(B)/sys
 	touch $@
 SYSSTUBS := mk_send mk_recv mk_call mk_reply mk_notify mk_tinfo mk_tkill mk_callg mk_copyfrom mk_copyto mk_tload \
-	mk_sleep mk_ticks mk_yield mk_exit mk_self mk_hook mk_xblk mk_tstart mk_tcreate mk_treap mk_power
+	mk_sleep mk_ticks mk_yield mk_exit mk_self mk_hook mk_xblk mk_rxget mk_tstart mk_tcreate mk_treap mk_power
 LIBMK_OBJS := $(patsubst %,$(B)/sys_%.o,$(SYSSTUBS)) $(patsubst lib/%.c,$(B)/%.o,$(wildcard lib/mk_*.c))
 $(B)/sys_%.o: $(B)/sys/stamp $(HDRS)
 	$(YAS) $(ASFLAGS) -o $@ $(B)/sys/$*.s

@@ -19,12 +19,21 @@
         .word xs_bad                     ; 17..31
         .endr
         .word xs_irq0                    ; 32 timer
-        .word xs_irq1                    ; 33 interrupt controller: the UART receiver has data
+        .word xs_irq1                    ; 33 interrupt controller: the UART receiver has data (fast path)
         .rept 30
         .word xs_bad
         .endr
 
         .text
+; While a kernel event runs (everything below the entry stubs, up to `dispatch`) only IRQ1 is open: the receiver interrupt moves the
+; characters out of the 16 character FIFO into the kernel's ring (xs_irq1) even during a long system call (a page copy, a program
+; load), when 9600 baud would otherwise overrun the FIFO.  The timer interrupt waits until the event is over.
+        .macro kopen
+        mov   r0,#2
+        mtsr  irqmask,r0
+        ei
+        .endm
+
 ; ---- start (the boot loader jumps here: r1 = kernel PPN; MMU on; only the first pages are mapped, read/execute) ----
         .global __kstart
         .align 2
@@ -71,6 +80,7 @@ __kstart:
         st    r1,-[sp]
         mov   r1,sp                      ; the frame
         mov   sp,#_kstack+512
+        kopen
         mov   r0,#\cause
         st    r0,-[sp]
         st    r1,-[sp]
@@ -94,6 +104,7 @@ xs_swi:
         st    r1,-[sp]
         mov   r1,sp
         mov   sp,#_kstack+512
+        kopen
         st    r1,-[sp]
         call  _k_swi                     ; void k_swi(struct frame *)
         bra   dispatch
@@ -105,9 +116,14 @@ xs_irq0:
         st    r1,-[sp]
         mov   r1,sp
         mov   sp,#_kstack+512
+        kopen
         st    r1,-[sp]
         call  _k_irq                     ; void k_irq(struct frame *)
 dispatch:
+        di                               ; the event is over: nothing may interrupt the scheduler
+        mov   r0,#3
+        mtsr  irqmask,r0                 ; both interrupts are open again for the task (taken at RETI)
+        call  _k_rxcheck                 ; characters that came in during the event: wake the console server
         call  _k_schedule                ; u16 k_schedule(void): the frame of the task to run
 enter:
         mov   sp,r0
@@ -116,13 +132,62 @@ enter:
         popm  #0x7FFF
         reti
 
+        ; ---- IRQ1: the UART receiver.  Fast path: every character in the FIFO goes into the ring (rx_ring, kernel.c) in a few hundred clocks.
+;      From a task: the full path (k_irq1) wakes the console server.  From the kernel (IRQ1 is open there): only rx_flag is set,
+;      k_rxcheck looks at it at the end of the event.  Order: clear the INTC latch first, then look at RX_READY, so a character that
+;      arrives in between is seen (its pulse raises IRQ1 again).
         .align 2
 xs_irq1:
+        pushm #7                         ; r0, r1, r2
+rx_loop:
+        mov   r0,#1
+        stb   r0,[0xFCB2]                ; YSD8004 IRQ_STAT: clear the RX pulse
+        ldb   r0,[0xFC84]                ; YSD8001 STAT
+        and   r0,#2
+        jeq   rx_done                    ; RX_READY = 0: nothing (more) to read
+        ldb   r0,[0xFC82]                ; the byte
+        mov   r1,#2
+        stb   r1,[0xFC84]                ; W2C RX_READY: pop the FIFO
+        mov   r1,[_rx_head]
+        mov   r2,r1
+        add   r2,#1
+        and   r2,#0xFF
+        cmp   r2,[_rx_tail]
+        jeq   rx_full                    ; head + 1 == tail: the ring is full
+        add   r1,#_rx_ring
+        stb   r0,[r1]
+        st    r2,[_rx_head]              ; publish
+        bra   rx_loop
+rx_full:mov   r1,[_rx_drop]
+        add   r1,#1
+        st    r1,[_rx_drop]
+        bra   rx_loop
+rx_done:mov   r0,[_rx_head]
+        cmp   r0,[_rx_tail]
+        jeq   rx_ret                     ; the ring is empty
+        mov   r0,[sp+8]                  ; the PSW the interrupt saved: from a task or from the kernel?
+        and   r0,#0x100
+        jne   rx_user
+        mov   r0,#1
+        st    r0,[_rx_flag]              ; from the kernel: the end of the event takes care of it
+rx_ret: popm  #7
+        reti
+rx_user:mov   r0,[_rx_notified]            ; from a task: the console server is told once, until it has taken the characters
+        tst   r0,r0
+        jne   rx_ret
+        mov   r0,#1
+        st    r0,[_rx_notified]
+        popm  #7                         ; the full entry (k_irq1)
+        bra   xs_irq1_full
+
+        .align 2
+xs_irq1_full:
         pushm #0x7FFF
         mfsr  r1,usp
         st    r1,-[sp]
         mov   r1,sp
         mov   sp,#_kstack+512
+        kopen
         st    r1,-[sp]
         call  _k_irq1                    ; void k_irq1(struct frame *)
         bra   dispatch

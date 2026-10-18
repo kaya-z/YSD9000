@@ -225,6 +225,13 @@ p = subprocess.run([SIM, '-R', '12000000', '-S', IMG, '-i', os.path.join(paste_d
 o = p.stdout.decode('utf-8', 'replace').replace('\r', '')
 check(o.count(line[5:]) == 4 and 'BIN/' in o, 'two 75 character lines typed at 9600 baud speed arrive complete (echo and the output of echo)', o[-500:])
 check('RX overruns' not in o, 'the receiver FIFO did not overflow (interrupt driven console input)', o[-300:])
+# eight short commands pasted at once: the console server writes the echo and the output (9600 baud, polled) and must still empty the FIFO
+line8 = 'echo ' + ''.join(chr(97 + i % 26) for i in range(24))
+open(os.path.join(paste_dir, 'in8.txt'), 'w').write((line8 + '\r') * 8 + 'shutdown\r')
+p = subprocess.run([SIM, '-R', '12000000', '-S', IMG, '-i', os.path.join(paste_dir, 'in8.txt'), '-c', '400000000', LOADER],
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=180)
+o = p.stdout.decode('utf-8', 'replace').replace('\r', '')
+check(o.count(line8[5:]) == 16 and 'RX overruns' not in o, 'eight commands pasted at once at 9600 baud speed all run (echo and output: 16 copies)', o[-600:])
 shutil.rmtree(paste_dir, ignore_errors=True)
 
 print('%d checks, %d failed' % (total, fails))

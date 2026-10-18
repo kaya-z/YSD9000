@@ -62,6 +62,16 @@ static u8  hook_task;           /* receives hook_bits at every tick (0 = nobody)
 static u16 hook_bits;
 static u16 sval;                /* the value result (X) of the system call being handled */
 
+/* The UART receive queue.  The receiver interrupt (entry.s, xs_irq1) moves every character from the 16 character FIFO into this ring
+ * at once, also while the kernel is working (the kernel runs with IRQ1 open): a long system call must not overrun the FIFO.
+ * The console server takes the characters with SYS_RXGET. */
+u8 rx_ring[256];
+volatile u16 rx_head, rx_tail;  /* the interrupt writes at rx_head, SYS_RXGET reads at rx_tail */
+volatile u16 rx_drop;           /* characters lost because the ring was full */
+volatile u8 rx_flag;            /* the interrupt found data while the kernel was running: tell the console server before the next task runs */
+volatile u16 rx_notified;       /* the console server has been told about data and has not looked at the ring since: the interrupt from a task
+                                 * need not take the long way again (one character per 4170 clocks would keep the CPU busy with entries) */
+
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
 /* ------------------------------------------------------------------ */
@@ -340,14 +350,21 @@ void k_irq(struct frame *f)
     check_stack(f);
 }
 
-/* IRQ1: the UART receive FIFO is not empty.  The interrupt is a level: mask it and tell the console server, which takes the
- * characters, and unmasks it when the FIFO is empty. */
+/* IRQ1 from a task (xs_irq1 in entry.s has already moved the characters into rx_ring): tell the console server. */
 void k_irq1(struct frame *f)
 {
     tasks[cur].sp = (u16)f;
-    bsp_rx_irq();
     if (tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);
     check_stack(f);
+}
+
+/* at the end of every kernel event (interrupts off): the receiver interrupt came while the kernel was running */
+void k_rxcheck(void)
+{
+    if (rx_flag) {
+        rx_flag = 0;
+        if (tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);
+    }
 }
 
 static u8 sc_tinfo(u8 me, u8 tid, u16 ubuf, struct frame *mf)
@@ -376,7 +393,7 @@ static u8 sc_priv(u8 me, struct frame *f)
     u16 tidv;
     u8 r = E_OK;
 
-    if (!t->priv && nr != SYS_XBLK) return E_PERM;
+    if (!t->priv && nr != SYS_XBLK && nr != SYS_RXGET) return E_PERM;
     switch (nr) {
     case SYS_HOOK:
         hook_task = me;
@@ -429,6 +446,25 @@ static u8 sc_priv(u8 me, struct frame *f)
         if (!uok(t, SC_Y(f), 512)) return E_FAULT;
         arch_xblk(me, SC_X(f), SC_Y(f), SC_B(f) ? 1 : 0);
         break;
+    case SYS_RXGET: {                           /* X = buffer, Y = size: the characters of the receive ring; the value is the count */
+        u8 tmp[32];
+        u16 n, i, tail;
+        if (!arch_io(me)) return E_PERM;
+        n = (u16)(rx_head - rx_tail) & 255;
+        if (n > SC_Y(f)) n = SC_Y(f);
+        if (n > sizeof(tmp)) n = sizeof(tmp);
+        if (!uok(t, SC_X(f), n)) return E_FAULT;
+        tail = rx_tail;
+        for (i = 0; i < n; i++) {
+            tmp[i] = rx_ring[tail];
+            tail = (tail + 1) & 255;
+        }
+        if (n) arch_to_user(me, SC_X(f), tmp, n);
+        rx_tail = tail;
+        rx_notified = 0;                        /* (an interrupt that comes after this finds the ring non-empty and tells us again) */
+        sval = n;
+        break;
+    }
     default:
         r = E_NOSYS;
     }

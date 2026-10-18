@@ -44,7 +44,6 @@
 /* kernel services of the board */
 void bsp_timer_start(void);      /* start the 50 Hz tick */
 u8   bsp_timer_fired(void);      /* 1 if the tick fired (and acknowledge it) */
-void bsp_rx_irq(void);          /* IRQ1 (the UART receive FIFO is not empty): mask it until the console server has emptied the FIFO */
 void bsp_power_off(void);
 void bsp_putc(char c);           /* polled console output (kernel panic) */
 

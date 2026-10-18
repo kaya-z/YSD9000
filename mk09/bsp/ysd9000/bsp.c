@@ -22,12 +22,6 @@ u8 bsp_timer_fired(void)
     return 1;
 }
 
-void bsp_rx_irq(void)
-{
-    INTC_MASK |= 0x01;              /* (a masked source is not latched) */
-    INTC_STAT = 0x01;               /* drop what is latched, or IRQ1 stays asserted */
-}
-
 void bsp_power_off(void)
 {
     EXIT_PORT = 0;

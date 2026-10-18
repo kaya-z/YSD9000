@@ -24,4 +24,5 @@
 #define SYS_TREAP       21
 #define SYS_POWER       22
 #define SYS_XBLK        23      /* YSD9000: the RAM block store behind the disk (DISK only) */
+#define SYS_RXGET       24      /* YSD9000: take the characters the receiver interrupt has queued (TTY only) */
 #endif

@@ -26,6 +26,7 @@ stubs = {
     'mk_tkill':  ('SYS_TKILL', args(1, 2), '        ret\n'),
     'mk_callg':  ('SYS_CALLG', args(1, 2, 3), '        ret\n'),
     'mk_xblk':   ('SYS_XBLK',  args(1, 2, 3), '        ret\n'),
+    'mk_rxget':  ('SYS_RXGET', args(2, 3), '        mov   r0,r1\n        ret\n'),
     'mk_copyfrom': ('SYS_COPYFROM', args(1, 2, 3, 4), '        ret\n'),
     'mk_copyto': ('SYS_COPYTO', args(1, 2, 3, 4), '        ret\n'),
     'mk_tload':  ('SYS_TLOAD', args(1, 2, 3, 4), '        ret\n'),

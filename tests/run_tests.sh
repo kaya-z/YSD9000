@@ -399,7 +399,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
@@ -430,6 +430,13 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
         echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && ok "fpga: YSD8003A (RTL): MK09 writes files to the card (CMD24, data response, busy)" || bad "fpga: MK09 writes" "$out"
         out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 150000000 -c 500000000 2>&1)
         echo "$out" | grep -q "W2.TXT" && echo "$out" | grep -q "^hi" && ok "fpga: YSD8003A (RTL): the files are on the card after a restart" || bad "fpga: MK09 read back" "$out"
+        # MK09 at the real character rate (9600 baud at 4 MHz): 16 commands pasted at once.  The receiver interrupt must empty the FIFO
+        # while the kernel works (page copies, program loads), and it must not enter the kernel for every character.
+        python3 -c "print(('echo abcdefghijklmnopqrstuvwx\\r'*16)+'shutdown\\r',end='')" > $B/in16.txt
+        cp mk09/build/mk09.img $B/card16.img
+        out=$(timeout 1500 build/fpga/soc_baud/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
+        n=$(echo "$out" | tr -d "\r" | grep -c "abcdefghijklmnopqrstuvwx")
+        [ "$n" -ge 32 ] && echo "$out" | grep -q "exit port" && ok "fpga: MK09 (RTL, 9600 baud): 16 commands pasted at once all run (the receive ring in the kernel)" || bad "fpga: MK09 paste at 9600 baud" "lines with the text: $n of 32 $(echo "$out" | tail -c 300)"
         cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
         out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
         echo "$out" | grep -q "error 14" && ! echo "$out" | grep -q "W.TXT" && ok "fpga: YSD8003A (RTL): a write the card rejects (CRC error response) ends in ERROR, nothing is created" || bad "fpga: MK09 rejected write" "$out"

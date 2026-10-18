@@ -116,6 +116,7 @@ u8  mk_tload(u8 tid, u16 addr, const void *src, u16 n);   /* write into a NEW ta
 u8  mk_treap(u8 *tid, u8 *code);            /* collect an exited task          */
 void mk_power(void);                        /* switch the machine off          */
 u8  mk_xblk(u8 write, u16 blk, void *buf);  /* YSD9000: the RAM block store behind the disk (DISK only): 512 bytes */
+u16 mk_rxget(void *buf, u16 max);           /* YSD9000: take up to max received characters from the kernel's queue (TTY only); returns the count */
 
 /* task information (ps) */
 typedef struct taskinfo {
