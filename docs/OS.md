@@ -194,3 +194,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-12 | ブートローダに UARTBOOT(FPGA 用: SD に OS が無いとき UART から画像を読む。`docs/FPGA.md`) |
 | 0.2.0 | 2026-10-18 | シェルの `reboot`: `SYS_SHUTDOWN` の終了コード 256 でシステムリセット(`hal-reset`、YSD8F00 RESET)。プロセスサーバの `PM_SHUTDOWN` は引数をそのまま渡す |
 | 0.3.0 | 2026-10-18 | ブート ROM が起動時にバージョンを表示(`YSD9000_poc boot ROM 1.0.0`、初版は 1.0.0) |
+| 0.4.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2: `docs/FS.md`)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。DOS モードのアーカイブ位置を 0x40 から 0x30 に(fs サーバとシェルが大きくなったため)。`make run-dos` は `-sd 8003a` |

@@ -6,11 +6,13 @@
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  YFS volume (-a/-d).
  *   0.1.0  2026-10-09  Kernels up to 120 sectors (FUZIX port).
+ *   0.1.0  2026-10-18  YFS version 2 (writable): a free-sector bitmap, allocated-sector count in rsv1, free space at the end (-f).
  * ============================================================ */
 /* ysd-mkdisk : build an SD card image for the YSD8003 storage controller.
  *
  *   ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map [-r romfs.bin] [-b PPN] [-K PPN] [-n name]
- *               [-a /path=hostfile]... [-d /dir]...       add a YFS file system volume (docs/FS.md) after the OS
+ *               [-a /path=hostfile]... [-d /dir]... [-f NSECTORS]   add a YFS file system volume (docs/FS.md) after the OS;
+ *                                                  -f = free sectors at the end of the volume (default 2048 = 1 MB; 0 = read only, YFS v1)
  *   ysd-mkdisk -o disk.img -a /path=hostfile ...  data card: a YFS volume at LBA 0 (no OS)
  *   ysd-mkdisk -o disk.img -p NSECTORS            test-pattern disk (no OS): byte i of sector n = (7n + i) & 255
  *   ysd-mkdisk -o disk.img -z NSECTORS            all-zero disk (no OS)
@@ -58,7 +60,7 @@ static node_t *add_node(const char *path, int is_dir)
     }
     return cur;
 }
-static unsigned yfs_next;
+static unsigned yfs_next, yfs_free = 2048;
 static void yfs_assign(node_t *d)
 {
     d->dsect = d->nkid ? (d->nkid * 32 + 511) / 512 : 1;
@@ -76,30 +78,54 @@ static void yfs_emit(node_t *d, uint8_t *v)
         uint8_t *e = v + (size_t)d->start * SECT + 32 * i;
         strncpy((char *)e, k->name, 15);
         unsigned size = k->is_dir ? k->nkid * 32 : (unsigned)k->size;
+        unsigned alloc = k->is_dir ? k->dsect : (unsigned)((k->size + 511) / 512);
         e[16] = k->is_dir ? 2 : 1;
         e[18] = k->exec ? 1 : 0;
         e[20] = k->start & 0xFF; e[21] = (k->start >> 8) & 0xFF; e[22] = (k->start >> 16) & 0xFF; e[23] = k->start >> 24;
         e[24] = size & 0xFF; e[25] = (size >> 8) & 0xFF; e[26] = (size >> 16) & 0xFF; e[27] = size >> 24;
+        if (yfs_free) p16(e + 30, alloc);                       /* v2: allocated sectors */
         if (k->is_dir) yfs_emit(k, v);
         else if (k->size) memcpy(v + (size_t)k->start * SECT, k->data, k->size);
     }
 }
-/* returns the number of sectors appended to d */
+/* returns the number of sectors appended to d.  Version 1 (-f 0): superblock, root, files (read only).
+   Version 2: superblock, bitmap (1 bit per sector of the volume, 1 = used), root, files, then the free sectors. */
 static unsigned yfs_build(buf_t *d, const char *label)
 {
+    unsigned bmsec = 0, used, total;
     yfs_next = 1;
+    if (yfs_free) {                                      /* the bitmap covers the volume: its own size depends on the volume size */
+        yfs_assign(&root);                               /* (first pass: how many sectors are in use) */
+        used = yfs_next;
+        total = used + yfs_free;
+        bmsec = (total + 4095) / 4096;
+        while ((used + bmsec + yfs_free + 4095) / 4096 > bmsec) bmsec++;
+        total = used + bmsec + yfs_free;
+        yfs_next = 1 + bmsec;
+    }
     yfs_assign(&root);
+    used = yfs_next;
+    total = yfs_free ? used + yfs_free : used;
     size_t at = d->len;
-    for (size_t i = 0; i < (size_t)yfs_next * SECT; i++) buf_put8(d, 0);
+    for (size_t i = 0; i < (size_t)total * SECT; i++) buf_put8(d, 0);
     uint8_t *v = d->p + at;
     memcpy(v, "YFS1", 4);
-    p16(v + 4, 1);
-    p16(v + 8, yfs_next & 0xFFFF); p16(v + 10, yfs_next >> 16);
+    p16(v + 4, yfs_free ? 2 : 1);
+    p16(v + 8, total & 0xFFFF); p16(v + 10, total >> 16);
     p16(v + 12, root.start & 0xFFFF); p16(v + 14, root.start >> 16);
     p16(v + 16, root.dsect);
+    if (yfs_free) {
+        p16(v + 20, 1 & 0xFFFF); p16(v + 22, 0);         /* bitmap start (volume relative) and sectors */
+        p16(v + 24, bmsec);
+    }
     strncpy((char *)v + 32, label, 31);
     yfs_emit(&root, v);
-    return yfs_next;
+    if (yfs_free) {
+        uint8_t *bm = v + SECT;
+        for (unsigned i = 0; i < used; i++) bm[i >> 3] |= 1 << (i & 7);
+        for (unsigned i = total; i < bmsec * 4096; i++) bm[i >> 3] |= 1 << (i & 7);     /* bits past the end of the volume: used */
+    }
+    return total;
 }
 
 static unsigned sum16(const uint8_t *p, size_t n) { unsigned s = 0; for (size_t i = 0; i + 1 < n; i += 2) s += p[i] | (p[i + 1] << 8); return s & 0xFFFF; }
@@ -130,6 +156,7 @@ int main(int argc, char **argv)
             f->data = b; f->size = n; f->exec = n >= 2 && b[0] == 'Y' && b[1] == 'X'; nfiles++;
         }
         else if (!strcmp(argv[i], "-d") && i + 1 < argc) { add_node(argv[++i], 1); nfiles++; }
+        else if (!strcmp(argv[i], "-f") && i + 1 < argc) yfs_free = strtoul(argv[++i], NULL, 0);
         else die("usage: ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map [-r romfs.bin] [-b PPN] [-K PPN] [-n name]\n"
                  "       ysd-mkdisk -o disk.img -p NSECTORS | -z NSECTORS");
     }

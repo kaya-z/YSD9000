@@ -262,16 +262,87 @@ done
 out=$(fsrun "-R 12000000 -I A5 -S build/disk.img"); fschk dos "file system with -I A5" "fstest: PASS"
 # no card / a card without a YFS volume / broken executables
 out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
-fschk nocard "ls reports an I/O error" "error -12"
+fschk nocard "ls reports an I/O error" "I/O error (no card?)"
 fschk nocard "run of a card program fails cleanly" "no such program"
 fschk nocard "ROM programs still run" "Hello from a C program in user mode"
 out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/pat8.img -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
-fschk noyfs "ls reports no file system" "error -13"
+fschk noyfs "ls reports no file system" "no YFS file system"
 head -c 100 build/uc/sdhello.yxe > $B/trunc.yxe
 bin/ysd-mkdisk -o $B/bad.img -a /bin/trunc=$B/trunc.yxe -a /bin/text=tests/sd/motd.txt -a /bin/sdnop=build/uc/sdnop.yxe
 printf 'run /bin/trunc\nrun /bin/text\nrun /bin/sdnop\nrun /bin/none\nls /bin\nshutdown\n' > $B/bad_in.txt
 out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
 [ "$(echo "$out" | grep -c 'no such program')" = "1" ] && [ "$(echo "$out" | grep -c 'cannot start program')" = "2" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text executables are rejected by the kernel, a missing one by the process server; the system keeps running" || bad "bad executables" "$out"
+
+echo "== YFS version 2: writing files and directories (fs server + sdrv BLK_WRITE, YSD8003A in the simulator)"
+python3 tests/yfs_check.py build/disk.img >$B/ycheck.txt 2>&1 && ok "mkdisk: the OS disk's YFS volume is consistent (bitmap, extents)" || bad "yfs_check build/disk.img" "$(cat $B/ycheck.txt)"
+python3 tests/yfs_check.py build/data.img >$B/ycheck.txt 2>&1 && ok "mkdisk: the data card's YFS volume is consistent" || bad "yfs_check build/data.img" "$(cat $B/ycheck.txt)"
+printf 'run /bin/fswtest\nshutdown\n' > $B/fsw_in.txt
+wr() { bin/ysd-sim -q -F -P 20000 -i $B/fsw_in.txt -c 8000000000 "$@" build/os/kernel.hex 2>&1; }
+out=$(wr -R 12000000 -S build/disk.img)
+echo "$out" | grep -q "fswtest: PASS (read only" && ok "yfs: the YSD8003 (no write) refuses every change with FS_EROFS and the volume is readable" || bad "yfs read only (YSD8003)" "$out"
+bin/ysd-mkdisk -o $B/v1.img -f 0 -a /etc/motd=tests/sd/motd.txt -a /bin/fswtest=build/uc/fswtest.yxe 2>/dev/null
+out=$(wr -R 900000 -L 0x80000:build/rom.bin -sd 8003a -S $B/v1.img)
+echo "$out" | grep -q "fswtest: PASS (read only" && ok "yfs: a version 1 volume (mkdisk -f 0) is read only on a YSD8003A too" || bad "yfs version 1 volume" "$out"
+cp build/disk.img $B/yw.img
+out=$(wr -R 12000000 -sd 8003a -sdw -S $B/yw.img)
+echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest (create, write, append, move/grow, truncate, directories, rename, unlink, full card, free space returned)" || bad "yfs fswtest (dos)" "$out"
+python3 tests/yfs_check.py $B/yw.img --expect '/keep=kept\n' --expect '/keepdir/a=A' >$B/ycheck.txt 2>&1 && ok "yfs: the image written by fswtest is consistent (bitmap = extents) and has the files that were left" || bad "yfs_check after fswtest" "$(cat $B/ycheck.txt)"
+cp build/data.img $B/yw2.img
+out=$(wr -R 900000 -L 0x80000:build/rom.bin -sd 8003a -sdw -S $B/yw2.img)
+echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest on the data card (ROMFS mode)" || bad "yfs fswtest (romfs)" "$out"
+python3 tests/yfs_check.py $B/yw2.img --expect '/keep=kept\n' >$B/ycheck.txt 2>&1 && ok "yfs: the data card is consistent after fswtest" || bad "yfs_check data card" "$(cat $B/ycheck.txt)"
+cp build/disk.img $B/yw3.img
+out=$(wr -R 12000000 -I A5 -sd 8003a -sdw -S $B/yw3.img)
+echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest with -I A5" || bad "yfs fswtest -I A5" "$out"
+# the shell: cd / pwd / mkdir / write / append / cat / cp / mv / rm / rmdir / df, relative paths, a second boot sees the files
+cat > $B/ysh_in.txt <<'EOT'
+pwd
+cd bin
+pwd
+cd ..
+cat etc/motd
+cd /nosuch
+cd /etc/motd
+mkdir work
+cd work
+write a.txt hello from the YMK shell
+append a.txt second line
+cat a.txt
+mkdir sub
+cp a.txt sub
+cp a.txt ../b.txt
+mv ../b.txt sub/c.txt
+ls sub
+cd sub/..
+pwd
+rm sub
+rmdir sub
+rm sub/a.txt
+rm sub/c.txt
+ls sub
+mkdir keep
+write keep/note.txt kept across the restart
+write /top.txt a file in the root
+run /bin/sdhello
+cd /bin
+run sdhello
+cd /
+df
+shutdown
+EOT
+cp build/disk.img $B/ysh.img
+out=$(bin/ysd-sim -q -F -P 60000 -sd 8003a -sdw -S $B/ysh.img -i $B/ysh_in.txt -R 12000000 -c 30000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
+n=0; for pat in "^ymk> pwd" "^/bin$" "^YMK SD card: hello from /etc/motd" "no such file or directory" "not a directory" "^hello from the YMK shell" "^second line" "^a.txt 37" "^c.txt 37" "^/work$" "is a directory (use rmdir)" "directory not empty" "Hello from an application stored on the SD card" "writable YFS v2"; do
+    echo "$out" | grep -q "$pat" || { n=$((n+1)); echo "    missing: $pat"; }
+done
+[ $n = 0 ] && ok "yfs: shell session (relative paths, mkdir, write, append, cp, mv, rm, rmdir, run from the current directory, df)" || bad "yfs shell session" "$(echo "$out" | tail -40)"
+python3 tests/yfs_check.py $B/ysh.img --expect '/top.txt=a file in the root\n' --expect '/work/keep/note.txt=kept across the restart\n' --expect '/work/a.txt=hello from the YMK shell\nsecond line\n' >$B/ycheck.txt 2>&1 && ok "yfs: the files written from the shell are on the card and the volume is consistent" || bad "yfs_check after the shell session" "$(cat $B/ycheck.txt)"
+printf 'cat /top.txt\ncat /work/keep/note.txt\nls /work\nshutdown\n' > $B/ysh2_in.txt
+out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -S $B/ysh.img -i $B/ysh2_in.txt -R 12000000 -c 8000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
+echo "$out" | grep -q "^a file in the root" && echo "$out" | grep -q "^kept across the restart" && echo "$out" | grep -q "^a.txt 37" && ok "yfs: after a restart the files are read back from the card" || bad "yfs restart" "$out"
+printf 'mkdir x\nwrite /y.txt z\nrm /etc/motd\ndf\nls /\nshutdown\n' > $B/ysh3_in.txt
+out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -sdro -S build/disk.img -i $B/ysh3_in.txt -R 12000000 -c 8000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
+[ "$(echo "$out" | grep -c 'read only (this card cannot be written)')" = "3" ] && echo "$out" | grep -q "read only YFS v2" && ! echo "$out" | grep -q "^y.txt" && ok "yfs: a write protected card: mkdir / write / rm are refused, df says read only" || bad "yfs write protected" "$out"
 
 echo "== UART receive at the 9600 baud line rate (no testbench flow control): the kernel fast path and the RX ring"
 printf 'help\nps\n1 2 + .\n: sq dup * ;\n5 sq .\n' > $B/rate1.txt
@@ -472,6 +543,11 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
         out=$(timeout 1500 build/fpga/soc_baud/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
         n=$(echo "$out" | tr -d "\r" | grep -c "abcdefghijklmnopqrstuvwx")
         [ "$n" -ge 32 ] && echo "$out" | grep -q "exit port" && ok "fpga: MK09 (RTL, 9600 baud): 16 commands pasted at once all run (the receive ring in the kernel)" || bad "fpga: MK09 paste at 9600 baud" "lines with the text: $n of 32 $(echo "$out" | tail -c 300)"
+        # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
+        printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
+        cp build/disk.img $B/yrtl.img
+        out=$(timeout 1500 build/fpga/soc/Vysd_soc -S $B/yrtl.img -W -P 40000 -i $B/yrtl_in.txt -R 60000000 -c 400000000 2>&1 | tr -d "\r")
+        echo "$out" | grep -q "^hello from RTL" && echo "$out" | grep -q "writable YFS v2" && echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && python3 tests/yfs_check.py $B/yrtl.img --expect '/t/a.txt=hello from RTL\n' >$B/ycheck.txt 2>&1 && ok "fpga: YMK writes a file to the card through the RTL (mkdir, write, cat, df); the image is consistent" || bad "fpga: YMK writes (RTL)" "$out $(cat $B/ycheck.txt)"
         cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
         out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
         echo "$out" | grep -q "error 14" && ! echo "$out" | grep -q "W.TXT" && ok "fpga: YSD8003A (RTL): a write the card rejects (CRC error response) ends in ERROR, nothing is created" || bad "fpga: MK09 rejected write" "$out"

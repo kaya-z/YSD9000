@@ -7,6 +7,7 @@
 \   0.1.0  2026-10-04  Memory server protocol constants.
 \   0.1.0  2026-10-04  Process server protocol constants.
 \   0.1.0  2026-10-03  File system protocol constants.
+\   0.1.0  2026-10-18  FS_CREATE..FS_STATFS (YFS version 2).
 \ ============================================================
 \ service protocols (shared ABI between servers and clients; the C twin is os/include/ysdos.h)
 \ console server: tag low byte = operation, tag high byte = byte count (CON_WRITE)
@@ -20,6 +21,12 @@
 3 CONSTANT FS_READDIR     \ arg = index, the 32-byte entry is stored at buf -> 0, or 1 at the end
 4 CONSTANT FS_EXEC        \ loads and starts the file as a program (arg = priority) -> tid
 5 CONSTANT FS_INFO
+7 CONSTANT FS_CREATE      \ arg = 1 file / 2 directory: a new empty one
+8 CONSTANT FS_WRITE       \ offset (<= size), buf, len -> bytes written
+9 CONSTANT FS_TRUNC       \ off = the new size (<= size)
+10 CONSTANT FS_UNLINK     \ a file or an empty directory
+11 CONSTANT FS_RENAME     \ the new path is the string at buf
+12 CONSTANT FS_STATFS     \ buf = 6 words: total (lo hi), free (lo hi), flags (bit0 writable), version
 \ process server (os/user/pm.c): tag = operation, w1 = address of the request block pmreq (8 bytes: name arg buf tid)
 1 CONSTANT PM_SPAWN       \ name, arg = priority -> tid
 2 CONSTANT PM_RUN         \ spawn and wait -> exit code in w1 (the reply comes when the program ends)

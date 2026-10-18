@@ -84,7 +84,7 @@ C コンパイラ側で OS 記述に必要な機能: `interrupt` / `naked` / `se
 
 ## その他
 - `ysd-mkfuzixbin` — FUZIX 実行形式のヘッダ付け(`docs/FUZIX.md`)。
-- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — YMK の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
+- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — YMK の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-f セクタ数` はボリュームの終わりに付ける空き領域(既定 2048 = 1 MB。YFS 版数 2 で書込み可。`-f 0` は読出し専用の版数 1)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
 
 ## 拡張・移植のロードマップ
 float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィールド / C++ は未対応。RTL 実装は `docs/ISA.md` §10 と `ref/` の周辺 RTL を再利用可能。
@@ -100,3 +100,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.1.0 | 2026-10-04 | ysd-sim -fifo |
 | 0.1.0 | 2026-10-09 | ysd-cc: 隣接する文字列リテラルの連結、-I の探索順。ysd-mkfuzixbin(FUZIX の移植) |
 | 0.2.0 | 2026-10-18 | ysd-cc: `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式、メモリオペランド、`[Rb]+`、インライン展開)。`tests/c/t_opt2.c`。Dhrystone +32% |
+| 0.3.0 | 2026-10-18 | ysd-mkdisk: YFS 版数 2(空きセクタのビットマップ、`-f`)。`tests/yfs_check.py`(YFS ボリュームの検査) |

@@ -4,10 +4,11 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-18  BLK_WRITE (YSD8003A: CMD24), BLK_INFO flags (w3).
  * ============================================================ */
 /* SD card block driver (user mode server for the YSD8003 storage controller).  Needs F_IO (the I/O page).
  * Polls SD_STAT, yielding the CPU between polls (the IRQ1 line is owned by the console server).
- * Protocol: BLK_READ / BLK_INFO (os/include/ysdos.h). */
+ * Protocol: BLK_READ / BLK_INFO / BLK_WRITE (os/include/ysdos.h).  Writes need the YSD8003A (SD_ID bit0). */
 #include "ysdos.h"
 #include "ysd9000.h"
 
@@ -29,6 +30,24 @@ static int read_block(unsigned lo, unsigned hi)
     return 0;
 }
 
+static int write_block(unsigned lo, unsigned hi)
+{
+    unsigned char s;
+    unsigned i;
+    if (!(SD_ID & 1)) return -2;                              /* YSD8003: no write */
+    if (SD_ID & 2) return -2;                                 /* the card is write protected */
+    SD_BUF_PTR = 0;
+    for (i = 0; i < 512; i++) SD_DATA = blk[i];
+    SD_LBA_LO = lo; SD_LBA_HI = hi;
+    SD_CMD = 1; SD_CMD = 2;                                   /* WRITE_SETUP, EXEC */
+    for (;;) {
+        s = SD_STAT;
+        if (s & (SD_ERROR | SD_READY)) break;
+        ysd_yield();
+    }
+    return (s & SD_ERROR) ? -1 : 0;
+}
+
 int main(void)
 {
     ysd_msg_t m;
@@ -43,8 +62,13 @@ int main(void)
             if (st == 0) st = ysd_putdata(from, (unsigned)m.w3, blk, 512);
             m.tag = st < 0 ? st : 0;
             break;
+        case BLK_WRITE:
+            st = ysd_getdata(from, (unsigned)m.w3, blk, 512) < 0 ? -5 : write_block((unsigned)m.w1, (unsigned)m.w2);
+            m.tag = st;
+            break;
         case BLK_INFO:
             m.w1 = (int)SD_DISK_LO; m.w2 = (int)SD_DISK_HI;
+            m.w3 = (SD_ID & 1) ? ((SD_ID & 2) ? 3 : 1) : 0;   /* bit0 writes supported, bit1 write protected */
             m.tag = (SD_DISK_LO | SD_DISK_HI) ? 0 : -1;
             break;
         default:

@@ -10,6 +10,7 @@
  *   0.1.0  2026-10-04  Memory server protocol, pager calls, F_MEM.
  *   0.1.0  2026-10-04  Shared memory protocol and calls.
  *   0.1.0  2026-10-04  FS_PROG, SYS_ROMREAD, ysd_fs_prog, ysd_taskflags.
+ *   0.1.0  2026-10-18  BLK_WRITE; FS_CREATE/WRITE/TRUNC/UNLINK/RENAME, FS_STATFS, new error codes, ysd_fs_create/write/... (YFS version 2).
  * ============================================================ */
 /* YMK user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
@@ -78,9 +79,13 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 
 /* ---- block driver service (os/user/sdrv.c, YSD8003 SD card) ----------------------------------------
  * BLK_READ: w1 = LBA low, w2 = LBA high, w3 = address of a 512-byte writable buffer in the caller -> reply tag = 0 / <0
- * BLK_INFO: -> reply tag = 0 (card initialised) / <0 (no card), w1/w2 = sector count low/high               */
+ * BLK_INFO: -> reply tag = 0 (card initialised) / <0 (no card), w1/w2 = sector count low/high, w3 = flags (bit0 writes supported
+ *            = YSD8003A, bit1 the card is write protected)
+ * BLK_WRITE: w1 = LBA low, w2 = LBA high, w3 = address of a 512-byte readable buffer in the caller -> reply tag = 0 / -1 (card error)
+ *            / -2 (no write support or write protected) / -5 (bad buffer)                                          */
 #define BLK_READ 1
 #define BLK_INFO 2
+#define BLK_WRITE 3
 
 /* ---- memory server (os/user/mm.c; docs/MM.md) -----------------------------------------------------------
  * The kernel forwards page faults inside a task's lazy heap to the memory server (the pager).  The server applies
@@ -128,11 +133,23 @@ typedef struct { unsigned tid, state, prio, parent; char name[12]; } pm_ent_t;  
 #define FS_EXEC 4
 #define FS_INFO 5
 #define FS_PROG 6                /* program name (or /rom/name) -> tag = program id of the ROM program archive, FS_ENOENT */
+/* writing (YFS version 2 on a YSD8003A card; a version 1 volume or a card that cannot write gives FS_EROFS) */
+#define FS_CREATE 7              /* path, arg = FS_TYPE_FILE or FS_TYPE_DIR: a new empty file / directory (FS_EEXIST if it exists) */
+#define FS_WRITE 8               /* path (an existing file), offset, buf, len: write; offset <= size (append at size); -> bytes written */
+#define FS_TRUNC 9               /* path (a file), off = new size (<= the size): cut the file; frees the sectors behind it */
+#define FS_UNLINK 10             /* path: remove a file or an empty directory */
+#define FS_RENAME 11             /* path -> the path at buf (a NUL-terminated string in the caller's memory); files and directories */
+#define FS_STATFS 12             /* buf = 6 words: total sectors (lo, hi), free sectors (lo, hi), flags (bit0 writable), version */
 #define FS_ENOENT (-10)          /* no such file or directory */
 #define FS_ENOTDIR (-11)         /* path component is not a directory / operation needs a file */
 #define FS_EIO (-12)             /* no card or read error */
 #define FS_ENOFS (-13)           /* no valid YFS volume */
 #define FS_EBIG (-14)            /* file too large to load */
+#define FS_EEXIST (-15)          /* the name exists */
+#define FS_ENOSPC (-16)          /* no free sectors (or no contiguous run big enough), or the directory cannot grow */
+#define FS_EROFS (-17)           /* read only: version 1 volume, YSD8003 (no write), or a write protected card */
+#define FS_ENOTEMPTY (-18)       /* the directory is not empty */
+#define FS_EINVAL (-19)          /* bad argument (offset beyond the end, bad name, rename into itself, /rom ...) */
 #define FS_TYPE_FILE 1
 #define FS_TYPE_DIR 2
 typedef struct { unsigned path, off_lo, off_hi, buf, len, arg; } fs_req_t;       /* 12 bytes */
@@ -194,6 +211,12 @@ int ysd_fs_read(const char *path, unsigned long offset, void *buf, unsigned len)
 int ysd_fs_readdir(const char *dir, unsigned index, fs_dirent_t *ent);               /* 0 ok, 1 end of directory, <0 error */
 int ysd_fs_exec(const char *path, int prio);
 int ysd_fs_prog(const char *name);                                                   /* ROM program id / <0 */
+int ysd_fs_create(const char *path, int type);                                       /* 0 / <0: an empty file (FS_TYPE_FILE) or directory (FS_TYPE_DIR) */
+int ysd_fs_write(const char *path, unsigned long offset, const void *buf, unsigned len);   /* bytes written / <0 */
+int ysd_fs_trunc(const char *path, unsigned long size);                              /* 0 / <0 */
+int ysd_fs_unlink(const char *path);                                                 /* 0 / <0: a file or an empty directory */
+int ysd_fs_rename(const char *from, const char *to);                                 /* 0 / <0 */
+int ysd_fs_statfs(unsigned long *total, unsigned long *free_sectors, int *writable); /* 0 / <0 */
 int ysd_taskflags(int tid);                                                           /* privileges (F_*) of a task, <0 if none */                                         /* tid / <0 */
 void ysd_flush(void);
 unsigned long ysd_cycles(void);                         /* 32-bit clock counter (mfsr cyclo/cychi) */
