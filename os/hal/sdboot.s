@@ -1,12 +1,13 @@
 ; ============================================================
 ; YSD9000_poc  os/hal/sdboot.s
 ; Version : 0.1.0
-; Date    : 2026-10-03
+; Date    : 2026-10-18
 ; History :
 ;   0.1.0  2026-10-03  Initial release.
 ;   0.1.0  2026-10-03  Boot ROM title and SD card status lines.
 ;   0.1.0  2026-10-12  UARTBOOT (FPGA build): an image can be loaded over the UART when the card has no OS.
 ;   0.1.0  2026-10-09  Kernels up to 120 sectors (only frames 0-6 are mapped here; for the FUZIX port).
+;   0.1.0  2026-10-18  The title line shows the boot ROM version: "YSD9000_poc boot ROM 1.0.0" (the first release of the ROM).
 ; ============================================================
 ; YMK boot loader (runs from the boot ROM, page 7 = logical 7000, reset vector 0).
 ;
@@ -331,7 +332,7 @@ puts:   ldb   r0,[r6]+
         bra   puts
 2:      ret
 
-msg_title:  .asciz "\nYSD9000_poc boot ROM\n"
+msg_title:  .asciz "\nYSD9000_poc boot ROM 1.0.0\n"   ; the boot ROM version (not the version of this file)
 msg_sd:     .asciz "  SD card : OS found, loading (DOS mode)\n"
 msg_nocard: .asciz "  SD card : not present, ROMFS mode\n"
 msg_noos:   .asciz "  SD card : no OS found, ROMFS mode\n"

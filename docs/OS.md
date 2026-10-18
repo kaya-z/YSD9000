@@ -113,10 +113,10 @@ shell ─→ pm ──→ fs ──→ sdrv ──→ (YSD8003 SD)
 | **ROMFS モード** | カード無し/OS 無し/ヘッダ不正/イメージ破損 | ブート ROM のカーネル | プログラム ROM(物理 80000-)のアーカイブ |
 
 (「DOS モード」は「ディスクから OS を読み込んで動く」モードと解釈した。)
-ブートローダはまず `YSD9000_poc boot ROM` を出し、SD カードの判定結果を 1 行で表示する: `SD card : OS found, loading (DOS mode)` / `SD card : not present, ROMFS mode` / `SD card : no OS found, ROMFS mode` / `SD card : invalid OS header, ROMFS mode` / `SD card : OS image corrupt, ROMFS mode`。続いてカーネルがロゴとバージョン(`src/common/version.h` から生成)、起動モード、メモリ量を表示し、init が各サーバの起動状況(`[ ok ] …`)を表示してシェルのバナーが出る。DOS モードの例:
+ブートローダはまず `YSD9000_poc boot ROM 1.0.0`(ブート ROM のバージョン。初版は 1.0.0)を出し、SD カードの判定結果を 1 行で表示する: `SD card : OS found, loading (DOS mode)` / `SD card : not present, ROMFS mode` / `SD card : no OS found, ROMFS mode` / `SD card : invalid OS header, ROMFS mode` / `SD card : OS image corrupt, ROMFS mode`。続いてカーネルがロゴとバージョン(`src/common/version.h` から生成)、起動モード、メモリ量を表示し、init が各サーバの起動状況(`[ ok ] …`)を表示してシェルのバナーが出る。DOS モードの例:
 
 ```
-YSD9000_poc boot ROM
+YSD9000_poc boot ROM 1.0.0
   SD card : OS found, loading (DOS mode)
 
   __   __  __  __   _  __
@@ -193,3 +193,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-09 | ブートローダが 120 セクタ(60 KB)までのカーネルを読む(FUZIX の移植。`docs/FUZIX.md`) |
 | 0.1.0 | 2026-10-12 | ブートローダに UARTBOOT(FPGA 用: SD に OS が無いとき UART から画像を読む。`docs/FPGA.md`) |
 | 0.2.0 | 2026-10-18 | シェルの `reboot`: `SYS_SHUTDOWN` の終了コード 256 でシステムリセット(`hal-reset`、YSD8F00 RESET)。プロセスサーバの `PM_SHUTDOWN` は引数をそのまま渡す |
+| 0.3.0 | 2026-10-18 | ブート ROM が起動時にバージョンを表示(`YSD9000_poc boot ROM 1.0.0`、初版は 1.0.0) |

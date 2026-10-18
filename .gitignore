@@ -4,3 +4,6 @@ core
 *.o
 TXT/
 
+
+# not published (internal review)
+docs/UART115200.md
