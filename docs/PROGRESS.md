@@ -5,7 +5,7 @@
 - [x] アセンブラ ysd-as (src/as/as.c): ラベル/式/前方参照/分岐緩和/マクロ/.rept/条件/.comm/.incbin/.reg、インラインasm用バックエンド
 - [x] リンカ ysd-ld (src/ld/ld.c): YOF/YAR、COMDAT無し、COMMON、弱シンボル、VMA/LMA、Intel HEX / YXE / bin / map 出力
 - [x] シミュレータ ysd-sim (src/sim/sim.c): CPU+MMU+YSD8001/8002/8004(RTL準拠)、サイクル計測、Dhrystone報告(-D/SW_*)
-- [x] Cコンパイラ ysd-cc (src/cc): cpp → parse → IR(三番地) → opt(-O1) → regalloc(線形走査) → asm。long(32bit)は16bit対に展開
+- [x] Cコンパイラ ysd-cc (src/cc): cpp → parse → IR(三番地) → opt(-O1 / -O2) → regalloc(線形走査) → asm。long(32bit)は16bit対に展開
 - [x] libc (lib/): string/stdio/stdlib/ctype/rt(long乗除算)、bare-metal crt0
 - [x] Dhrystone 2.1 (bench/dhrystone.c): 検証値OK。2000runs = 966 D/s (0.55 DMIPS)
 - [x] Forth コンパイラ ysd-forth (「Forceコンパイラ」= Forth と解釈): Forth→DTCアセンブリ、CODE/ASM:=インラインasm、[IF]、ヘッダ/immediate

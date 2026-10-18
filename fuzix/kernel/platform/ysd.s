@@ -267,12 +267,17 @@ _ysd_halt:
         halt
         ret
 
-; ---- void ysd_copy4k(void): copy the frame in window D to the frame in window E ----------------------------------
-        .global _ysd_copy4k
-_ysd_copy4k:
+; ---- void ysd_copy1k(uint16_t q): copy the quarter q (1 KB) of the frame in window D to the frame in window E -------
+;      (a whole frame in one go keeps the kernel from looking at the UART for 40000 clocks)
+        .global _ysd_copy1k
+_ysd_copy1k:
+        mov   r0,[sp+2]
+        shl   r0,#10
         mov   r1,#0xD000
+        add   r1,r0
         mov   r2,#0xE000
-        mov   r3,#2048
+        add   r2,r0
+        mov   r3,#512
 1:      mov   r0,[r1]+
         st    r0,[r2]+
         dec   r3

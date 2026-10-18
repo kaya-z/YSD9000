@@ -65,6 +65,29 @@ for lvl in 0 1 2; do
         else bad "$n -O$lvl (compile)" "$(head -5 $B/$n.err)"; fi
     done
 done
+# what -O2 is for: the code it generates has the shapes that make it fast (the sources are small, the checks are on the assembly)
+B=build/o2shape; mkdir -p $B
+cat > $B/s.c <<'EOS'
+int a[100]; char b[100]; int g, h;
+int idx(int i) { return a[i]; }
+int mul3(int x) { return x * 3; }
+int mul100(int x) { return x * 100; }
+void cp(char *d, char *s) { while ((*d++ = *s++)) ; }
+int sumg(int x) { return x - g; }
+static int sq(int x) { return x * x + 1; }
+int use_sq(int y) { return sq(y) + sq(3); }
+int hoist(int n, int k) { int s = 0, i; for (i = 0; i < n; i++) s += k * 9 + g; return s; }
+EOS
+bin/ysd-cc -O2 -S -I lib/include $B/s.c -o $B/s2.s && bin/ysd-cc -O1 -S -I lib/include $B/s.c -o $B/s1.s
+fn() { awk -v f="^$1:" '$0 ~ f {p=1; next} p && /^\t\.(text|comm|data)/ {exit} p' $2; }
+fn _idx $B/s2.s | grep -q '\[r[0-9]*+_a\]' && ok "-O2: a[i] is one access [Rindex+_a]" || bad "-O2 a[i]" "$(fn _idx $B/s2.s)"
+! fn _mul3 $B/s2.s | grep -q 'mul ' && fn _mul3 $B/s2.s | grep -q 'shl' && ok "-O2: x*3 is a shift and a subtract, no MUL" || bad "-O2 x*3" "$(fn _mul3 $B/s2.s)"
+! fn _mul100 $B/s2.s | grep -q 'mul ' && ok "-O2: x*100 has no MUL" || bad "-O2 x*100" "$(fn _mul100 $B/s2.s)"
+fn _cp $B/s2.s | grep -q '\]+' && ok "-O2: *d++ = *s++ uses the post-increment mode" || bad "-O2 post-increment" "$(fn _cp $B/s2.s)"
+fn _sumg $B/s2.s | grep -q 'sub r[0-9]*,\[_g\]' && ok "-O2: a global as the right operand is a memory operand (sub r,[_g])" || bad "-O2 memory operand" "$(fn _sumg $B/s2.s)"
+! grep -q '^_sq:' $B/s2.s && ! fn _use_sq $B/s2.s | grep -q 'call' && ok "-O2: the small static function is inlined and not emitted" || bad "-O2 inline" "$(fn _use_sq $B/s2.s)"
+grep -q '^_sq:' $B/s1.s && ok "-O1: the same function is a real function" || bad "-O1 sq" ""
+n=$(fn _hoist $B/s2.s | sed -n '/^\.LF[0-9_]*:/,/blt\|bne\|bgt/p' | grep -c 'mul\|shl #3\|\[_g\]'); [ "$n" = "0" ] && ok "-O2: the invariant k*9 and the load of g are outside the loop" || bad "-O2 loop invariants" "$(fn _hoist $B/s2.s)"
 out=$(B=build/mixed; mkdir -p $B; bin/ysd-cc -c -I lib/include tests/mixed/m_main.c -o $B/main.o && bin/ysd-as -o $B/asm.o tests/mixed/m_asm.s && bin/ysd-forth -c -I forth -o $B/forth.o tests/mixed/m_forth.fs && bin/ysd-ld -T os/ld/bare.ld -o $B/mixed $B/main.o $B/asm.o $B/forth.o build/lib/crt0_bare.o build/lib/libbare.a build/lib/libc.a && $SIM $B/mixed.hex 2>&1)
 [ "$out" = "asm=42 forth=42 callback=50" ] && ok "mixed C + asm + Forth objects" || bad "mixed-language link" "$out"
 
@@ -133,6 +156,7 @@ done
 echo "== YSD8003 storage controller and SD boot (DOS mode / ROMFS fallback)"
 B=build/sd; mkdir -p $B
 bin/ysd-mkdisk -o $B/pat8.img -p 8 && bin/ysd-mkdisk -o $B/zero.img -z 64
+make -s build/t_sd.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
 out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
 # peripheral conformance (docs/PERIPHERALS.md, "仕様との適合確認"): the same programs run on the simulator here and on the RTL below

@@ -16,7 +16,8 @@ extern void ysd_mapw(uint16_t index, uint16_t entry);
 extern uint16_t ysd_faddr(void);
 extern void ysd_wait(void);
 extern void ysd_halt(uint16_t code);
-extern void ysd_copy4k(void);
+extern void ysd_copy1k(uint16_t q);
+extern void ysd_rx_service(void);
 
 /* ysdmm.c */
 extern uint16_t boot_kppn, boot_kframes, boot_rdppn, boot_rdframes;

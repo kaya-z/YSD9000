@@ -125,7 +125,14 @@ int ir_defs(const ir_t *i, int *o, int max)
 }
 
 static void pv(FILE *o, int v) { if (v >= 0) fprintf(o, "v%d", v); else fprintf(o, "_"); }
-static void pb(FILE *o, const ir_t *i) { if (i->bimm) fprintf(o, "#%d", i->k); else pv(o, i->b); }
+static void pb(FILE *o, const ir_t *i)
+{
+    if (i->bimm) fprintf(o, "#%d", i->k);
+    else if (i->bmem == 1) fprintf(o, "[%s%+d]", i->sym, i->imm);
+    else if (i->bmem == 2) fprintf(o, "[slot%d%+d]", i->slot, i->imm);
+    else if (i->bmem == 3) { fputc('[', o); pv(o, i->b); if (i->sym) fprintf(o, "+%s", i->sym); fprintf(o, "%+d]", i->imm); }
+    else pv(o, i->b);
+}
 
 void ir_dump(ir_func_t *f, FILE *o)
 {
@@ -139,10 +146,10 @@ void ir_dump(ir_func_t *f, FILE *o)
             pv(o, i->dst); fprintf(o, " = %s ", ir_op_name(i->op)); pv(o, i->a); fputc('\n', o); break;
         case IR_ADDRSYM: pv(o, i->dst); fprintf(o, " = &%s%+d\n", i->sym, i->imm); break;
         case IR_ADDRFRM: pv(o, i->dst); fprintf(o, " = &slot%d%+d\n", i->slot, i->imm); break;
-        case IR_LOAD: pv(o, i->dst); fprintf(o, " = load%d%s [", i->size, i->size == 1 ? (i->sign ? "s" : "u") : ""); pv(o, i->a); fprintf(o, "%+d]%s\n", i->imm, i->vol ? " volatile" : ""); break;
+        case IR_LOAD: pv(o, i->dst); fprintf(o, " = load%d%s [", i->size, i->size == 1 ? (i->sign ? "s" : "u") : ""); pv(o, i->a); if (i->sym) fprintf(o, "+%s", i->sym); fprintf(o, "%+d]%s%s\n", i->imm, i->post ? "+" : "", i->vol ? " volatile" : ""); break;
         case IR_LOADSYM: pv(o, i->dst); fprintf(o, " = load%d%s [%s%+d]%s\n", i->size, i->size == 1 ? (i->sign ? "s" : "u") : "", i->sym, i->imm, i->vol ? " volatile" : ""); break;
         case IR_LOADFRM: pv(o, i->dst); fprintf(o, " = load%d%s [slot%d%+d]\n", i->size, i->size == 1 ? (i->sign ? "s" : "u") : "", i->slot, i->imm); break;
-        case IR_STORE: fprintf(o, "store%d [", i->size); pv(o, i->a); fprintf(o, "%+d] = ", i->imm); pb(o, i); fputc('\n', o); break;
+        case IR_STORE: fprintf(o, "store%d [", i->size); pv(o, i->a); if (i->sym) fprintf(o, "+%s", i->sym); fprintf(o, "%+d]%s = ", i->imm, i->post ? "+" : ""); pb(o, i); fputc('\n', o); break;
         case IR_STORESYM: fprintf(o, "store%d [%s%+d] = ", i->size, i->sym, i->imm); pb(o, i); fputc('\n', o); break;
         case IR_STOREFRM: fprintf(o, "store%d [slot%d%+d] = ", i->size, i->slot, i->imm); pb(o, i); fputc('\n', o); break;
         case IR_SET: pv(o, i->dst); fprintf(o, " = set%s ", ir_cc_name(i->cc)); pv(o, i->a); fputc(' ', o); pb(o, i); fputc('\n', o); break;

@@ -257,6 +257,25 @@ static char *mem_reg(int reg, int off)
     if (off == 0) return xsprintf("[%s]", rname(reg));
     return xsprintf("[%s%+d]", rname(reg), off);
 }
+/* [Rb + symbol + off]: the address of an array element, base register = the scaled index (-O2) */
+static char *mem_reg_sym(int reg, const char *sym, int off)
+{
+    if (!sym) return mem_reg(reg, off);
+    if (off == 0) return xsprintf("[%s+%s]", rname(reg), sym);
+    return xsprintf("[%s+%s%+d]", rname(reg), sym, off);
+}
+
+/* operand b of an ALU instruction or a compare: a register, an immediate, a spill slot or (-O2) a word in memory */
+static char *bsrc(ir_t *i)
+{
+    char loc[96];
+    switch (i->bmem) {
+    case 1: sym_off(loc, sizeof loc, i->sym, i->imm); return xsprintf("[%s]", loc);
+    case 2: return mem_slot(i->slot, i->imm);
+    case 3: return mem_reg_sym(ensure_reg(i->b, 1), i->sym, i->imm);
+    }
+    return srcs(i->b, i->bimm, i->k);
+}
 
 static void gen_binop(ir_t *i)
 {
@@ -270,13 +289,19 @@ static void gen_binop(ir_t *i)
     }
     int d = dst_reg(i->dst);
     char *A = srcs(i->a, false, 0);
-    char *B = srcs(i->b, i->bimm, i->k);
+    char *B = bsrc(i);
     bool a_is_d = !vspilled(i->a) && vr(i->a) == d && !vspilled(i->dst);
-    bool b_is_d = !i->bimm && !vspilled(i->b) && vr(i->b) == d && !vspilled(i->dst);
+    bool b_is_d = !i->bimm && !i->bmem && !vspilled(i->b) && vr(i->b) == d && !vspilled(i->dst);
+    if (i->bmem == 3 && !a_is_d && !vspilled(i->b) && vr(i->b) == d) {      /* the base register is the destination: work in r0 */
+        fprintf(O, "\tmov r0,%s\n\t%s r0,%s\n\tmov %s,r0\n", A, mn, B, rname(d));
+        finish_dst(i->dst);
+        return;
+    }
     bool shift = i->op == IR_SHL || i->op == IR_SHR || i->op == IR_SAR;
     if (a_is_d) fprintf(O, "\t%s %s,%s\n", mn, rname(d), B);
     else if (b_is_d) {
         if (comm) fprintf(O, "\t%s %s,%s\n", mn, rname(d), A);
+        else if (i->op == IR_SUB && opt_level >= 2) fprintf(O, "\tneg %s\n\tadd %s,%s\n", rname(d), rname(d), A);       /* d = a - d */
         else { fprintf(O, "\tmov r0,%s\n\t%s r0,%s\n\tmov %s,r0\n", A, mn, B, rname(d)); }
     } else {
         fprintf(O, "\tmov %s,%s\n\t%s %s,%s\n", rname(d), A, mn, rname(d), B);
@@ -306,7 +331,7 @@ static void gen_muldiv(ir_t *i)
 static void gen_cmp(ir_t *i)
 {
     int ra = ensure_reg(i->a, 0);
-    char *B = srcs(i->b, i->bimm, i->k);
+    char *B = bsrc(i);
     fprintf(O, "\tcmp %s,%s\n", rname(ra), B);
 }
 
@@ -318,8 +343,9 @@ static void gen_load(ir_t *i)
     switch (i->op) {
     case IR_LOAD: {
         int base = ensure_reg(i->a, 1);
-        char *m = mem_reg(base, i->imm);
-        fprintf(O, "\t%s %s,%s\n", mn, rname(d), m);
+        char *m = mem_reg_sym(base, i->sym, i->imm);
+        fprintf(O, "\t%s %s,%s%s\n", mn, rname(d), m, i->post ? "+" : "");
+        if (i->post && vspilled(i->a)) fprintf(O, "\tst r1,%s\n", vmem(i->a));      /* the advanced pointer goes back to its slot */
         break;
     }
     case IR_LOADSYM:
@@ -343,7 +369,8 @@ static void gen_store(ir_t *i)
     switch (i->op) {
     case IR_STORE: {
         int base = ensure_reg(i->a, 1);
-        fprintf(O, "\t%s %s,%s\n", mn, rname(vr_), mem_reg(base, i->imm));
+        fprintf(O, "\t%s %s,%s%s\n", mn, rname(vr_), mem_reg_sym(base, i->sym, i->imm), i->post ? "+" : "");
+        if (i->post && vspilled(i->a)) fprintf(O, "\tst r1,%s\n", vmem(i->a));
         break;
     }
     case IR_STORESYM:

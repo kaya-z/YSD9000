@@ -12,8 +12,8 @@
  * IR_BR falls through to the next instruction when the condition is false.
  * 32-bit `long` values are lowered by irgen into pairs of 16-bit vregs (lo, hi), so every
  * IR value is one machine word.  This keeps the optimiser and register allocator simple and
- * leaves room for O2-class passes (CSE, LICM, strength reduction, inlining) to be added to
- * opt.c's pass table without touching the front end or the code generator.
+ * carries the O2-class passes (CSE, LICM, strength reduction, inlining: opt2.c, inline.c) without touching the front end.
+ * -O2 adds three things to an instruction: `post` ([Rb]+), `bmem` (a memory operand b) and `sym` on LOAD/STORE ([Rb+sym]).
  */
 #ifndef IR_H
 #define IR_H
@@ -59,6 +59,8 @@ typedef struct ir {
     int size;               /* 1 or 2 bytes for loads/stores */
     bool sign, vol;
     int cc;
+    int post;               /* -O2: LOAD/STORE through the register a, which is then advanced by `post` bytes ([Rb]+); the register is also a result (dst2 of a load, dst of a store) */
+    int bmem;               /* -O2: operand b of ADD/SUB/AND/OR/XOR/BR/SET is a word in memory: 1 [sym+imm]  2 [slot+imm]  3 [vreg b (+sym)+imm] */
     int label, label2;
     arg_t *args; int nargs;
     char *text; asmop_t *ops; int nops;     /* inline asm */

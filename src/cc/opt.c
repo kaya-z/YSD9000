@@ -10,11 +10,11 @@
  *   -O0 : no passes
  *   -O1 : CFG clean-up, constant/copy propagation + folding, strength reduction, address-mode
  *         folding, copy coalescing, dead code elimination
- *   -O2 : reserved.  The pass table below is the extension point for loop-invariant code motion,
- *         common-subexpression elimination, induction-variable strength reduction, inlining ...
- *         (the IR is already three-address with explicit basic blocks and 16-bit vregs).
+ *   -O2 : -O1 plus the passes of opt2.c: multiplication by constants, common subexpressions and redundant loads,
+ *         base + symbol addressing, loop invariant code motion, induction variable strength reduction
+ *         (and inlining of small functions: inline.c)
  */
-#include "ir.h"
+#include "optint.h"
 #include <stddef.h>
 typedef arg_t opd_t;
 
@@ -28,10 +28,10 @@ static void replace_use(ir_t *i, int old, opd_t nw)
     /* nw.k: constant substitution is only legal in constant-capable operand positions */
     switch (i->op) {
     case IR_MOV: case IR_NEG: case IR_NOT: case IR_SXT: case IR_ZXT: case IR_LOAD: case IR_MEMCPY: case IR_MEMZERO:
-        if (!nw.k) { if (i->a == old) i->a = nw.v; if (i->b == old && i->op == IR_MEMCPY) i->b = nw.v; }
+        if (!nw.k && !(i->op == IR_LOAD && i->post)) { if (i->a == old) i->a = nw.v; if (i->b == old && i->op == IR_MEMCPY) i->b = nw.v; }
         break;
     case IR_STORE:
-        if (i->a == old && !nw.k) i->a = nw.v;
+        if (i->a == old && !nw.k && !i->post) i->a = nw.v;
         if (!i->bimm && i->b == old) { if (nw.k) { i->bimm = true; i->k = nw.kv; i->b = -1; } else i->b = nw.v; }
         break;
     case IR_STORESYM: case IR_STOREFRM:
@@ -39,8 +39,15 @@ static void replace_use(ir_t *i, int old, opd_t nw)
         break;
     case IR_ADD: case IR_SUB: case IR_AND: case IR_OR: case IR_XOR: case IR_SHL: case IR_SHR: case IR_SAR:
     case IR_MUL: case IR_DIV: case IR_UDIV: case IR_MOD: case IR_UMOD: case IR_SET: case IR_BR:
+        /* -O2: a constant first operand of a commutative operation (or of a compare) moves to the second place, where it is an immediate */
+        if (opt_level >= 2 && i->a == old && nw.k && !i->bimm && !i->bmem && i->b >= 0 && i->b != old &&
+            (i->op == IR_ADD || i->op == IR_AND || i->op == IR_OR || i->op == IR_XOR || i->op == IR_MUL || i->op == IR_SET || i->op == IR_BR)) {
+            i->a = i->b; i->b = -1; i->bimm = true; i->k = nw.kv;
+            if (i->op == IR_SET || i->op == IR_BR) i->cc = ir_cc_swap(i->cc);
+            break;
+        }
         if (i->a == old && !nw.k) i->a = nw.v;
-        if (!i->bimm && i->b == old) { if (nw.k) { i->bimm = true; i->k = nw.kv; i->b = -1; } else i->b = nw.v; }
+        if (!i->bimm && i->b == old) { if (nw.k) { if (!i->bmem) { i->bimm = true; i->k = nw.kv; i->b = -1; } } else i->b = nw.v; }
         break;
     case IR_CALL:
         if (!i->sym && i->a == old && !nw.k) i->a = nw.v;
@@ -63,14 +70,14 @@ static void replace_use(ir_t *i, int old, opd_t nw)
 
 static void to_nop(ir_func_t *f, ir_t *i) { ir_remove(f, i); }
 
-static void to_const(ir_t *i, int32_t k)
+void to_const(ir_t *i, int32_t k)
 {
     int d = i->dst;
     memset((char *)i + offsetof(ir_t, dst), 0, sizeof(ir_t) - offsetof(ir_t, dst));
     i->op = IR_CONST; i->dst = d; i->k = (int16_t)k;
     i->dst2 = i->a = i->b = -1; i->size = 2; i->label = i->label2 = -1; i->slot = -1;
 }
-static void to_mov(ir_t *i, int src)
+void to_mov(ir_t *i, int src)
 {
     int d = i->dst;
     memset((char *)i + offsetof(ir_t, dst), 0, sizeof(ir_t) - offsetof(ir_t, dst));
@@ -79,9 +86,7 @@ static void to_mov(ir_t *i, int src)
 }
 
 /* ------------------------------------------------------------ def counting */
-typedef struct { int *ndefs, *nuses; ir_t **def; } info_t;
-
-static void gather(ir_func_t *f, info_t *in)
+void gather(ir_func_t *f, info_t *in)
 {
     int n = f->nvregs;
     memset(in->ndefs, 0, sizeof(int) * n);
@@ -248,7 +253,7 @@ static bool local_opt(ir_func_t *f, info_t *gi)
             }
         }
         /* --- address folding for loads/stores --- */
-        if ((i->op == IR_LOAD || i->op == IR_STORE) && i->a >= 0) {
+        if ((i->op == IR_LOAD || i->op == IR_STORE) && i->a >= 0 && !i->sym && !i->post) {
             ir_t *d = fact[i->a].def;
             if (!d && gi->ndefs[i->a] == 1) d = gi->def[i->a];
             if (d && d->dst == i->a) {
@@ -350,7 +355,7 @@ static bool coalesce(ir_func_t *f, info_t *gi)
         if (m->op == IR_MOV && m->a >= 0 && m->a != m->dst && gi->ndefs[m->a] == 1 && gi->nuses[m->a] == 1 && gi->def[m->a]) {
             ir_t *d = gi->def[m->a];
             /* d must precede m in the same block with no intervening reference to m->dst */
-            bool ok = d->dst == m->a && d->op != IR_LABEL && d->op != IR_ASM && d->dst2 < 0;
+            bool ok = d->dst == m->a && d->op != IR_LABEL && d->op != IR_ASM && d->dst2 < 0 && !d->post;
             if (ok) {
                 int u[64], dd[8];
                 for (ir_t *p = m->prev; p && ok; p = p->prev) {
@@ -402,7 +407,9 @@ static bool dce(ir_func_t *f, info_t *gi)
 }
 
 /* ------------------------------------------------------------- driver */
-typedef struct { const char *name; int min_level; bool (*fn)(ir_func_t *, info_t *); } pass_t;
+/* phase 1: target independent passes (and the ones that only rewrite the IR).  phase 2: the fusions that use features of the
+   YSD9000 addressing modes (memory operands, [Rb]+); they come last because the inliner copies phase 1 IR. */
+typedef struct { const char *name; int min_level; int phase; bool (*fn)(ir_func_t *, info_t *); } pass_t;
 
 static bool pass_cfg(ir_func_t *f, info_t *gi) { (void)gi; return simplify_cfg(f); }
 static bool pass_local(ir_func_t *f, info_t *gi) { gather(f, gi); return local_opt(f, gi); }
@@ -410,25 +417,48 @@ static bool pass_coalesce(ir_func_t *f, info_t *gi) { gather(f, gi); return coal
 static bool pass_dce(ir_func_t *f, info_t *gi) { return dce(f, gi); }
 
 static const pass_t passes[] = {
-    { "cfg",      1, pass_cfg },
-    { "local",    1, pass_local },
-    { "dce",      1, pass_dce },
-    { "coalesce", 1, pass_coalesce },
-    /* O2 extension point: { "licm", 2, pass_licm }, { "cse", 2, pass_cse }, { "inline", 2, pass_inline }, ... */
+    { "cfg",      1, 1, pass_cfg },
+    { "local",    1, 1, pass_local },
+    { "dce",      1, 1, pass_dce },
+    { "coalesce", 1, 1, pass_coalesce },
+    /* -O2 (opt2.c) */
+    { "mulk",     2, 1, pass_mulk },
+    { "cse",      2, 1, pass_cse },
+    { "addrfuse", 2, 1, pass_addrfuse },
+    { "licm",     2, 1, pass_licm },
+    { "ivsr",     2, 1, pass_ivsr },
+    { "memfuse",  2, 2, pass_memfuse },
+    { "postinc",  2, 2, pass_postinc },
+    /* the phase 2 passes leave work for these */
+    { "dce",      2, 2, pass_dce },
+    { "coalesce", 2, 2, pass_coalesce },
 };
 
-void opt_function(ir_func_t *f)
+static void opt_phases(ir_func_t *f, int first, int last)
 {
     if (opt_level < 1) return;
     info_t in;
-    in.ndefs = xcalloc(f->nvregs + 8, sizeof(int));
-    in.nuses = xcalloc(f->nvregs + 8, sizeof(int));
-    in.def = xcalloc(f->nvregs + 8, sizeof(ir_t *));
-    for (int iter = 0; iter < 8; iter++) {
-        bool changed = false;
-        for (unsigned p = 0; p < sizeof passes / sizeof passes[0]; p++)
-            if (opt_level >= passes[p].min_level) changed |= passes[p].fn(f, &in);
-        if (!changed) break;
+    int cap = 0;
+    in.ndefs = NULL; in.nuses = NULL; in.def = NULL;
+    for (int phase = first; phase <= last; phase++) {
+        for (int iter = 0; iter < 8; iter++) {
+            bool changed = false;
+            for (unsigned p = 0; p < sizeof passes / sizeof passes[0]; p++) {
+                if (opt_level < passes[p].min_level || passes[p].phase != phase) continue;
+                if (f->nvregs + 8 > cap) {                       /* the passes create vregs: keep the tables large enough */
+                    cap = f->nvregs * 2 + 64;
+                    in.ndefs = xrealloc(in.ndefs, sizeof(int) * cap);
+                    in.nuses = xrealloc(in.nuses, sizeof(int) * cap);
+                    in.def = xrealloc(in.def, sizeof(ir_t *) * cap);
+                }
+                changed |= passes[p].fn(f, &in);
+            }
+            if (!changed) break;
+        }
     }
     free(in.ndefs); free(in.nuses); free(in.def);
 }
+
+void opt_generic(ir_func_t *f) { opt_phases(f, 1, 1); }
+void opt_lower(ir_func_t *f) { opt_phases(f, 2, 2); }
+void opt_function(ir_func_t *f) { opt_phases(f, 1, 2); }

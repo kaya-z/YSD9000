@@ -19,14 +19,14 @@ CFLAGS  ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wno-
 BIN     = bin
 BUILD   = build
 COMMON  = src/common/util.c src/common/yof.c src/common/disasm.c
-CCSRC   = src/cc/main.c src/cc/lex.c src/cc/types.c src/cc/parse.c src/cc/ir.c src/cc/irgen.c src/cc/opt.c src/cc/cg.c
+CCSRC   = src/cc/main.c src/cc/lex.c src/cc/types.c src/cc/parse.c src/cc/ir.c src/cc/irgen.c src/cc/opt.c src/cc/opt2.c src/cc/inline.c src/cc/cg.c
 
 YCC = $(BIN)/ysd-cc
 YAS = $(BIN)/ysd-as
 YLD = $(BIN)/ysd-ld
 YAR = $(BIN)/ysd-ar
 YSIM = $(BIN)/ysd-sim
-OPT ?= -O1
+OPT ?= -O2
 CINC = -I lib/include
 
 YFORTH = $(BIN)/ysd-forth

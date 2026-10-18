@@ -73,3 +73,4 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 | 0.3.0 | 2026-10-17 | `init` が起動時に SD の `/dev/hd1` を `fsck` で整える(書込み可能なカードだけ。dirty のままだとカーネルが読出し専用に落とす)、`/bin/umount`、`/bin/fsck-fuzix`。`ysd-cc` が `char s[] = { "text" };` を受け付けるように。実機で SD からの起動と書込みを確認 |
 | 0.3.1 | 2026-10-18 | 起動時に u_data ページ(C000-CFFF)をゼロクリア(FUZIX は `udata.u_ptab` がゼロの前提。実機の RAM は電源投入時に前回の内容が残っていて、`ptab_alloc` で落ちた。シミュレータの `-I 55` で再現、テストに追加)。`ps` の名前と TIME が正しく出るように、アプリには `p_udata` を足した `proc.h` を使う(カーネルの `struct p_tab` と揃える) |
 | 0.3.2 | 2026-10-18 | `shutdown` と `halt` を追加(`/dev/hd1` を umount、sync、停止)。試験を追加 |
+| 0.3.3 | 2026-10-18 | 送信待ちの間(`tty_putc`、`kputchar`)と、プロセスのメモリのコピー(1 KB ずつに分けた `ysd_copy1k`)の間に、受信 FIFO を空にする(`ysd_rx_service`)。`-O2` でカーネルが速くなって、受信割り込み中のエコーが送信 FIFO に詰まり、入力を取りこぼしたため。`-O2` でビルド(既定) |

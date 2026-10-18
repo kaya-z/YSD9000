@@ -45,9 +45,13 @@ void ysd_load_umap(ptptr p)
 
 static void copy_frame(uint8_t dst, uint8_t src)
 {
+	uint16_t q;
 	ysd_map_window(0, src);
 	ysd_map_window(1, dst);
-	ysd_copy4k();
+	for (q = 0; q < 4; q++) {
+		ysd_copy1k(q);
+		ysd_rx_service();		/* a UART character must not wait for the whole frame */
+	}
 	ysd_map_window(0, 0);
 	ysd_map_window(1, 0);
 }

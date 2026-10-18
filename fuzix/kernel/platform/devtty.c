@@ -39,14 +39,31 @@ struct s_queue ttyinq[NUM_DEV_TTY + 1] = {	/* ttyinq[0] is never used */
 	{tbuf1, tbuf1, tbuf1, TTYSIZ, 0, TTYSIZ / 2},
 };
 
+/* IRQ1: the UART receive FIFO is not empty.  Handling a character (tty_inproc and its echo) takes longer than a character
+   takes to arrive at 115200 baud on this machine, so a paste would overflow the 16 character FIFO.  The characters are
+   therefore moved into a ring at once, and the FIFO is looked at again after every character that is processed, while the
+   transmitter is waited for (tty_putc, kputchar) and between the pieces of the long copies of the kernel (ysd_rx_service). */
+#define RXQ		128			/* power of two */
+static uint8_t rxq[RXQ];
+static uint8_t rx_h, rx_t;
+
+static void rx_fill(void)
+{
+	while ((UART_STAT & ST_RXRDY) && ((rx_h + 1) & (RXQ - 1)) != rx_t) {
+		rxq[rx_h] = UART_RX;
+		UART_STAT = ST_RXRDY;		/* W2C: pop */
+		rx_h = (rx_h + 1) & (RXQ - 1);
+	}
+}
+
 /* Output for the system console (kprintf etc) */
 void kputchar(uint_fast8_t c)
 {
 	if (c == '\n') {
-		while (!(UART_STAT & ST_TXRDY));
+		while (!(UART_STAT & ST_TXRDY)) rx_fill();
 		UART_TX = '\r';
 	}
-	while (!(UART_STAT & ST_TXRDY));
+	while (!(UART_STAT & ST_TXRDY)) rx_fill();
 	UART_TX = c;
 }
 
@@ -55,8 +72,12 @@ ttyready_t tty_writeready(uint8_t minor)
 	return (UART_STAT & ST_TXRDY) ? TTY_READY_NOW : TTY_READY_LATER;
 }
 
+/* Called with the transmitter ready, except for the echo of tty_inproc in the receiver interrupt (the kernel does not wait there) and a
+   burst of output: wait for room, and keep emptying the receive FIFO meanwhile, or the characters that arrive are lost (and an echo
+   that finds the FIFO full would be dropped). */
 void tty_putc(uint8_t minor, unsigned char c)
 {
+	while (!(UART_STAT & ST_TXRDY)) rx_fill();
 	UART_TX = c;
 }
 
@@ -78,20 +99,10 @@ void tty_data_consumed(uint8_t minor)
 {
 }
 
-/* IRQ1: the UART receive FIFO is not empty.  Handling a character (tty_inproc and its echo) takes longer than a character
-   takes to arrive at 115200 baud on this machine, so a paste would overflow the 16 character FIFO.  The characters are
-   therefore moved into a ring at once, and the FIFO is looked at again after every character that is processed. */
-#define RXQ		128			/* power of two */
-static uint8_t rxq[RXQ];
-static uint8_t rx_h, rx_t;
-
-static void rx_fill(void)
+/* for the long loops of the kernel (copying the memory of a process): empty the receive FIFO into the ring */
+void ysd_rx_service(void)
 {
-	while ((UART_STAT & ST_RXRDY) && ((rx_h + 1) & (RXQ - 1)) != rx_t) {
-		rxq[rx_h] = UART_RX;
-		UART_STAT = ST_RXRDY;		/* W2C: pop */
-		rx_h = (rx_h + 1) & (RXQ - 1);
-	}
+	rx_fill();
 }
 
 void ysd_irq1(void)

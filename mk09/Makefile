@@ -14,7 +14,7 @@ YAR    := $(BIN)/ysd-ar
 YSIM   := $(BIN)/ysd-sim
 PYTHON ?= python3 -X utf8
 B      ?= build
-OPT    ?= -O1
+OPT    ?= -O2
 RT     := $(TOP)/build/lib/rt.o $(TOP)/build/lib/rts.o
 
 INCS    := -Iinclude -Iarch/ysd9000 -Ibsp/ysd9000 -I$(B)

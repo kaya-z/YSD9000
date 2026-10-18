@@ -22,16 +22,16 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (246 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09 の書込み・貼り付けも含めて 251 pass)
+make test       # 回帰テスト一式 (257 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09 の書込み・貼り付けも含めて 262 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
 make run-mk09   # MK09
-bin/ysd-cc -O1 -I lib/include foo.c -o foo.s
+bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHAIN.md). The system (libraries, YMK, FUZIX, MK09) is built with -O2; OPT=-O1 make ... for -O1
 ```
 
 ベアメタルの Dhrystone(`build/dhrystone.hex`)はシミュレータで `bin/ysd-sim -D 2000 build/dhrystone.hex`。
-結果: 約 966 Dhrystones/s ≈ 0.55 DMIPS(4 MHz, -O1)、YMK ユーザモード上でも 約 766 D/s。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
+結果(4 MHz): `-O2`(既定)で 約 1277 Dhrystones/s ≈ 0.73 DMIPS、`-O1` では 約 966 Dhrystones/s ≈ 0.55 DMIPS。YMK ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
 
 ## 実機(Tang Nano 9K)
 
@@ -87,3 +87,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.1.0 | 2026-10-17 | 通常のビットストリームを書込み有効(YSD8003A)に。フラッシュに書いて、電源投入で SD カードから起動する運用(`docs/FPGA.md`) |
 | 0.1.0 | 2026-10-18 | FPGA の CPU クロックを仕様の 4 MHz に(33.75 MHz 版は `make fpga-bit-fast`)、UART を 9600 baud に。LED1 を SYSTEM READY に。YMK の改行を CR LF に |
 | 0.1.0 | 2026-10-18 | FUZIX: 起動時の u_data クリア(実機の RAM のゴミで落ちていた)、`ps` の修正、`shutdown` / `halt`。MK09: 受信をカーネルの割り込みで取る形に(貼り付けが欠けない)。YMK、FUZIX、MK09 の 3 つとも 4 MHz・9600 baud の実機で確認 |
+| 0.1.0 | 2026-10-18 | ysd-cc に `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式の移動、メモリオペランド、`[Rb]+`、インライン展開)。Dhrystone +32%。全 OS(YMK、FUZIX、MK09)を `-O2` でビルドして全テストが通る(`docs/TOOLCHAIN.md`) |
