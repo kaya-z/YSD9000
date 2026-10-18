@@ -42,6 +42,9 @@ static uint64_t cycles, insns, kcycles, kinsns;   /* kernel-mode share */
 static uint16_t insn_pc;
 static int halted, waiting, exit_code;
 static int in_exc;
+static uint64_t cyc_ofs;                 /* CYCLO/CYCHI and the timer count from the last reset: cycles - cyc_ofs */
+static int reset_req;                    /* YSD8F00 RESET was written: the reset comes when the UART has sent what it holds */
+static uint16_t uart_baud_rst = 416;     /* UART_BAUD after a reset (-B) */
 
 /* options */
 static int opt_uart_trace;
@@ -435,7 +438,7 @@ static int host_getc(void)
 
 static void dev_tick(void)
 {
-    uint32_t cyc32 = (uint32_t)cycles;
+    uint32_t cyc32 = (uint32_t)(cycles - cyc_ofs);
     if (uart.tx_busy && cycles >= uart.tx_done) { uart.tx_busy = 0; if (!opt_tx_fifo) uart.stat |= 1; }
     if (opt_tx_fifo && !uart.tx_busy && uart.tx_n) {            /* the serializer takes the head of the TX FIFO (baud latched per character) */
         uint8_t c = uart.txf[uart.tx_rd];
@@ -505,7 +508,7 @@ static uint8_t io_read8(uint32_t pa)
         }
     }
     if (pa >= TIMER_BASE && pa < TIMER_BASE + 16) {
-        uint32_t cyc = (uint32_t)cycles;
+        uint32_t cyc = (uint32_t)(cycles - cyc_ofs);
         switch (pa - TIMER_BASE) {
         case 0: return (tmr.sw_busy << 4) | (tmr.irq_en << 1) | tmr.timer_en;
         case 2: return (tmr.period >> 16) & 0xFF;
@@ -577,7 +580,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         return;
     }
     if (pa >= TIMER_BASE && pa < TIMER_BASE + 16) {
-        uint32_t cyc = (uint32_t)cycles;
+        uint32_t cyc = (uint32_t)(cycles - cyc_ofs);
         switch (pa - TIMER_BASE) {
         case 0:
             tmr.timer_en = v & 1; tmr.irq_en = (v >> 1) & 1;
@@ -614,6 +617,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
         case 2: fputc(v, stderr); break;   /* debug console (stderr) */
         case 4: break;                     /* A4: the boot loader has started the OS (the LED of the FPGA board); no effect here */
+        case 6: if (v == 0xA5) reset_req = 1; break;        /* RESET: the system is reset when the UART has sent everything (soft_reset) */
         }
         return;
     }
@@ -880,7 +884,7 @@ static void step(void)
         case SYS_TRAP: enter_exception(VEC_TRAP0 + a, pcn); return;
         case SYS_MFSR: {
             switch (b) {
-            case SR_CYCLO: v = (uint16_t)cycles; cychi_lat = (uint16_t)(cycles >> 16); break;
+            case SR_CYCLO: v = (uint16_t)(cycles - cyc_ofs); cychi_lat = (uint16_t)((cycles - cyc_ofs) >> 16); break;
             case SR_CYCHI: v = cychi_lat; break;
             case SR_CPUID: v = YSD_CPUID; break;
             default:
@@ -1302,6 +1306,36 @@ static void usage(void)
         "  -q          no statistics\n");
 }
 
+/* the system reset that YSD8F00 RESET (FFF06, value A5) asks for: what rst_n does in the hardware (ISA.md 6.1) -- the CPU, the page maps' V bits,
+ * the cycle counter, the UART (the FIFOs), the timer, the interrupt controller, the storage controller (the card is initialised again) and
+ * the display (cleared).  RAM, the SD card image and the input that the testbench is still sending are not touched.  It comes when the UART
+ * has sent everything it held, so that the last message of the system is not cut. */
+static int uart_idle(void) { return !uart.tx_busy && (!opt_tx_fifo || uart.tx_n == 0); }
+
+static void soft_reset(void)
+{
+    uint8_t keep[512];
+    reset_req = 0;
+    psw = 0; vbr = 0; mmuctl = 0; irqmask = 3;
+    for (int k = 0; k < 16; k++) { kmap[k] &= ~PE_V; umap[k] &= ~PE_V; }
+    waiting = 0; in_exc = 0;
+    cyc_ofs = cycles; cychi_lat = 0;
+    uint64_t next_rx = uart.next_rx;
+    memset(&uart, 0, sizeof uart);
+    uart.stat = 1; uart.baud = uart_baud_rst; uart.next_rx = next_rx;
+    rx_pulse = 0;
+    tmr = (typeof(tmr)){ 1, 1, 1, 0, 0, 40000, 40000, 0, 0, 0, 0, 0 };
+    intc.stat = 0; intc.mask = 0x04;
+    memcpy(keep, sd.buf, sizeof keep);
+    memset(&sd, 0, sizeof sd);
+    sd.stat = 4; sd.init_active = 1;
+    memcpy(sd.buf, keep, sizeof keep);
+    if (disk_img) { sd.init_ok = 1; sd.init_end = cycles + SD_INIT_OK_CLK; } else sd.init_end = cycles + SD_INIT_NO_CLK;
+    stor_pulse = 0;
+    hd_init();
+    pc = rd16(0, 0, 0);
+}
+
 int main(int argc, char **argv)
 {
     ysd_version_check(argc, argv, "ysd-sim");
@@ -1349,7 +1383,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-pu")) { opt_prof = 1; opt_prof_user = 1; }
         else if (!strcmp(a, "-i") && i + 1 < argc) infile = argv[++i];
         else if (!strcmp(a, "-P") && i + 1 < argc) opt_rx_pace = strtoull(argv[++i], NULL, 0);
-        else if (!strcmp(a, "-B") && i + 1 < argc) uart.baud = (uint16_t)strtoul(argv[++i], NULL, 0);   /* UART_BAUD reset value (the board at 4 MHz: 34 = 115200 baud) */
+        else if (!strcmp(a, "-B") && i + 1 < argc) uart.baud = uart_baud_rst = (uint16_t)strtoul(argv[++i], NULL, 0);   /* UART_BAUD reset value (the board at 4 MHz: 34 = 115200 baud) */
         else if (!strcmp(a, "-R") && i + 1 < argc) uart.next_rx = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(a, "-m") && i + 1 < argc) mapf = argv[++i];
         else if (!strcmp(a, "-L") && i + 1 < argc) { if (nbins < 8) bins[nbins++] = argv[++i]; else die("too many -L"); }
@@ -1416,6 +1450,7 @@ int main(int argc, char **argv)
         } else k_stretch = 0;
         if (opt_prof && nmsyms && (opt_prof_user == 0 || (opt_prof_user == 1) == !kmode)) { msym_t *s = sym_for(ipc); if (s) { s->cyc += cycles - c0; s->cnt++; } }
         dev_tick();
+        if (reset_req && uart_idle()) soft_reset();
         (void)last_sym_pc;
     }
     while (opt_tx_fifo && uart.tx_n) { putchar(uart.txf[uart.tx_rd]); if (hd.ctrl & 1) hd_put(uart.txf[uart.tx_rd]); uart.tx_rd = (uart.tx_rd + 1) & (FIFO_DEPTH - 1); uart.tx_n--; }   /* the testbench waits for the TX FIFO to drain */

@@ -19,3 +19,10 @@ void shutdown(void)
     mk_rpc(TID_PM, &m, 0);
 }
 
+void reboot(void)
+{
+    msg_t m;
+    fflush();
+    m.op = PM_REBOOT;
+    mk_rpc(TID_PM, &m, 0);
+}

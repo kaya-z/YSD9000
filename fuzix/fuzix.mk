@@ -137,7 +137,7 @@ $(FZB)/bin/sh: $(FZSHOBJ) $(FZB)/lib/crt0.o $(FZB)/lib/libc.a fuzix/lib/user.ld 
 	$(BIN)/ysd-mkfuzixbin -s 0 -m $(FZB)/app/sh.map -o $@ $(FZB)/app/sh.bin
 
 # ---- root file system (RAM disk image) and the SD card image --------------------------------------------------------------
-FZ_ROOTBIN  = sh sigtest forktest reboot shutdown ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname umount fsck-fuzix
+FZ_ROOTBIN  = sh sigtest forktest shutdown ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname umount fsck-fuzix
 FZROOT_KB  ?= 224
 FZROOT_PPN ?= 0x48
 FZ_TARGETS  = $(addprefix $(FZB)/bin/,init $(FZ_ROOTBIN))
@@ -157,6 +157,7 @@ $(FZB)/rootfs.img: fuzix/fuzix.mk $(FZB)/liberror.txt $(FZ_TARGETS) $(FZB)/tools
 	  echo "cd /bin"; \
 	  for b in $(FZ_ROOTBIN); do echo "bget $(FZB)/bin/$$b $$b"; echo "chmod 755 /bin/$$b"; done; \
 	  echo "bget $(FZB)/bin/shutdown halt"; echo "chmod 755 /bin/halt"; \
+	  echo "bget $(FZB)/bin/shutdown reboot"; echo "chmod 755 /bin/reboot"; \
 	  echo "cd /usr/lib"; echo "bget $(FZB)/liberror.txt liberror.txt"; \
 	  echo "cd /etc"; for f in fuzix/rootfs/etc/*; do echo "bget $$f $$(basename $$f)"; done; \
 	  echo "chmod 1777 /tmp"; echo "quit" ) | $(FZB)/tools/ucp $@ >/dev/null

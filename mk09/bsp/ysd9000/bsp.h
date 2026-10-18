@@ -40,11 +40,13 @@
 #define SD_READY        0x04
 
 #define EXIT_PORT       IO8(0xFF00)
+#define RESET_PORT      IO8(0xFF06)             /* A5: reset the system */
 
 /* kernel services of the board */
 void bsp_timer_start(void);      /* start the 50 Hz tick */
 u8   bsp_timer_fired(void);      /* 1 if the tick fired (and acknowledge it) */
 void bsp_power_off(void);
+void bsp_reboot(void);              /* YSD8F00 RESET: never returns */
 void bsp_putc(char c);           /* polled console output (kernel panic) */
 
 /* for the servers */

@@ -228,6 +228,10 @@ CODE hal-halt     mov r0,tos
 END-CODE
 CODE halt         halt
 END-CODE
+CODE hal-reset    mov r0,#0xA5            \ YSD8F00 RESET: the system resets itself when the UART has sent what it holds
+                  stb r0,[0xFF06]
+1:                bra 1b
+END-CODE
 CODE kemit        mov r0,tos              \ kernel console: polled YSD8001, LF -> CR LF
                   mov tos,[sp]+
                   cmp r0,#10

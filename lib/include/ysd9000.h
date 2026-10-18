@@ -39,6 +39,8 @@
 #define SD_READY 4
 #define SIM_EXIT   (*(volatile unsigned char *)0xFF00)
 #define SIM_PUTC   (*(volatile unsigned char *)0xFF02)
+#define SIM_OSRUN  (*(volatile unsigned char *)0xFF04)     /* A4: the boot loader has started the OS (LED4 of the FPGA board) */
+#define SIM_RESET  (*(volatile unsigned char *)0xFF06)     /* A5: reset the system (CPU and peripherals; RAM stays), when the UART has sent what it holds */
 /* TCR bits */
 #define TCR_TIMER_EN 0x01
 #define TCR_IRQ_EN   0x02

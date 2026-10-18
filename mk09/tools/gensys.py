@@ -38,6 +38,7 @@ stubs = {
     'mk_hook':   ('SYS_HOOK',  args(2), '        ret\n'),
     'mk_tstart': ('SYS_TSTART', args(1), '        ret\n'),
     'mk_power':  ('SYS_POWER', '', '        ret\n'),
+    'mk_reboot': ('SYS_REBOOT', '', '        ret\n'),
     # u8 *tid is the second argument: *tid = the value (r1)
     'mk_tcreate': ('SYS_TCREATE', args(2), '        mov   r2,[sp+4]\n        stb   r1,[r2]\n        ret\n'),
     # (u8 *tid, u8 *code): the value is tid << 8 | code

@@ -8,7 +8,7 @@ make fuzix-src       # 本家のソースを取得(1 回)
 make fuzix-image     # build/fuzix/fuzix.img (SD カードイメージ) を作る
 make run-fuzix       # シミュレータで起動(キーボード入力は標準入力)
 ```
-起動すると `init` がルート(RAM ディスク)を読み書き可能にして V7 `sh` を動かす(`#` プロンプト)。`reboot` でシミュレータが終了する。`make test` には FUZIX の項目があり、ソースが未取得なら SKIP する。
+起動すると `init` がルート(RAM ディスク)を読み書き可能にして V7 `sh` を動かす(`#` プロンプト)。`halt`(または `shutdown`)でシミュレータが終了する。`reboot` はシステムをリセットして、もう一度起動する(YSD8F00 RESET)。`make test` には FUZIX の項目があり、ソースが未取得なら SKIP する。
 
 ## 構成
 | 場所 | 内容 |
@@ -55,8 +55,8 @@ make run-fuzix       # シミュレータで起動(キーボード入力は標�
 カーネル(bss まで)は論理 0000-BFFF に収まる必要がある。C000 には実行中のプロセスの u_data のページが映るため、その上に置かれた変数は**プロセスごとに別物になる**(i-node の割当やブロックの割当が元に戻るように見える不具合の原因になった)。`make fuzix-image` はカーネルのリンク後に `___bss_end` が C000 以下かを検査する。バッファ数 `NBUFS` を 6 から 4、メモリ上の i-node `ITABSIZE` を 20 から 16 にして収めた(受信リングの 128 バイトを足しても余裕は約 270 バイト)。
 
 ## ユーザランド
-**終了**: `shutdown`(`halt` も同じもの)が、SD カードを `umount`(ファイルシステムを clean にする)して `sync` し、`uadmin(A_SHUTDOWN)` でマシンを止める(`Halted.` を出して終了ポートに書く。ボードでは LED4 が消えて LED5 が点く。この後で電源を切るか、リセットを押す)。`reboot` は `sync` して終了ポートに書くだけで、SD カードの umount はしない(次の起動で `fsck` が走る)。このマシンにはソフトウェアのリセットが無いので、`reboot` も止まるだけ。
-FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(浮動小数点なし。`double` と `float` は `-D` で `long` にして宣言だけ通す。`atof`/`strtod` は含めない)。実行形式は `ysd-ld -T fuzix/lib/user.ld -f bin` の出力に `ysd-mkfuzixbin` が 16 バイトのヘッダ(`a_cpu` = 14)を付ける。プロセスに与えるメモリは既定で「プログラムの大きさ + 8 KB」。ルートに入るもの: `sh`(V7)、`ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname reboot`、テスト `sigtest forktest`。ルートのファイルシステムは FUZIX の `mkfs`/`ucp`(ホスト用にビルド)で作る。
+**終了**: `shutdown`(`halt` も同じもの)が、SD カードを `umount`(ファイルシステムを clean にする)して `sync` し、`uadmin(A_SHUTDOWN)` でマシンを止める(`Halted.` を出して終了ポートに書く。ボードでは LED4 が消えて LED5 が点く。この後で電源を切るか、リセットを押す)。`reboot` は同じ手順(umount、`sync`)のあと、`uadmin(A_REBOOT)` でシステムリセット(YSD8F00 RESET、`plt_reboot`)をかけ、ブートローダからもう一度起動する。`shutdown`、`halt`、`reboot` は 1 つのプログラム(`fuzix/apps/shutdown.c`)で、起動された名前で動きを変える。
+FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(浮動小数点なし。`double` と `float` は `-D` で `long` にして宣言だけ通す。`atof`/`strtod` は含めない)。実行形式は `ysd-ld -T fuzix/lib/user.ld -f bin` の出力に `ysd-mkfuzixbin` が 16 バイトのヘッダ(`a_cpu` = 14)を付ける。プロセスに与えるメモリは既定で「プログラムの大きさ + 8 KB」。ルートに入るもの: `sh`(V7)、`ls cat echo cp rm mkdir rmdir pwd ps kill sleep date free sync wc head true false touch chmod uname shutdown halt reboot`、テスト `sigtest forktest`。ルートのファイルシステムは FUZIX の `mkfs`/`ucp`(ホスト用にビルド)で作る。
 
 ## コンソール入力の上限と改善の余地
 **今の上限**(実機、4 MHz、9600 baud、`-O2`。2026-10-18): シェルが読む前に溜められる入力は **約 130 文字**。回線速度いっぱいの貼り付けで、120 文字の 1 行、60 文字の 2 行、25 文字の 3 行は欠けずに全部実行される。それを超えると欠ける(25 文字の 8 行では 3 行だけ実行、100 文字の 3 行は 0 行)。`-O1` でも同じで、最適化のせいではない。
@@ -90,3 +90,4 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 | 0.3.2 | 2026-10-18 | `shutdown` と `halt` を追加(`/dev/hd1` を umount、sync、停止)。試験を追加 |
 | 0.3.3 | 2026-10-18 | 送信待ちの間(`tty_putc`、`kputchar`)と、プロセスのメモリのコピー(1 KB ずつに分けた `ysd_copy1k`)の間に、受信 FIFO を空にする(`ysd_rx_service`)。`-O2` でカーネルが速くなって、受信割り込み中のエコーが送信 FIFO に詰まり、入力を取りこぼしたため。`-O2` でビルド(既定) |
 | 0.3.4 | 2026-10-18 | `-O2` 版を実機で確認(起動、コマンド、貼り付け、`shutdown`)。コンソール入力の上限(約 130 文字)と改善の余地を記録 |
+| 0.4.0 | 2026-10-18 | `reboot` がシステムリセットで再起動する(YSD8F00 RESET)。`shutdown`/`halt`/`reboot` は 1 つのプログラム。試験は `halt` で終わる |

@@ -29,6 +29,13 @@ void bsp_power_off(void)
         ;
 }
 
+void bsp_reboot(void)
+{
+    RESET_PORT = 0xA5;              /* the system resets itself when the UART has sent what it holds */
+    for (;;)
+        ;
+}
+
 void bsp_putc(char c)
 {
     while (!(UART_STAT & UART_TXRDY))

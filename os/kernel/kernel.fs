@@ -28,7 +28,7 @@ include loader.fs
 include pager.fs
 include version.fs                 \ generated from src/common/version.h: : .ver ( -- ) prints the version
 
-: bye ( code -- )  hal-halt ;
+: bye ( code -- )  dup 256 = if drop hal-reset then hal-halt ;     \ code 256 (ysd_shutdown): reset the system instead of stopping
 
 \ ---- kernel console / diagnostics ---------------------------------------------------------
 : kinit-console ['] kemit 'emit !  10 base ! ;

@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (257 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09 の書込み・貼り付けも含めて 262 pass)
+make test       # 回帰テスト一式 (261 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09 の書込み・貼り付けも含めて 266 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -88,3 +88,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.1.0 | 2026-10-18 | FPGA の CPU クロックを仕様の 4 MHz に(33.75 MHz 版は `make fpga-bit-fast`)、UART を 9600 baud に。LED1 を SYSTEM READY に。YMK の改行を CR LF に |
 | 0.1.0 | 2026-10-18 | FUZIX: 起動時の u_data クリア(実機の RAM のゴミで落ちていた)、`ps` の修正、`shutdown` / `halt`。MK09: 受信をカーネルの割り込みで取る形に(貼り付けが欠けない)。YMK、FUZIX、MK09 の 3 つとも 4 MHz・9600 baud の実機で確認 |
 | 0.1.0 | 2026-10-18 | ysd-cc に `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式の移動、メモリオペランド、`[Rb]+`、インライン展開)。Dhrystone +32%。全 OS(YMK、FUZIX、MK09)を `-O2` でビルドして全テストが通る(`docs/TOOLCHAIN.md`) |
+| 0.2.0 | 2026-10-18 | ソフトリセット: 周辺 YSD8F00 に RESET(FFF06、`docs/ISA.md` 0.2.0)。`reboot` が YMK、FUZIX、MK09 でシステムをリセットして再起動する(シミュレータと RTL)。`docs/` の改版番号を更新 |

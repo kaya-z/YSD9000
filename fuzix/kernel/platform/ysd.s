@@ -261,6 +261,11 @@ _ysd_faddr:
 _ysd_wait:
         wait
         ret
+        .global _ysd_reset
+_ysd_reset:                              ; void ysd_reset(void): YSD8F00 RESET (the system restarts when the UART has sent its characters)
+        mov   r0,#0xA5
+        stb   r0,[0xFF06]
+1:      bra   1b
 _ysd_halt:
         mov   r0,[sp+2]
         stb   r0,[0xFF00]                ; YSD8F00 exit port

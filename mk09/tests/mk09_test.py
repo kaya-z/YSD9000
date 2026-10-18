@@ -234,5 +234,14 @@ o = p.stdout.decode('utf-8', 'replace').replace('\r', '')
 check(o.count(line8[5:]) == 16 and 'RX overruns' not in o, 'eight commands pasted at once at 9600 baud speed all run (echo and output: 16 copies)', o[-600:])
 shutil.rmtree(paste_dir, ignore_errors=True)
 
+# ---- reboot: the shell command resets the system (YSD8F00 RESET), MK09 boots again from the card and works
+rb_dir = tempfile.mkdtemp(prefix='mk09r_')
+open(os.path.join(rb_dir, 'in.txt'), 'w').write('reboot\r' + '\r' * 600 + 'ls /\rshutdown\r')
+p = subprocess.run([SIM, '-q', '-P', '40000', '-R', '12000000', '-S', IMG, '-i', os.path.join(rb_dir, 'in.txt'), '-c', '900000000', LOADER],
+                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=900)
+o = p.stdout.decode('utf-8', 'replace').replace('\r', '')
+check(o.count('MK09: kernel') == 2 and 'BIN/' in o.split('MK09: kernel')[-1], 'the reboot command resets the system: MK09 boots a second time and runs ls', o[-400:])
+shutil.rmtree(rb_dir, ignore_errors=True)
+
 print('%d checks, %d failed' % (total, fails))
 sys.exit(1 if fails else 0)

@@ -13,7 +13,7 @@
 \ ============================================================
 \ ===========================================================================
 \  YMK shell: an interactive Forth running in user mode; talks to the console server by IPC.
-\  Commands:  ps  progs  run <name>  uptime  sleep  kill  shutdown  help   (+ the whole Forth)
+\  Commands:  ps  progs  run <name>  uptime  sleep  kill  shutdown  reboot  help   (+ the whole Forth)
 \ ===========================================================================
 include ulib.fs
 include svc.fs
@@ -112,8 +112,9 @@ VARIABLE pm-tid  VARIABLE pr1
 : ps       ." tid state prio parent program" cr  16 1 do i ps-row loop ;
 : uptime   ticks drop u. ." ticks (100 Hz)" cr ;
 : shutdown  0 0 0 pm-req!  PM_SHUTDOWN pm-call drop ;
+: reboot    256 0 0 pm-req!  PM_SHUTDOWN pm-call drop ;                  \ the process server passes the argument 256 on: the system resets itself
 : help
-    ." commands: ps  progs  run <prog|/path>  ls [/path]  cat <path>  free  uptime  kill  words  shutdown" cr
+    ." commands: ps  progs  run <prog|/path>  ls [/path]  cat <path>  free  uptime  kill  words  shutdown  reboot" cr
     ." plus standard Forth: 1 2 + .   : sq dup * ;   5 sq .   see 'words'" cr ;
 : kill     ( tid -- )          \ only applications started through the process server
     0 0 rot pm-req!  PM_KILL pm-call

@@ -143,7 +143,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ## 通常の運用(フラッシュ + SD カード)
 1. `make fpga-bit` のビットストリームをフラッシュに書く(1 回)。以後は電源を入れるだけで、ローダが SD カードの LBA 0 を読み、OS(YMK、FUZIX、MK09)があれば RAM に読み込んで起動する。無いと UART からの画像を 5 秒待ち(開発用: `uartboot.py`)、来なければ停止メッセージを出して止まる。
 2. OS はカードに書く(FUZIX は `/mnt`、MK09 は FAT16 の全体)。**カードにはこのためのイメージを書いておく**(`dd`。FUZIX は `build/fuzix/fuzix.img`、MK09 は `mk09/build/mk09.img`)。ほかの用途のカードを挿しても、OS が無ければ読むだけで止まる(書き込まない)。FUZIX は、FUZIX のファイルシステムでないカードには `fsck` もマウントもしない(`init` が先頭を調べる)。
-3. **電源を切る前に**書き出しを済ませる: FUZIX は `umount /dev/hd1` または `reboot`、MK09 は `shutdown`。そうしないと最後の変更が失われることがある。電源を突然切っても、FUZIX は次の起動で `fsck` が整える。MK09 の FAT16 には整合性を直す仕組みが無いので、ファイルを書いている最中の電源断では FAT が壊れうる(そのときは PC の `fsck.fat` で直せる)。
+3. **電源を切る前に**書き出しを済ませる: FUZIX は `shutdown`(または `umount /dev/hd1`)、MK09 は `shutdown`。`reboot`(FUZIX、MK09、YMK)は書き出してから**システムリセット**をかけ、カードからもう一度起動する(リセットボタンを押さなくてよい)。そうしないと最後の変更が失われることがある。電源を突然切っても、FUZIX は次の起動で `fsck` が整える。MK09 の FAT16 には整合性を直す仕組みが無いので、ファイルを書いている最中の電源断では FAT が壊れうる(そのときは PC の `fsck.fat` で直せる)。
 4. 読出し専用にしたいとき(カードを守りたいとき)は `make fpga-bit-ro` のビットストリームを書く。
 
 ## 変更履歴
@@ -161,3 +161,4 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | 0.1.0 | 2026-10-17 | YMK とブート ROM の改行を CR LF に(LF だけだと minicom と HDMI の端末が行頭に戻らず、改行されないように見えた)。`console.fs` の `tx`、`kemit`、`sdboot.s` の `puts`。試験は `ps`/`free` の行末の CR を除いて比較 |
 | 0.1.0 | 2026-10-17 | CPU のクロックを仕様の 4 MHz に(PLL 72 MHz / 18。`tn9k_pll.v` の FAST、`tn9k_top.v` のリセット値、`make fpga-bit`)。33.75 MHz 版は `make fpga-bit-fast`。UART 画像の待ちは表示どおり約 5 秒に(以前は 33.75 MHz で約 40 秒だった) |
 | 0.1.0 | 2026-10-18 | LED1 を SYSTEM READY に(リセット解除と PSRAM の初期化完了で点灯。以前は CPU が走っている間) |
+| 0.2.0 | 2026-10-18 | ソフトリセット: `ysd_soc.v` に YSD8F00 RESET(FFF06)。UART の送信が空になってから `rst_n` と同じリセットが CPU と周辺にかかる(RAM、PSRAM、クロックは対象外)。`reboot` が使う。ビットストリームの再ビルドが必要 |

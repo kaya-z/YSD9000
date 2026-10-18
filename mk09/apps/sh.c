@@ -3,7 +3,7 @@
  * sh - the MK09 command interpreter
  *
  * Reads a line, splits it into words (quotes group; > file, >> file and < file redirect)
- * and either does a built-in command (cd pwd exit sync source shutdown ver help) or asks PM
+ * and either does a built-in command (cd pwd exit sync source shutdown reboot ver help) or asks PM
  * to run the program NAME.MX, looked for in the current directory and in /BIN.
  * The shell sits at the top of the transient program area; PM takes it out of memory
  * when a big program needs the space and starts it again afterwards (sh -r).
@@ -23,7 +23,7 @@ static char path[MAXPATH + 8];
 static char cwd[MAXPATH];
 static u8 depth;
 
-static const char builtins[] = "cd\0pwd\0exit\0sync\0source\0.\0shutdown\0halt\0ver\0help\0";
+static const char builtins[] = "cd\0pwd\0exit\0sync\0source\0.\0shutdown\0halt\0ver\0help\0reboot\0";
 
 static void err(const char *what, int e)
 {
@@ -212,8 +212,11 @@ static int execute(char *s)
     case 9:
         puts("MK09 microkernel 1.0 (YSD9000_poc)\n(c) 2026 YUKARI Semiconductor Devices");
         return 0;
+    case 11:                                        /* reboot */
+        reboot();
+        return 0;
     case 10:
-        puts("cd [dir]  pwd  source file  sync  shutdown  exit  ver\n"
+        puts("cd [dir]  pwd  source file  sync  shutdown  reboot  exit  ver\n"
              "other commands are programs: ls cat cp mv rm mkdir date ps df stty jwp ... (/BIN)\n"
              "name > file   name >> file   name < file");
         return 0;

@@ -252,6 +252,10 @@ int main(void)
             fs_call(FS_SYNC, 0, 0, 0, 0, &m);
             mk_power();
             break;
+        case PM_REBOOT:
+            fs_call(FS_SYNC, 0, 0, 0, 0, &m);
+            mk_reboot();
+            break;
         default:
             reply(m.src, E_NOSYS, 0);
         }

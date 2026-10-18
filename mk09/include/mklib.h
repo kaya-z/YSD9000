@@ -54,6 +54,7 @@ int  tty_flush(void);
 int  spawn(const char *block, u16 len, u16 in_h, u16 out_h);  /* "prog\0arg\0...\0\0"; returns the exit code */
 int  gettime(u16 *date, u16 *time);                           /* FAT format */
 void shutdown(void);
+void reboot(void);                  /* reset the system (YSD8F00 RESET): it boots again from the card */
 
 /* stdio (buffered output on file descriptor 1) */
 int  putchar(int c);

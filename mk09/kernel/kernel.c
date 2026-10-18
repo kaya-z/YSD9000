@@ -440,6 +440,9 @@ static u8 sc_priv(u8 me, struct frame *f)
     case SYS_POWER:
         bsp_power_off();
         break;
+    case SYS_REBOOT:
+        bsp_reboot();
+        break;
     case SYS_XBLK:                              /* B = 0 read / 1 write, X = block, Y = 512 byte buffer: the RAM block store */
         if (!arch_io(me)) return E_PERM;
         if (SC_X(f) >= XBLK_COUNT) return E_INVAL;

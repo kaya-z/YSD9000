@@ -92,6 +92,7 @@ typedef struct dirent {
                                The reply comes when the program has exited: a = exit code. */
 #define PM_SHUTDOWN 2       /* power off */
 #define PM_TIME     3       /* -> a = date, b = time (FAT format) */
+#define PM_REBOOT   4       /* reset the system (it boots again from the card) */
 
 #define ARGMAX      128     /* bytes of the argument block */
 

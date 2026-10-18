@@ -62,8 +62,23 @@ module ysd_soc #(
     wire        irq0_ack, dfault;
     reg  [31:0] cyc;
     wire        t_irq, i_irq1;
-    always @(posedge clk) cyc <= rst_n ? cyc + 32'd1 : 32'd0;
-    ysd9000_cpu cpu (.clk(clk), .rst_n(rst_n), .bus_req(b_req), .bus_we(b_we), .bus_byte(b_byte), .bus_addr(b_addr),
+    // ---- the system reset that YSD8F00 RESET (FFF06, value A5) asks for: it comes when the UART has sent what it holds (so that the last message
+    //      of the system is not cut), lasts a few clocks, and resets the CPU and all peripherals like rst_n does.  RAM, PSRAM, the clocks are untouched.
+    reg         rst_req, soft_rst;
+    reg  [2:0]  soft_cnt;
+    wire        rst_n_i = rst_n & ~soft_rst;                 // the reset of everything below
+    reg         reset_wr;                                    // FFF06 <- A5 (one clock, from the bus FSM)
+    always @(posedge clk) begin
+        if (!rst_n) begin rst_req <= 1'b0; soft_rst <= 1'b0; soft_cnt <= 3'd0; end
+        else begin
+            if (reset_wr) rst_req <= 1'b1;
+            if (soft_rst) begin
+                if (soft_cnt == 3'd0) soft_rst <= 1'b0; else soft_cnt <= soft_cnt - 3'd1;
+            end else if (rst_req && tx_idle) begin rst_req <= 1'b0; soft_rst <= 1'b1; soft_cnt <= 3'd4; end
+        end
+    end
+    always @(posedge clk) cyc <= rst_n_i ? cyc + 32'd1 : 32'd0;
+    ysd9000_cpu cpu (.clk(clk), .rst_n(rst_n_i), .bus_req(b_req), .bus_we(b_we), .bus_byte(b_byte), .bus_addr(b_addr),
                      .bus_wdata(b_wdata), .bus_ack(b_ack), .bus_rdata(b_rdata), .bus_err(b_err), .irq0(t_irq), .irq1(i_irq1),
                      .irq0_ack(irq0_ack), .cyc(cyc), .halted(halted), .dfault(dfault), .dbg_pc(dbg_pc), .dbg_psw(), .dbg_boundary(dbg_boundary));
 
@@ -117,23 +132,23 @@ module ysd_soc #(
     reg         dbg_wr;
     reg  [7:0]  dbg_data;
     wire        sd_pulse;
-    wire        rx_level, tx_ready, hdmi_hold, tx_stb;
+    wire        rx_level, tx_ready, tx_idle, hdmi_hold, tx_stb;
     wire [7:0]  tx_byte;
     assign done = x_exit;
     assign exit_code = x_code;
 
-    ysd8001 #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
-        .wdata(d_wd), .rdata(u_rd), .tx_hold(hdmi_hold), .tx_stb(tx_stb), .tx_byte(tx_byte), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready),
+    ysd8001 #(.BAUD_RST(BAUD_RST)) uart (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_uart), .wr(d_wr && sel_uart), .a(d_a[2:0]),
+        .wdata(d_wd), .rdata(u_rd), .tx_hold(hdmi_hold), .tx_stb(tx_stb), .tx_byte(tx_byte), .dbg_wr(dbg_wr), .dbg_data(dbg_data), .rx_level(rx_level), .tx_ready(tx_ready), .tx_idle(tx_idle),
         .txd(uart_txd), .rxd(uart_rxd));
-    ysd8002 #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
+    ysd8002 #(.PERIOD_RST(PERIOD_RST)) timer (.clk(clk), .rst_n(rst_n_i), .wr(d_wr && sel_tmr), .rd(d_rd && sel_tmr), .a(d_a[3:0]),
         .wdata(d_wd), .rdata(t_rd), .cyc(cyc), .irq_req(t_irq), .irq_ack(irq0_ack));
-    ysd8004 intc (.clk(clk), .rst_n(rst_n), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
+    ysd8004 intc (.clk(clk), .rst_n(rst_n_i), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
     wire [2:0] sd_dbg;
-    ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+    ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
-    ysd8005 #(.FONT_FILE(FONT_FILE)) hdmi (.clk(clk), .rst_n(rst_n), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
+    ysd8005 #(.FONT_FILE(FONT_FILE)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
         .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
         .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
@@ -160,8 +175,8 @@ module ysd_soc #(
     reg        we_r, by_r, rg_rom, hi_byte, err_r;
     reg [7:0]  lo_r;
     always @(posedge clk) begin
-        b_ack <= 1'b0; b_err <= 1'b0; dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0;
-        if (!rst_n) begin
+        b_ack <= 1'b0; b_err <= 1'b0; dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0; reset_wr <= 1'b0;
+        if (!rst_n_i) begin
             bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
             a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
         end else case (bst)
@@ -203,6 +218,7 @@ module ysd_soc #(
                         if (d_a[3:0] == 4'd2) begin dbg_wr <= 1'b1; dbg_data <= d_wd; end
                         if (d_a[3:0] == 4'd4 && d_wd == 8'hA4) os_run <= 1'b1;               // the loader hands over to the OS
                         if (d_a[3:0] == 4'd0) os_run <= 1'b0;                                 // exit
+                        if (d_a[3:0] == 4'd6 && d_wd == 8'hA5) reset_wr <= 1'b1;             // RESET
                     end
                     if (!by_r && !hi_byte) begin                           // word access: now the odd byte
                         lo_r <= d_rdata; hi_byte <= 1'b1; d_a <= d_a + 12'd1; d_wd <= wd_r[15:8]; bst <= B_IO_S;

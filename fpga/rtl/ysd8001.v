@@ -25,6 +25,7 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     input  wire [7:0] dbg_data,
     output wire       rx_level,
     output wire       tx_ready,
+    output wire       tx_idle,          // the transmit FIFO is empty and the last character has been sent (the system reset waits for it)
     output reg        txd,
     input  wire       rxd
 );
@@ -36,6 +37,7 @@ module ysd8001 #(parameter [15:0] BAUD_RST = 16'd585) (
     reg [15:0] baud;
     assign rx_level = (rx_n != 5'd0);
     assign tx_ready = (tx_n != 5'd16);
+    assign tx_idle  = (tx_n == 5'd0) && (tx_bits == 4'd0);
 
     // ---- transmitter ----
     reg [9:0]  tx_sh;

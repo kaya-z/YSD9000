@@ -336,7 +336,8 @@ void plt_monitor(void)
 
 void plt_reboot(void)
 {
-    ysd_halt(0);
+    di();
+    ysd_reset();                    /* the system resets itself (YSD8F00 RESET) and boots again from the card */
 }
 
 uint8_t plt_param(char *p)

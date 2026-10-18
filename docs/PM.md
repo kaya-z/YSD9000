@@ -22,7 +22,7 @@
 | `PM_WAIT`=3 | pm 経由で起動した tid の終了を待つ(終了済みなら記録した終了コードを 1 回だけ返す) |
 | `PM_KILL`=4 | tid を終了させる(pm 経由で起動したアプリのみ)。終了コードは -2 |
 | `PM_LIST`=5 | arg=スロット(1〜15)、buf=pm_ent_t(tid、状態、優先度、親、名前 12 文字)。0=取得、1=空きスロット、2=範囲外 |
-| `PM_SHUTDOWN`=6 | arg=終了コードでシステムを停止 |
+| `PM_SHUTDOWN`=6 | arg=終了コードでシステムを停止。**arg=256 はシステムリセット**(シェルの `reboot`) |
 
 エラー: `PM_ENOENT -20`(プログラムが無い)、`PM_ESRCH -21`(プロセスが無い)、`PM_EPERM -22`(許可されない。システムサーバの kill など)、カーネルが拒否した exec はその値(不正なイメージは `-5`)。
 C クライアント: `ysd_pm_spawn`/`ysd_pm_run`/`ysd_pm_wait`/`ysd_pm_kill`/`ysd_pm_list`/`ysd_pm_shutdown`(`lib/os_pm.c`、`os/include/ysdos.h`)。
@@ -58,3 +58,4 @@ pm が起動するプログラムの flags は、既定で 0(I/O ページ、SPA
 | 0.1.0 | 2026-10-04 | 初版(プロセスサーバ pm、SYS_SETPM/SYS_REAP、終了通知) |
 | 0.1.0 | 2026-10-04 | メモリサーバへの参照 |
 | 0.1.0 | 2026-10-04 | 名前の解決を fs の /rom へ |
+| 0.2.0 | 2026-10-18 | `PM_SHUTDOWN` の arg=256 でシステムリセット(`reboot`) |
