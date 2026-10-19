@@ -8,6 +8,7 @@
  *   0.1.0  2026-10-03  YSD8003 storage controller model (-S SD card image), INTC bit1.
  *   0.1.0  2026-10-03  Longest kernel-mode stretch statistic.
  *   0.1.0  2026-10-04  YSD8001 16-stage RX/TX FIFOs (-fifo), level RX interrupt, TX serializer at 10*(BAUD+1).
+ *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -97,15 +98,23 @@ static struct {
 /* YSD8005 HDMI text display (docs/YSD8005.md): an 80x25 terminal for the bytes that the UART transmits (MIRROR) or that are written to DATA.
  * The picture itself (640x480 DVI) is not simulated; the screen contents are (-screen FILE writes them at exit).  The terminal is the
  * one of fpga/rtl/ysd8005_term.v: CR LF BS TAB FF, ESC [ A B C D H f J K L M r m s u, ESC 7 8 D E M c, 16 colours.  Registers (8 bit):
- *   +0 DATA (W)  +2 STATUS (R: bit0 BUSY, bit1 LOCKED)  +4 CTRL (R/W: bit0 MIRROR, bit1 ENABLE; reset 03)  +6 COLS (R)  +7 ROWS (R) */
+ *   +0 DATA (W)  +2 STATUS (R: bit0 BUSY, bit1 LOCKED, bit2 KANJI)  +4 CTRL (R/W: bit0 MIRROR, bit1 ENABLE; reset 03)  +6 COLS (R)  +7 ROWS (R) */
 #define HDMI_BASE 0xFFCC0
 #define H_COLS 80
 #define H_ROWS 25
 static struct {
-    uint8_t ch[H_ROWS * H_COLS], at[H_ROWS * H_COLS];
+    uint16_t ch[H_ROWS * H_COLS];                       /* a narrow character (the byte), or 0x1000 | glyph (left half) / 0x2000 | glyph (right half) of a kanji */
+    uint8_t at[H_ROWS * H_COLS];
     int row, col, wrap, top, bot, fg, bg, bold, rev, srow, scol, ps, pi, priv;
     uint8_t pr[4], cmd, ctrl;
+    int mode, desc, ms, big, ku, ten;                   /* the character decoder: set (0 raw, 1 UTF-8, 2 EUC-JP, 3 Shift_JIS), ESC state, bytes to come */
+    unsigned cp; uint8_t l1;
 } hd;
+static uint8_t *kanji_img;                              /* the kanji image (fpga/data/kanji.bin, -kanji): Unicode to glyph tables for UTF-8 */
+static size_t kanji_len;
+#define KJ_DIR 0x100u
+#define KJ_PAGES 0x300u
+#define KJ_GETA 107
 static const char *screen_file;
 
 static uint8_t hd_attr(void)
@@ -122,10 +131,10 @@ static void hd_scroll(int r0, int r1, int up)           /* up: rows r0+1..r1 -> 
     uint8_t at = hd_attr();
     int n = (r1 - r0) * H_COLS;
     if (up) {
-        memmove(&hd.ch[r0 * H_COLS], &hd.ch[(r0 + 1) * H_COLS], n); memmove(&hd.at[r0 * H_COLS], &hd.at[(r0 + 1) * H_COLS], n);
+        memmove(&hd.ch[r0 * H_COLS], &hd.ch[(r0 + 1) * H_COLS], 2 * n); memmove(&hd.at[r0 * H_COLS], &hd.at[(r0 + 1) * H_COLS], n);
         hd_fill(r1 * H_COLS, H_COLS, at);
     } else {
-        memmove(&hd.ch[(r0 + 1) * H_COLS], &hd.ch[r0 * H_COLS], n); memmove(&hd.at[(r0 + 1) * H_COLS], &hd.at[r0 * H_COLS], n);
+        memmove(&hd.ch[(r0 + 1) * H_COLS], &hd.ch[r0 * H_COLS], 2 * n); memmove(&hd.at[(r0 + 1) * H_COLS], &hd.at[r0 * H_COLS], n);
         hd_fill(r0 * H_COLS, H_COLS, at);
     }
 }
@@ -139,7 +148,7 @@ static void hd_reset_screen(uint8_t at) { hd_fill(0, H_ROWS * H_COLS, at); }
 static void hd_init(void)
 {
     memset(&hd, 0, sizeof hd);
-    hd.ctrl = 3; hd.bot = H_ROWS - 1; hd.fg = 7;
+    hd.ctrl = 3; hd.bot = H_ROWS - 1; hd.fg = 7; hd.mode = 1;
     hd_reset_screen(0x07);
 }
 static void hd_csi(void)
@@ -201,7 +210,20 @@ static void hd_csi(void)
     default: break;
     }
 }
-static void hd_put(uint8_t b)
+static void hd_wide(unsigned g)                          /* a kanji: two cells (the terminal of ysd8005_term.v: ST_PUT .. ST_PUT3) */
+{
+    uint8_t at = hd_attr();
+    int ca;
+    hd.ps = 0;
+    if (hd.wrap || hd.col == H_COLS - 1) { hd.col = 0; hd.wrap = 0; hd_lf(); }
+    ca = hd.row * H_COLS + hd.col;
+    if ((hd.ch[ca] & 0xF000) == 0x2000 && hd.col != 0) { hd.ch[ca - 1] = 0x20; hd.at[ca - 1] = at; }                     /* a right half under the new one: its left half goes */
+    if ((hd.ch[ca + 1] & 0xF000) == 0x1000 && hd.col + 2 <= H_COLS - 1) { hd.ch[ca + 2] = 0x20; hd.at[ca + 2] = at; }    /* a left half at col+1: its right half goes */
+    hd.ch[ca] = (uint16_t)(0x1000 | g); hd.at[ca] = at;
+    hd.ch[ca + 1] = (uint16_t)(0x2000 | g); hd.at[ca + 1] = at;
+    if (hd.col + 1 == H_COLS - 1) { hd.col = H_COLS - 1; hd.wrap = 1; } else hd.col += 2;
+}
+static void hd_term(uint8_t b)
 {
     uint8_t at;
     switch (hd.ps) {
@@ -246,8 +268,103 @@ static void hd_put(uint8_t b)
     else if (b >= 0x20 && b != 0x7f) {
         if (hd.wrap) { hd.col = 0; hd.wrap = 0; hd_lf(); }
         at = hd_attr();
-        hd.ch[hd.row * H_COLS + hd.col] = b; hd.at[hd.row * H_COLS + hd.col] = at;
+        {
+            int ca = hd.row * H_COLS + hd.col;
+            if ((hd.ch[ca] & 0xF000) == 0x2000 && hd.col != 0) { hd.ch[ca - 1] = 0x20; hd.at[ca - 1] = at; }              /* over a right half: its left half goes */
+            else if ((hd.ch[ca] & 0xF000) == 0x1000 && hd.col != H_COLS - 1) { hd.ch[ca + 1] = 0x20; hd.at[ca + 1] = at; }   /* over a left half: its right half goes */
+            hd.ch[ca] = b; hd.at[ca] = at;
+        }
         if (hd.col == H_COLS - 1) hd.wrap = 1; else hd.col++;
+    }
+}
+
+/* The character decoder in front of the terminal (ysd8005_decode.v): the console bytes are UTF-8 (mode 1, the reset value), EUC-JP (2), Shift_JIS (3) or raw (0);
+ * ESC % G / E / S / @ select the set.  A kanji becomes a glyph number of the kanji image (JIS X 0208 rows 1-8 and 16-47), anything else without a glyph a box (KJ_GETA),
+ * a broken sequence a "?" and the byte that broke it is read again. */
+static unsigned hd_compact(unsigned k, unsigned t) { unsigned r = (k <= 8) ? k - 1 : k - 8; return r * 94 + t - 1; }
+static unsigned kj_word(unsigned off) { return off + 1 < kanji_len ? kanji_img[off] | (kanji_img[off + 1] << 8) : 0xFFFF; }
+static void hd_wide_jis(unsigned ku, unsigned ten)
+{
+    if (ku >= 1 && ten >= 1 && ten <= 94 && (ku <= 8 || (ku >= 16 && ku <= 47))) hd_wide(hd_compact(ku, ten)); else hd_wide(KJ_GETA);
+}
+static void hd_put(uint8_t cur)
+{
+    for (;;) {                                           /* (a second turn: the byte that broke a sequence) */
+        int f_lt80 = cur < 0x80, bad = 0;
+        if (cur == 0x1b) {
+            if (hd.ms) bad = 1; else { hd.desc = 1; hd_term(cur); return; }
+        } else if (hd.desc && !hd.ms && f_lt80) {
+            if (hd.desc == 1) hd.desc = (cur == 0x25) ? 2 : 0;
+            else {
+                hd.desc = 0;
+                switch (cur) { case 'G': hd.mode = 1; break; case 'E': hd.mode = 2; break; case 'S': hd.mode = 3; break; case '@': hd.mode = 0; break; default: break; }
+            }
+            hd_term(cur); return;
+        } else if (f_lt80 && !(hd.mode == 3 && hd.ms == 1 && cur >= 0x40)) {
+            if (hd.ms) bad = 1; else { hd_term(cur); return; }
+        } else switch (hd.mode) {
+        case 0: hd_term(cur); return;
+        case 1:
+            hd.desc = 0;
+            if (hd.ms == 0) {
+                if (cur >= 0xc2 && cur <= 0xdf) { hd.ms = 1; hd.big = 0; hd.cp = cur & 0x1f; return; }
+                if (cur >= 0xe0 && cur <= 0xef) { hd.ms = 2; hd.big = 0; hd.cp = cur & 0x0f; return; }
+                if (cur >= 0xf0 && cur <= 0xf7) { hd.ms = 3; hd.big = 1; hd.cp = 0; return; }
+                hd_term('?'); return;
+            } else if ((cur & 0xc0) == 0x80) {
+                unsigned cp;
+                hd.cp = ((hd.cp << 6) | (cur & 0x3f)) & 0xffff;
+                if (--hd.ms) return;
+                cp = hd.cp;                              /* complete */
+                if (hd.big) hd_wide(KJ_GETA);
+                else if (cp < 0x80) hd_term((uint8_t)cp);
+                else if (cp < 0xa0) ;
+                else if (cp < 0x100) hd_term((uint8_t)cp);
+                else if (cp >= 0xff61 && cp <= 0xff9f) hd_term((uint8_t)(cp - 0x61 + 0xa1));
+                else if (!kanji_img) hd_wide(KJ_GETA);
+                else {
+                    unsigned pg = kj_word(KJ_DIR + 2 * (cp >> 8)), g;
+                    if (pg == 0xFFFF) hd_wide(KJ_GETA);
+                    else {
+                        g = kj_word(KJ_PAGES + ((pg & 0x7f) << 9) + 2 * (cp & 255));
+                        hd_wide(g == 0xFFFF ? KJ_GETA : (g & 0xfff));
+                    }
+                }
+                return;
+            } else bad = 1;
+            break;
+        case 2:
+            hd.desc = 0;
+            if (hd.ms == 0) {
+                if (cur >= 0xa1 && cur <= 0xfe) { hd.l1 = cur; hd.ms = 1; return; }
+                if (cur == 0x8e) { hd.ms = 2; return; }
+                if (cur == 0x8f) { hd.ms = 3; return; }
+                hd_term(cur); return;
+            } else if (hd.ms == 1) {
+                if (cur >= 0xa1 && cur <= 0xfe) { hd.ms = 0; hd_wide_jis((hd.l1 & 0x7f) - 32 & 0x7f, (cur & 0x7f) - 32 & 0x7f); return; }
+                bad = 1;
+            } else if (hd.ms == 2) {
+                if (cur >= 0xa1 && cur <= 0xdf) { hd.ms = 0; hd_term(cur); return; }
+                bad = 1;
+            } else if (hd.ms == 3) { hd.ms = 4; return; }
+            else { hd.ms = 0; hd_wide(KJ_GETA); return; }
+            break;
+        default:
+            hd.desc = 0;
+            if (hd.ms == 0) {
+                if ((cur >= 0x81 && cur <= 0x9f) || (cur >= 0xe0 && cur <= 0xfc)) { hd.l1 = cur; hd.ms = 1; return; }
+                hd_term(cur); return;
+            } else if ((cur >= 0x40 && cur <= 0x7e) || (cur >= 0x80 && cur <= 0xfc)) {
+                unsigned a = (uint8_t)(hd.l1 >= 0xe0 ? hd.l1 - 0xc1 : hd.l1 - 0x81), b = (uint8_t)(cur >= 0x80 ? cur - 0x41 : cur - 0x40), ku, ten;
+                if (b >= 94) { ku = ((a & 0x3f) << 1) + 2; ten = (b & 0x7f) - 93; }
+                else         { ku = ((a & 0x3f) << 1) + 1; ten = (b & 0x7f) + 1; }
+                hd.ms = 0; hd_wide_jis(ku & 0x7f, ten & 0x7f); return;
+            }
+            bad = 1;
+            break;
+        }
+        if (!bad) return;
+        hd.ms = 0; hd_term('?');                         /* an invalid sequence: "?" now, the byte that broke it again */
     }
 }
 static void hd_dump(void)
@@ -257,7 +374,7 @@ static void hd_dump(void)
     if (!screen_file) return;
     f = fopen(screen_file, "w");
     if (!f) { fprintf(stderr, "ysd-sim: cannot write %s\n", screen_file); return; }
-    for (r = 0; r < H_ROWS; r++) { for (c = 0; c < H_COLS; c++) fprintf(f, "%02X", hd.ch[r * H_COLS + c]); fputc('\n', f); }
+    for (r = 0; r < H_ROWS; r++) { for (c = 0; c < H_COLS; c++) fprintf(f, "%04X", hd.ch[r * H_COLS + c]); fputc('\n', f); }
     for (r = 0; r < H_ROWS; r++) { for (c = 0; c < H_COLS; c++) fprintf(f, "%02X", hd.at[r * H_COLS + c]); fputc('\n', f); }
     fprintf(f, "cursor %d %d\n", hd.row, hd.col);
     fclose(f);
@@ -531,7 +648,7 @@ static uint8_t io_read8(uint32_t pa)
     if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) return sd_read8(pa - STOR_BASE);
     if (pa >= HDMI_BASE && pa < HDMI_BASE + 8) {
         switch (pa - HDMI_BASE) {
-        case 2: return 2;                                        /* LOCKED; never BUSY (the model takes a byte at once) */
+        case 2: return kanji_img ? 6 : 2;                        /* LOCKED, KANJI (-kanji: the kanji image is there); never BUSY (the model takes a byte at once) */
         case 4: return hd.ctrl;
         case 6: return H_COLS;
         case 7: return H_ROWS;
@@ -1296,6 +1413,7 @@ static void usage(void)
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
         "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
+        "  -kanji FILE  the kanji image of the YSD8005 (fpga/data/kanji.bin): without it UTF-8 kanji are shown as a box (EUC-JP and Shift_JIS need no image)\n"
         "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
         "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
         "  -sdro       8003a: the card is write protected (writes end in ERROR, SD_ERRCODE 8)\n"
@@ -1370,6 +1488,14 @@ int main(int argc, char **argv)
             else die("-sd expects 8003|8003a");
         }
         else if (!strcmp(a, "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(a, "-kanji") && i + 1 < argc) {
+            FILE *kf = fopen(argv[++i], "rb");
+            if (!kf) { fprintf(stderr, "ysd-sim: cannot read %s\n", argv[i]); return 2; }
+            fseek(kf, 0, SEEK_END); kanji_len = (size_t)ftell(kf); fseek(kf, 0, SEEK_SET);
+            kanji_img = malloc(kanji_len);
+            if (!kanji_img || fread(kanji_img, 1, kanji_len, kf) != kanji_len) { fprintf(stderr, "ysd-sim: cannot read the kanji image\n"); return 2; }
+            fclose(kf);
+        }
         else if (!strcmp(a, "-sdw")) opt_sd_wr = 1;
         else if (!strcmp(a, "-sdro")) opt_sd_ro = 1;
         else if (!strcmp(a, "-sdbad") && i + 1 < argc) {

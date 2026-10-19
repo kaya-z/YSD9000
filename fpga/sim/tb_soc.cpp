@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
     unsigned bit_arg = 60, gap_bits = 2;                // -b: bit time of the UART (BAUD_RST+1 of the build), -g: idle bits between received characters
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
-    const char *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
+    const char *kanji_file = NULL, *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-l") && i + 1 < argc) lat = atoi(argv[++i]);
@@ -107,6 +107,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-i") && i + 1 < argc) inf = argv[++i];
         else if (!strcmp(argv[i], "-P") && i + 1 < argc) rx_pace = strtoull(argv[++i], NULL, 0);   // extra clocks between received characters
         else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(argv[i], "-K") && i + 1 < argc) kanji_file = argv[++i];      // the kanji image (fpga/data/kanji.bin): served to the HDMI screen as the PSRAM above the RAM is on the board
         else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames   // write the YSD8005 screen at exit
         else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
         else if (!strcmp(argv[i], "-bad") && i + 1 < argc) bad_arg = atoi(argv[++i]);    // a write to this block gets the data response CRC error
@@ -128,13 +129,37 @@ int main(int argc, char **argv)
     sd.persist = wr_persist; sd.path = sdf; sd.bad_lba = bad_arg;
     t->rst_n = 0; t->ram_ack = 0; t->ram_rdata = 0; t->uart_rxd = 1; t->sd_miso = 1;
     t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1;
+    std::vector<uint8_t> kanji;                          // the kanji image, read by the decoder (x1) and the glyph engine (x2) of the YSD8005 as words of the PSRAM
+    if (kanji_file) { FILE *f = fopen(kanji_file, "rb"); if (!f) { perror(kanji_file); return 2; } int c; while ((c = fgetc(f)) != EOF) kanji.push_back(c); fclose(f); }
+    t->kanji_ok = !kanji.empty(); t->x1_ack = 0; t->x2_ack = 0; t->x1_rdata = 0; t->x2_rdata = 0;
+    t->rst_ps = 1;
     double pphase = 0;                                  // the pixel clock (25.2 MHz) against the system clock (33.75 MHz): two edges per pixel clock
     auto pixhalf = [&]() { pphase += 2.0 * 25.2 / 33.75 / 2.0; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } };
-    auto tick = [&]() { t->clk = 0; pixhalf(); t->eval(); t->clk = 1; pixhalf(); t->eval(); };
+    // PSRAM word read masters of the HDMI screen: the answer comes 3 clocks after the request, as a one clock pulse; the request stays until then
+    struct Xm { bool armed = true; int cnt = -1; } xm1, xm2;
+    auto xserve = [&](Xm &m, uint8_t req, uint32_t addr, uint8_t &ack, uint16_t &rdata) {
+        ack = 0;
+        if (!req) { m.armed = true; m.cnt = -1; return; }
+        if (!m.armed) return;
+        if (m.cnt < 0) m.cnt = 3;
+        if (m.cnt == 0) {
+            uint32_t o = addr - 0x200000u;
+            rdata = (o + 1 < kanji.size()) ? (uint16_t)(kanji[o] | (kanji[o + 1] << 8)) : 0xFFFF;
+            ack = 1; m.armed = false; m.cnt = -1;
+        } else m.cnt--;
+    };
+
+    auto xs = [&]() {                                   // (every clock, also while the screen is written out: the glyph engine keeps reading)
+        uint8_t a1 = 0, a2 = 0; uint16_t d1 = t->x1_rdata, d2 = t->x2_rdata;
+        xserve(xm1, t->x1_req, t->x1_addr, a1, d1); xserve(xm2, t->x2_req, t->x2_addr, a2, d2);
+        t->x1_ack = a1; t->x2_ack = a2; t->x1_rdata = d1; t->x2_rdata = d2;
+    };
+    auto tick = [&]() { xs(); t->clk = 0; t->clk_ps = 0; pixhalf(); t->eval(); t->clk = 1; t->clk_ps = 1; pixhalf(); t->eval(); };
+
     for (int i = 0; i < 8; i++) tick();
     t->rst_n = 1;
     for (int i = 0; i < 16; i++) tick();
-    t->rst_pix = 0;
+    t->rst_pix = 0; t->rst_ps = 0;
 
     const unsigned BIT = bit_arg;                       // UART bit time in clocks (BAUD_RST+1 of the simulation build; -b)
     int rwait = -1;
@@ -205,14 +230,15 @@ int main(int argc, char **argv)
             long n = 0;
             auto sample = [&]() { if (t->clk_pix && !pp) { uint16_t v[3] = { (uint16_t)t->tmds_b, (uint16_t)t->tmds_g, (uint16_t)t->tmds_r }; fwrite(v, 2, 3, g); n++; } pp = t->clk_pix; };
             while (g && n < 2 * 800 * 525 + 100) {      // (the pixel clock can rise in either half of a system clock)
-                t->clk = 0; pixhalf(); t->eval(); sample();
-                t->clk = 1; pixhalf(); t->eval(); sample();
+                xs();
+                t->clk = 0; t->clk_ps = 0; pixhalf(); t->eval(); sample();
+                t->clk = 1; t->clk_ps = 1; pixhalf(); t->eval(); sample();
             }
             if (g) fclose(g);
         }
         FILE *f = fopen(screen_file, "w");
         if (f) {
-            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)(r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFF)); fputc('\n', f); }
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%04X", (unsigned)(r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFFFF)); fputc('\n', f); }
             for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)((r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] >> 16) & 0xFF)); fputc('\n', f); }
             fprintf(f, "cursor %d %d\n", (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__row, (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__col);
             fclose(f);

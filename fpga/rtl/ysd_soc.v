@@ -4,6 +4,7 @@
 // Date    : 2026-10-12
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.1.0  2026-10-19  YSD8005 kanji: clk_ps / rst_ps, kanji_ok and two PSRAM word-read masters (x1, x2) of the HDMI screen.
 // ============================================================
 // The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
 // YSD8003 SD controller, YSD8004 interrupt controller, YSD8005 HDMI text display and the YSD8F00 exit / debug port.
@@ -14,6 +15,7 @@ module ysd_soc #(
     parameter [15:0] BAUD_RST = 16'd585,
     parameter [31:0] PERIOD_RST = 32'd675000,
     parameter        FONT_FILE   = "ysd8005_font.hex",
+    parameter        CHARSET     = 1,         // YSD8005: the character set of the console bytes after the reset (0 raw, 1 UTF-8, 2 EUC-JP, 3 Shift_JIS)
     parameter        ROM_FOLD    = 1'b1,      // 1: the boot ROM is 8 KB (pages 0 and 7 of the 32 KB: the reset vector and the loader) -- the board has no BSRAM to spare; 0: all 32 KB
     parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
@@ -44,6 +46,17 @@ module ysd_soc #(
     output wire [9:0]  tmds_b,
     output wire [9:0]  tmds_g,
     output wire [9:0]  tmds_r,
+    input  wire        clk_ps,         // the PSRAM clock domain of the HDMI screen: the kanji image look-ups
+    input  wire        rst_ps,
+    input  wire        kanji_ok,
+    output wire        x1_req,
+    output wire [21:0] x1_addr,
+    input  wire        x1_ack,
+    input  wire [15:0] x1_rdata,
+    output wire        x2_req,
+    output wire [21:0] x2_addr,
+    input  wire        x2_ack,
+    input  wire [15:0] x2_rdata,
     // status
     output wire        halted,
     output wire        done,           // the exit port was written
@@ -148,9 +161,11 @@ module ysd_soc #(
     ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
-    ysd8005 #(.FONT_FILE(FONT_FILE)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
+    ysd8005 #(.FONT_FILE(FONT_FILE), .CHARSET(CHARSET)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
         .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
-        .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
+        .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .clk_ps(clk_ps), .rst_ps(rst_ps), .kanji_ok(kanji_ok),
+        .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
     always @* begin

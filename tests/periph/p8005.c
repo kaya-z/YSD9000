@@ -25,8 +25,9 @@ int main(void)
     /* ---- registers: reset values; the upper bytes read 0; DATA reads 0; STATUS ignores writes */
     CHECK(H_CTRL == 0x03);
     CHECK(H_COLS == 80 && H_ROWS == 25);
-    CHECK(U16(0xFCC2) <= 3);
+    CHECK(U16(0xFCC2) <= 7);
     CHECK(H_STAT & 2);                                          /* LOCKED */
+    CHECK(!(H_STAT & 4));                                       /* KANJI: no kanji image in this run */
     CHECK(U8(0xFCC1) == 0 && U8(0xFCC3) == 0 && U8(0xFCC5) == 0);
     CHECK(H_DATA == 0);
     H_STAT = 0xFF;

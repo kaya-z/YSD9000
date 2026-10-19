@@ -5,6 +5,7 @@
 # Date    : 2026-10-12
 # History :
 #   0.1.0  2026-10-12  Initial release.
+#   0.1.0  2026-10-19  The YSD8005 kanji files, the PSRAM arbiter.
 # ============================================================
 # Build the bitstream for the Tang Nano 9K with the Gowin IDE (command line).
 #   fpga/scripts/build.sh [IDE_DIR]
@@ -28,7 +29,8 @@ python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/$KDIR/kernel_fpga.hex" "$B/bootr
 # the tool reads only the last file of a kind: the pin constraints and the timing constraints of all parts go into one file each
 cat "$HERE/constraints/tn9k.cst" "$HERE/constraints/ysd8005.cst" > "$B/pins.cst"
 cat "$HERE/constraints/$SDC" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"
-cp "$HERE/rtl/ysd8005_font.hex" "$B/ysd8005_font.hex"          # read by $readmemh from the working directory
+cp "$HERE/rtl/ysd8005_font.hex" "$B/ysd8005_font.hex"
+cp "$HERE/rtl/ysd8005_kanji.vh" "$B/ysd8005_kanji.vh"          # `include d by the kanji modules          # read by $readmemh from the working directory
 cat > "$B/build.tcl" <<EOF
 set_device -name GW1NR-9C GW1NR-LV9QN88PC6/I5
 add_file -type verilog $HERE/rtl/tn9k_top.v
@@ -46,6 +48,11 @@ add_file -type verilog $HERE/rtl/ysd8005_term.v
 add_file -type verilog $HERE/rtl/ysd8005_video.v
 add_file -type verilog $HERE/rtl/ysd8005_tmds.v
 add_file -type verilog $HERE/rtl/ysd8005_phy.v
+add_file -type verilog $HERE/rtl/ysd8005_decode.v
+add_file -type verilog $HERE/rtl/ysd8005_glyph.v
+add_file -type verilog $HERE/rtl/ysd8005_xfer.v
+add_file -type verilog $HERE/rtl/ysd8005_loader.v
+add_file -type verilog $HERE/rtl/ysd_psram_arb.v
 add_file -type verilog $HERE/vendor/psram/psram_controller.v
 add_file -type cst $B/pins.cst
 add_file -type sdc $B/timing.sdc

@@ -63,7 +63,7 @@ SD カード(SPI モード、SDHC/SDXC のみ)のブロックリーダ。512 バ
 YSD8003 に 1 ブロックの書込み(`SD_CMD=1` WRITE_SETUP + `SD_CMD=2` EXEC = CMD24)と、`SD_ERRCODE`(FFCA1、失敗の理由)、`SD_ID`(FFCAD、bit0 書込み可 / bit1 書込み禁止)を足したもの。YSD8003 のソフトはそのまま動く。シミュレータは `ysd-sim -sd 8003a`(既定は `-sd 8003`)。FPGA の RTL は未実装。
 
 ### YSD8005 HDMI テキストディスプレイ(FFCC0。`docs/YSD8005.md`)
-UART の送信に追従して 80 × 25 の文字を HDMI(DVI)に出す。レジスタ(8 ビット): FCC0 DATA(W)、FCC2 STATUS(R: bit0 BUSY、bit1 LOCKED)、FCC4 CTRL(R/W: bit0 MIRROR、bit1 ENABLE。リセット値 3)、FCC6 COLS(= 80)、FCC7 ROWS(= 25)。シミュレータは端末の動作を持ち(`ysd-sim -screen FILE` で画面の内容を書き出す)、映像の信号はシミュレートしない。FPGA は Tang Nano 9K の HDMI コネクタ。
+UART の送信に追従して 80 × 25 の文字を HDMI(DVI)に出す。レジスタ(8 ビット): FCC0 DATA(W)、FCC2 STATUS(R: bit0 BUSY、bit1 LOCKED、bit2 KANJI)、FCC4 CTRL(R/W: bit0 MIRROR、bit1 ENABLE。リセット値 3)、FCC6 COLS(= 80)、FCC7 ROWS(= 25)。シミュレータは端末の動作を持ち(`ysd-sim -screen FILE` で画面の内容を書き出す)、映像の信号はシミュレートしない。FPGA は Tang Nano 9K の HDMI コネクタ。
 
 ## YSD8004 割込みコントローラ(FFCB2)
 | off | reg |
@@ -103,3 +103,4 @@ FFF04(バイト書込み): `A4` = ブートローダが OS に制御を渡した
 | 0.1.0 | 2026-10-17 | YSD8003A(書込み付き SD コントローラ)を追加(`docs/YSD8003A.md`、シミュレータ `-sd 8003a`) |
 | 0.1.0 | 2026-10-17 | YSD8005(HDMI テキストディスプレイ)を追加。YSD8001〜YSD8004 の仕様との適合確認(`tests/periph/`)。RTL の 2 件を修正(UART 受信の BAUD ラッチ、SD のタイムアウトをクロック基準に) |
 | 0.2.0 | 2026-10-18 | YSD8F00 に FFF04(OSRUN)と FFF06(RESET: ソフトリセット)を記載。適合確認に `p8f00.c`(リセットが UART の送信を待ち、CPU・サイクルカウンタ・周辺を戻し、RAM を残す)。シミュレータ(`soft_reset`)と RTL(`ysd_soc.v`)に実装 |
+| 0.3.0 | 2026-10-19 | YSD8005: 漢字(UTF-8、EUC-JP、Shift_JIS の復号と 2 桁の漢字)、STATUS bit2 KANJI(`docs/YSD8005.md` v0.2) |

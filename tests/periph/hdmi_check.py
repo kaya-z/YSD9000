@@ -5,8 +5,9 @@
 # Date    : 2026-10-17
 # History :
 #   0.1.0  2026-10-17  Initial release.
+#   0.2.0  2026-10-19  Screen cells are 4 hex digits (kanji halves: 1xxx left, 2xxx right); the optional KANJI image gives the glyph lines of the kanji.
 # ============================================================
-"""hdmi_check.py SCREEN TMDS FONT: decode the TMDS symbols that the RTL testbench recorded (two frames, 3 x 16 bit per pixel clock: blue,
+"""hdmi_check.py SCREEN TMDS FONT [KANJI]: decode the TMDS symbols that the RTL testbench recorded (two frames, 3 x 16 bit per pixel clock: blue,
 green, red) the way a DVI monitor does, and check against the screen file (tb_soc -screen) and the font: the picture is 800 x 525
 clocks with the syncs of 640x480@60 (negative), the control symbols are the legal ones, the data symbols decode to the colours and
 glyphs of the 80 x 25 cells (the 16 colours of the terminal, the font ROM), and the DC balance of every channel stays bounded.
@@ -33,9 +34,10 @@ def palette(k):
 
 def main():
     scr = open(sys.argv[1]).read().split('\n')
-    ch = [[int(scr[r][2 * c:2 * c + 2], 16) for c in range(80)] for r in range(25)]
+    ch = [[int(scr[r][4 * c:4 * c + 4], 16) for c in range(80)] for r in range(25)]
     at = [[int(scr[25 + r][2 * c:2 * c + 2], 16) for c in range(80)] for r in range(25)]
     cur = scr[50].split()
+    kanji = open(sys.argv[4], 'rb').read() if len(sys.argv) > 4 else None       # the kanji image: KJ_GLYPH = 0x10000, 32 bytes a glyph (left byte, right byte per line)
     crow, ccol = int(cur[1]), int(cur[2])
     font = bytes.fromhex(''.join(l.strip() for l in open(sys.argv[3])))
     raw = open(sys.argv[2], 'rb').read()
@@ -99,7 +101,11 @@ def main():
                 fl = (line - Y0) % 16
                 a = at[r0][c]
                 code = ch[r0][c]
-                pix = (font[code * 16 + fl] >> (7 - (x % 8))) & 1
+                if code >> 12 and kanji:                          # a half of a kanji: the glyph lines of the kanji image (box when there is no image: not checked)
+                    g = 0x10000 + (code & 0xfff) * 32 + fl * 2 + (1 if code >> 12 == 2 else 0)
+                    pix = (kanji[g] >> (7 - (x % 8))) & 1
+                elif code >> 12: continue
+                else: pix = (font[code * 16 + fl] >> (7 - (x % 8))) & 1
                 if r0 == crow and c == ccol: continue            # the cursor block blinks: not compared
                 want = palette(a & 15) if pix else palette(a >> 4)
             else:

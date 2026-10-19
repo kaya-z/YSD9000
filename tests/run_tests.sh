@@ -173,12 +173,16 @@ bin/ysd-sim -q -screen build/p8005.sim.scr build/p8005.hex >/dev/null 2>&1; rc=$
 python3 - build/p8005.sim.scr <<'PY' && [ $rc = 0 ] && ok "YSD8005 (sim): registers, scroll, ESC sequences, colours, wrap, erase, insert/delete lines, regions, UART copy" || bad "p8005 (sim)" "rc=$rc"
 import sys
 t = open(sys.argv[1]).read().split('\n')
-row = lambda r: ''.join(chr(int(t[r][i:i+2], 16)) for i in range(0, 160, 2)).rstrip()
+row = lambda r: ''.join(chr(int(t[r][i:i+4], 16)) for i in range(0, 320, 4)).rstrip()
 ok = row(0).startswith('TOP.') and row(2).startswith('TAB:    X       Y') and row(3) == 'BS:aXY' and row(4).startswith('RED GREEN BLUEBG plain') \
     and row(7).startswith('abcdefghijklmnopqrstuvwxyz') and row(8) == 'cdefg' and row(22).startswith('UART TEXT') and row(17) == 'INS' \
     and int(t[25 + 4][0:2], 16) == 0x01 and int(t[25 + 4][8:10], 16) == 0x0A and t[50] == 'cursor 23 0'
 sys.exit(0 if ok else 1)
 PY
+# YSD8005 kanji: the decoder (UTF-8 / EUC-JP / Shift_JIS / raw) and the wide characters
+make build/p8005k.hex >/dev/null 2>&1
+out=$(bin/ysd-sim -q -kanji fpga/data/kanji.bin -screen build/p8005k.sim.scr build/p8005k.hex 2>&1)
+echo "$out" | grep -q "^p8005k: PASS" && python3 tests/periph/kanji_check.py build/p8005k.sim.scr >$B/kcheck.txt 2>&1 && ok "YSD8005 (sim): kanji: UTF-8, EUC-JP, Shift_JIS, raw; boxes, broken sequences, wide characters at the line end, overwriting a half" || bad "p8005k (sim)" "$out $(cat $B/kcheck.txt)"
 # YSD8003A (docs/YSD8003A.md): block write, SD_ERRCODE, SD_ID
 make build/t_sd8003a.hex build/t_sd8003a_f.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: block write and read back, WRITE_SETUP used up by one EXEC, BUSY latch, errors, IRQ pulse" || bad "t_sd8003a" "$out"
@@ -520,6 +524,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
+    python3 fpga/scripts/hex2mem.py build/p8005k.hex build/periph/p8005k.mem
+    out=$(rv p8005k -K fpga/data/kanji.bin -screen build/p8005k.rtl.scr -tmds build/p8005k.tmds); cmp -s build/p8005k.sim.scr build/p8005k.rtl.scr && ok "YSD8005 (RTL): the screen with kanji (decoder, wide characters) is the same as the simulator's" || bad "p8005k (RTL) screen" "$out"
+    out=$(python3 tests/periph/hdmi_check.py build/p8005k.rtl.scr build/p8005k.tmds fpga/rtl/ysd8005_font.hex fpga/data/kanji.bin 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols show the kanji glyphs of the image (glyph engine, line buffer) in the right cells" || bad "hdmi_check kanji" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
     out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
     echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"

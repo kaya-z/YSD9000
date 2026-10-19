@@ -127,10 +127,24 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 * SSRAM(RAM16): 32
 * レジスタ(FF): 2075/6480
 * CLS(スライス): 3728/4320(87%)
-* BSRAM: 23/26(89%)
+* BSRAM: 23/26(89%)。漢字を加えると 26/26(100%。下の「漢字」)
 * DSP: 0.5/10
 * Fmax(4 MHz 版): CPU 側 31.2 MHz(制約 4 MHz)、PSRAM 側 93.4 MHz(制約 72 MHz)、画素クロック 53.1 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 34.7 MHz(制約 33.75 MHz)、PSRAM 側 94.2 MHz(制約 67.5 MHz)、画素クロック 41.6 MHz。資源の数値は 33.75 MHz 版のもの(4 MHz 版も論理は同じ)。
-* BSRAM が 23/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
+* BSRAM が 23/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
+
+### 漢字(YSD8005 v0.2)
+HDMI の画面は漢字を出せる(JIS X 0208 の記号・英数・かな・ギリシャ・キリルと第 1 水準漢字。UTF-8 / EUC-JP / Shift_JIS。仕様は `docs/YSD8005.md` §8)。字形は**漢字画像**(`fpga/data/kanji.bin`、185,856 バイト)にあり、ボードの **SPI フラッシュの 0x100000 番地**に書いておく。電源を入れるたび(リセットのたび)に FPGA が PSRAM の 0x200000 番地へ写す(約 0.1 秒。写し終えると YSD8005 の STATUS bit2 が立つ)。写せなければ(フラッシュに画像が無ければ)漢字は箱で出る。英数字は影響を受けない。
+```sh
+# 先にビットストリームを書く(-f はフラッシュ全体を消す)。そのあとで漢字画像を 0x100000 番地に書く(約 1〜2 分)
+openFPGALoader -b tangnano9k -f build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
+openFPGALoader -b tangnano9k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin
+openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み込む)
+```
+- 画像を書き直すだけなら 2 つ目だけでよい(ビットストリームは 0 番地から 1 MB の手前に収まる)。ビットストリームを書き直したら、画像ももう一度書く。
+- 画像が書けたかは、シェルから YSD8005 の STATUS(物理 FFCC2)を読んで bit2 を見る。または HDMI に「漢字」を出す(UTF-8 の端末なら `echo 日本語` など)。
+- フラッシュのピン: CS 60、CLK 59、MOSI 61、MISO 62(ボードの SPI フラッシュ。構成が終わったあとは GPIO として使う。`build.sh` の `use_mspi_as_gpio`)。
+- PSRAM は CPU の RAM(0〜7FFFF)と漢字画像(200000〜)で分ける。要求元は 4 つ(CPU、復号器、グリフ読み出し器、ローダ)で、`ysd_psram_arb.v` が順に PSRAM のコントローラにつなぐ。
+- 資源: 論理 84%(7,252/8,640)、BSRAM 26/26(100%。漢字用 VRAM 2、ラインバッファ 1)、Fmax は PSRAM 側 76 MHz(制約 72 MHz)。
 
 ## SD カードへの書込みの実機試験
 実機(Tang Nano 9K、書込み有効のビットストリーム、スクラッチ用の SD カード)で、FUZIX と MK09 の両方が**カードから起動し、ファイル、ディレクトリ、コピー、大きいファイルをカードに書き、FPGA を書き直して(リセットして)起動し直しても読み戻せる**ことを確認した(2026-10-17、`fpga/scripts/sdtest.py`)。
@@ -162,3 +176,4 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | 0.1.0 | 2026-10-17 | CPU のクロックを仕様の 4 MHz に(PLL 72 MHz / 18。`tn9k_pll.v` の FAST、`tn9k_top.v` のリセット値、`make fpga-bit`)。33.75 MHz 版は `make fpga-bit-fast`。UART 画像の待ちは表示どおり約 5 秒に(以前は 33.75 MHz で約 40 秒だった) |
 | 0.1.0 | 2026-10-18 | LED1 を SYSTEM READY に(リセット解除と PSRAM の初期化完了で点灯。以前は CPU が走っている間) |
 | 0.2.0 | 2026-10-18 | ソフトリセット: `ysd_soc.v` に YSD8F00 RESET(FFF06)。UART の送信が空になってから `rst_n` と同じリセットが CPU と周辺にかかる(RAM、PSRAM、クロックは対象外)。`reboot` が使う。ビットストリームの再ビルドが必要 |
+| 0.2.0 | 2026-10-19 | YSD8005 の漢字: 漢字画像(SPI フラッシュ 0x100000 → PSRAM 0x200000)、PSRAM の調停器、ローダ、書込み手順。資源は論理 84%、BSRAM 26/26 |

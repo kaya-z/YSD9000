@@ -4,11 +4,13 @@
 // Date    : 2026-10-12
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.1.0  2026-10-19  YSD8005 kanji: the PSRAM arbiter (CPU, HDMI decoder, HDMI glyph engine, kanji loader) and the SPI flash with the kanji image.
 // ============================================================
 // Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 72 MHz (PSRAM) and 4 MHz (CPU, SoC: the clock of the specification);
 // the fast build (`CPU_FAST) uses 67.5 MHz and 33.75 MHz.  RAM 512 KB in the PSRAM, boot ROM / boot RAM in block RAM,
 // console = USB serial (9600 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
 //   0 alive (blinks)  1 SYSTEM READY (PLL locked, reset released, PSRAM initialised)  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
+`include "ysd8005_kanji.vh"
 `include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); `CPU_FAST: 1'b0 (4 MHz, the normal build) or 1'b1 (33.75 MHz); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
@@ -29,7 +31,11 @@ module tn9k_top (
     output wire        tmds_clk_p,           // YSD8005 HDMI (DVI) output
     output wire        tmds_clk_n,
     output wire [2:0]  tmds_d_p,
-    output wire [2:0]  tmds_d_n
+    output wire [2:0]  tmds_d_n,
+    output wire        flash_csb,            // the SPI flash of the board (MSPI pins, GPIO after the configuration): the kanji image of the HDMI screen
+    output wire        flash_clk,
+    output wire        flash_mosi,
+    input  wire        flash_miso
 );
     localparam FAST = `CPU_FAST;
     localparam [31:0] RAM_HZ = FAST ? 32'd67_500_000 : 32'd72_000_000;
@@ -68,13 +74,53 @@ module tn9k_top (
     always @(posedge clk) ps_ready_s <= {ps_ready_s[0], ps_ready67};
     wire sys_ready = rst_n & ps_ready_s[1];
 
+    // PSRAM: master 0 the CPU (psram_if), master 1 the decoder of the HDMI screen, master 2 its glyph engine, master 3 the kanji loader (ysd_psram_arb.v)
+    wire        m0_req, m0_we, m0_byte, m0_ack;
+    wire [21:0] m0_addr;
+    wire [15:0] m0_wdata, m0_rdata;
+    wire        x1_req, x1_ack, x2_req, x2_ack;
+    wire [21:0] x1_addr, x2_addr;
+    wire [15:0] x1_rdata, x2_rdata;
+    reg         m3_req = 1'b0;
+    wire        m3_ack, ld_wr, ld_done, kanji_ok;
+    wire [21:0] ld_addr;
+    wire [7:0]  ld_data;
+    reg  [21:0] m3_addr;
+    reg  [7:0]  m3_din;
+    always @(posedge clk67) begin                      // the loader's one-clock write pulse becomes a request that is held until the acknowledge
+        if (m3_ack) m3_req <= 1'b0;
+        if (ld_wr) begin m3_req <= 1'b1; m3_addr <= ld_addr; m3_din <= ld_data; end
+    end
     psram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
-                  .ack(ram_ack), .rdata(ram_rdata), .ps_rd(ps_rd), .ps_wr(ps_wr), .ps_addr(ps_addr), .ps_din(ps_din), .ps_bw(ps_bw),
-                  .ps_dout(ps_dout), .ps_busy(ps_busy));
+                  .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
+                  .m0_ack(m0_ack), .m0_rdata(m0_rdata));
+    ysd_psram_arb arb (
+        .clk(clk67), .rst(!rst_n67), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_dout(ps_dout), .c_busy(ps_busy),
+        .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata), .m0_ack(m0_ack), .m0_rdata(m0_rdata),
+        .m1_req(x1_req), .m1_addr(x1_addr), .m1_ack(x1_ack), .m1_rdata(x1_rdata),
+        .m2_req(x2_req), .m2_addr(x2_addr), .m2_ack(x2_ack), .m2_rdata(x2_rdata),
+        .m3_req(m3_req), .m3_addr(m3_addr), .m3_din(m3_din), .m3_ack(m3_ack));
     PsramController #(.FREQ(RAM_HZ), .LATENCY(3)) psram (
         .clk(clk67), .clk_p(clk_p), .resetn(rst_n67), .read(ps_rd), .write(ps_wr), .addr(ps_addr), .din(ps_din), .byte_write(ps_bw),
         .dout(ps_dout), .busy(ps_busy), .O_psram_ck(O_psram_ck), .IO_psram_rwds(IO_psram_rwds), .IO_psram_dq(IO_psram_dq),
         .O_psram_cs_n(O_psram_cs_n));
+    localparam [21:0] KJ_PSRAM_W = `KJ_PSRAM;
+    localparam [18:0] KJ_SIZE_W  = `KJ_SIZE;
+    // the kanji image is copied from the SPI flash to the PSRAM once the PSRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
+    reg ld_start = 1'b0, ld_started = 1'b0;
+    always @(posedge clk67) begin
+        ld_start <= 1'b0;
+        if (!rst_n67) ld_started <= 1'b0;
+        else if (ps_ready67 && !ld_started) begin ld_start <= 1'b1; ld_started <= 1'b1; end
+    end
+    wire fl_cs, fl_clk, fl_mosi;
+    reg  fl_cs_r = 1'b1, fl_clk_r = 1'b0, fl_mosi_r = 1'b1;       // the pins are driven from registers of their own (the loader's logic is far from them)
+    always @(posedge clk67) begin fl_cs_r <= fl_cs; fl_clk_r <= fl_clk; fl_mosi_r <= fl_mosi; end
+    assign flash_csb = fl_cs_r;  assign flash_clk = fl_clk_r;  assign flash_mosi = fl_mosi_r;
+    ysd8005_loader loader (
+        .clk(clk67), .rst(!rst_n67), .start(ld_start), .j_flash(`KJ_FLASH), .j_psram(KJ_PSRAM_W), .j_size(KJ_SIZE_W), .j_magic(1'b1),
+        .done(ld_done), .ok(kanji_ok), .fl_cs(fl_cs), .fl_clk(fl_clk), .fl_mosi(fl_mosi), .fl_miso(flash_miso),
+        .wr(ld_wr), .wr_addr(ld_addr), .wr_data(ld_data), .busy(m3_req), .dbg());
 
     wire clk_pix, hlocked;                          // YSD8005: the pixel clock (25.2 MHz) from its own PLL
     wire [9:0] tmds_b, tmds_g, tmds_r;
@@ -99,6 +145,8 @@ module tn9k_top (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
+        .clk_ps(clk67), .rst_ps(!rst_n67), .kanji_ok(kanji_ok),
+        .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
         .dbg_pc(), .dbg_boundary());
 

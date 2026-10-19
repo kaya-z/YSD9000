@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (275 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09 の書込み・貼り付けも含めて 281 pass)
+make test       # 回帰テスト一式 (278 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 284 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -56,7 +56,7 @@ make fpga-sim            # Verilator のモデル(CPU 単体と SoC 全体)
 | MK09 | `mk09/build/mk09.img`(FAT16) | 起動、ファイルの作成とコピー、リセット後の読み戻し、`shutdown`、貼り付け(16 行) |
 
 ボードの LED は、0 動作中(点滅)、1 SYSTEM READY(PSRAM の初期化まで済んだ)、2 SD カードの準備完了、3 SD が忙しい、4 OS が起動した、5 止まった、です。
-HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます。
+HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます。漢字(JIS X 0208 の第 1 水準まで。UTF-8、EUC-JP、Shift_JIS)も出ます(漢字画像 `fpga/data/kanji.bin` をフラッシュに書く: `docs/FPGA.md`)。
 
 ## 仕様の解釈(注意)
 
@@ -90,3 +90,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.1.0 | 2026-10-18 | ysd-cc に `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式の移動、メモリオペランド、`[Rb]+`、インライン展開)。Dhrystone +32%。全 OS(YMK、FUZIX、MK09)を `-O2` でビルドして全テストが通る(`docs/TOOLCHAIN.md`) |
 | 0.2.0 | 2026-10-18 | ソフトリセット: 周辺 YSD8F00 に RESET(FFF06、`docs/ISA.md` 0.2.0)。`reboot` が YMK、FUZIX、MK09 でシステムをリセットして再起動する(シミュレータと RTL)。`docs/` の改版番号を更新 |
 | 0.3.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2、ビットマップ)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。ブート ROM が起動時に版数(1.0.0)を表示(`docs/FS.md`、`docs/OS.md`) |
+| 0.4.0 | 2026-10-19 | HDMI(YSD8005)が漢字を出す(UTF-8 / EUC-JP / Shift_JIS、JIS X 0208 の第 1 水準まで)。sim09 の FPGA 実装を取り込み、PSRAM の調停器、フラッシュからの漢字画像の読み込みを追加(`docs/YSD8005.md` §8、`docs/FPGA.md`) |

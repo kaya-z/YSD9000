@@ -14,23 +14,23 @@ $(BUILD)/cpu/Vysd9000_cpu: $(RTL)/ysd9000_cpu.v tb_cpu.cpp
 	  -CFLAGS -O2 --top-module ysd9000_cpu -Mdir $(BUILD)/cpu $(abspath $(RTL))/ysd9000_cpu.v $(CURDIR)/tb_cpu.cpp -o Vysd9000_cpu
 
 # the whole SoC (UART at 60 clocks per bit to keep the simulation short)
-SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v)
+SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v)
 soc: $(BUILD)/soc/Vysd_soc
 soc_full: $(BUILD)/soc_full/Vysd_soc
 $(BUILD)/soc/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
-	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 \
+	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 -I$(abspath $(RTL)) --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 \
 	  -GROM_FILE=\"build/fpga/bootrom.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
 
 # the same SoC with the UART of the board (BAUD_RST 416 = 9600 baud at 4 MHz; tb_soc -b 417 -g 0): the receive tests at the real character rate
 soc_baud: $(BUILD)/soc_baud/Vysd_soc
 $(BUILD)/soc_baud/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
-	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 --top-module ysd_soc -GBAUD_RST=16\'d416 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 \
+	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 -I$(abspath $(RTL)) --top-module ysd_soc -GBAUD_RST=16\'d416 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 \
 	  -GROM_FILE=\"build/fpga/bootrom.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_baud $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
 
 # the same SoC with the full 32 KB boot ROM (the bare-metal conformance tests are linked into the whole ROM; the board and `soc` have the 8 KB folded ROM)
 $(BUILD)/soc_full/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
-	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
+	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -I$(abspath $(RTL)) --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
 	  -GROM_FILE=\"build/fpga/bootrom.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_full $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc

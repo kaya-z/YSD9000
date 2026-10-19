@@ -9,3 +9,9 @@ set_false_path -from [get_clocks {clk_pix}] -to [get_clocks {clk_cpu}]
 
 // The reset of the serializers (OSER10) comes from the pixel clock and is released once: it is not timed against the 126 MHz clock.
 set_false_path -from [get_clocks {clk_pix}] -to [get_clocks {clk_5x}]
+
+// Kanji: the glyph engine, the PSRAM look-ups and the line buffer run on the PSRAM clock (clk_ram) and meet the pixel clock in three places only:
+// the look-up request and answer (toggles, sampled three times), the third video RAM copy (written on the pixel clock, read on the PSRAM clock when the
+// glyph engine prepares the next line) and the line buffer (the other way round, one half is read while the other is written).
+set_false_path -from [get_clocks {clk_ram}] -to [get_clocks {clk_pix}]
+set_false_path -from [get_clocks {clk_pix}] -to [get_clocks {clk_ram}]
