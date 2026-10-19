@@ -102,35 +102,40 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 - 検証: Verilator で TMDS の出力を DVI のモニタと同じように復号し、画面の内容とフォントから作った 640 × 480 の画像と一致することを確認した(`tests/periph/hdmi_check.py`)。ボード上の目視は、モニタをつないだ状態で確認すること。
 
 ## 資源(LUT 数など)
-`make fpga-bit` で Gowin の合成と配置配線を通した結果(2026-10-17、YSD8003A と YSD8005 を入れた通常のビットストリーム、`SD_WRITE_EN=1`。読出し専用の `fpga-bit-ro` は SD の部分が少し小さい)。モジュールごとの数は合成(配置配線の前)のレポート `ysd9000_tn9k_syn_rsc.xml` から `fpga/scripts/lutreport.py` が作る(ALU は加算器などを表す Gowin の部品で、LUT と別に数える。LUT + ALU がロジックの使用量)。
+`make fpga-bit` で Gowin の合成と配置配線を通した結果(2026-10-19、YSD8003A と YSD8005(漢字つき)を入れた通常のビットストリーム、`SD_WRITE_EN=1`。読出し専用の `fpga-bit-ro` は SD の部分が少し小さい)。モジュールごとの数は合成(配置配線の前)のレポート `ysd9000_tn9k_syn_rsc.xml` から `fpga/scripts/lutreport.py` が作る(ALU は加算器などを表す Gowin の部品で、LUT と別に数える。LUT + ALU がロジックの使用量)。
 | 部分 | LUT | ALU | LUT+ALU | FF | BSRAM | SSRAM | DSP |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| CPU YSD9000 (`ysd9000_cpu.v`) | 3288 | 149 | 3437 | 607 | 0 | 24 | 1 |
-| YSD8001 UART (`ysd8001.v`) | 167 | 20 | 187 | 150 | 0 | 4 | - |
-| YSD8002 timer (`ysd8002.v`) | 78 | 96 | 174 | 181 | 0 | 0 | - |
-| YSD8003A SD controller (`ysd8003.v`, `ysd8003_spi.v`) | 650 | 0 | 650 | 284 | 1 | 0 | - |
-| YSD8004 interrupt controller (`ysd8004.v`) | 9 | 0 | 9 | 11 | 0 | 0 | - |
-| YSD8005 HDMI text display (`ysd8005*.v`) | 1094 | 232 | 1326 | 445 | 10 | 4 | - |
-|   terminal (`ysd8005_term.v`) | 872 | 156 | 1028 | 271 | 2 | 0 | - |
-|   display timing (`ysd8005_video.v`) | 94 | 37 | 131 | 107 | 0 | 4 | - |
+| CPU YSD9000 (`ysd9000_cpu.v`) | 3270 | 149 | 3419 | 607 | 0 | 24 | 1 |
+| YSD8001 UART (`ysd8001.v`) | 168 | 20 | 188 | 150 | 0 | 4 | - |
+| YSD8002 timer (`ysd8002.v`) | 79 | 96 | 175 | 181 | 0 | 0 | - |
+| YSD8003A SD controller (`ysd8003.v`, `ysd8003_spi.v`) | 640 | 0 | 640 | 284 | 1 | 0 | - |
+| YSD8004 interrupt controller (`ysd8004.v`) | 10 | 0 | 10 | 11 | 0 | 0 | - |
+| YSD8005 HDMI text display (`ysd8005*.v`) | 1484 | 274 | 1758 | 711 | 13 | 4 | - |
+|   terminal (`ysd8005_term.v`) | 863 | 155 | 1018 | 271 | 2 | 0 | - |
+|   display timing (`ysd8005_video.v`) | 113 | 42 | 155 | 128 | 0 | 4 | - |
 |   TMDS encoders x3 (`ysd8005_tmds.v`) | 105 | 39 | 144 | 33 | 0 | 0 | - |
-|   of YSD8005 itself: CDC, registers, VRAM, font ROM | 23 | 0 | 23 | 34 | 8 | 0 | - |
-| SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM) | 281 | 31 | 312 | 177 | 12 | 0 | - |
-| PSRAM interface (`psram_if.v`) | 14 | 0 | 14 | 63 | 0 | 0 | - |
-| PSRAM controller (`psram_controller.v`) | 76 | 14 | 90 | 112 | 0 | 0 | - |
-| top (`tn9k_top.v`: reset, LEDs, clock domains) | 17 | 39 | 56 | 52 | 0 | 0 | - |
-| **合成の合計(配置配線の前)** | 5674 | 581 | 6255 | 2082 | 23 | 32 | 1 |
+|   character decoder (`ysd8005_decode.v`) | 330 | 31 | 361 | 128 | 0 | 0 | - |
+|   glyph engine (`ysd8005_glyph.v`) | 49 | 7 | 56 | 71 | 0 | 0 | - |
+|   look-up transfer (`ysd8005_xfer.v`) | 3 | 0 | 3 | 42 | 0 | 0 | - |
+|   of YSD8005 itself: CDC, registers, VRAM (3 copies), line buffer, font ROM | 21 | 0 | 21 | 38 | 11 | 0 | - |
+| SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM) | 292 | 31 | 323 | 184 | 12 | 0 | - |
+| PSRAM interface (`psram_if.v`) | 8 | 0 | 8 | 61 | 0 | 0 | - |
+| PSRAM arbiter (`ysd_psram_arb.v`) | 84 | 0 | 84 | 97 | 0 | 0 | - |
+| kanji loader (`ysd8005_loader.v`: SPI flash -> PSRAM) | 188 | 0 | 188 | 128 | 0 | 0 | - |
+| PSRAM controller (`psram_controller.v`) | 77 | 14 | 91 | 112 | 0 | 0 | - |
+| top (`tn9k_top.v`: reset, LEDs, clock domains) | 20 | 36 | 56 | 84 | 0 | 0 | - |
+| **合成の合計(配置配線の前)** | 6320 | 620 | 6940 | 2610 | 26 | 32 | 1 |
 
 配置配線の後(`ysd9000_tn9k.rpt.txt`、Resource Usage Summary):
-* Logic: 6522/8640(76%)
-* LUT / ALU / ROM16: 6330(5663 LUT, 667 ALU, 0 ROM16)
+* Logic: 7213/8640(84%)
+* LUT / ALU / ROM16: 7021(6308 LUT, 713 ALU, 0 ROM16)
 * SSRAM(RAM16): 32
-* レジスタ(FF): 2075/6480
-* CLS(スライス): 3728/4320(87%)
-* BSRAM: 23/26(89%)。漢字を加えると 26/26(100%。下の「漢字」)
+* レジスタ(FF): 2599/6480
+* CLS(スライス): 3964/4320(92%)
+* BSRAM: 26/26(100%)
 * DSP: 0.5/10
-* Fmax(4 MHz 版): CPU 側 31.2 MHz(制約 4 MHz)、PSRAM 側 93.4 MHz(制約 72 MHz)、画素クロック 53.1 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 34.7 MHz(制約 33.75 MHz)、PSRAM 側 94.2 MHz(制約 67.5 MHz)、画素クロック 41.6 MHz。資源の数値は 33.75 MHz 版のもの(4 MHz 版も論理は同じ)。
-* BSRAM が 23/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
+* Fmax(4 MHz 版): CPU 側 35.1 MHz(制約 4 MHz)、PSRAM 側 76.2 MHz(制約 72 MHz)、画素クロック 43.0 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 36.2 MHz(制約 33.75 MHz)、PSRAM 側 68.1 MHz(制約 67.5 MHz。余裕は 0.1 ns ほど)、画素クロック 38.6 MHz。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
+* BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
 ### 漢字(YSD8005 v0.2)
 HDMI の画面は漢字を出せる(JIS X 0208 の記号・英数・かな・ギリシャ・キリルと第 1 水準漢字。UTF-8 / EUC-JP / Shift_JIS。仕様は `docs/YSD8005.md` §8)。字形は**漢字画像**(`fpga/data/kanji.bin`、185,856 バイト)にあり、ボードの **SPI フラッシュの 0x100000 番地**に書いておく。電源を入れるたび(リセットのたび)に FPGA が PSRAM の 0x200000 番地へ写す(約 0.1 秒。写し終えると YSD8005 の STATUS bit2 が立つ)。写せなければ(フラッシュに画像が無ければ)漢字は箱で出る。英数字は影響を受けない。
@@ -144,7 +149,7 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 - 画像が書けたかは、シェルから YSD8005 の STATUS(物理 FFCC2)を読んで bit2 を見る。または HDMI に「漢字」を出す(UTF-8 の端末なら `echo 日本語` など)。
 - フラッシュのピン: CS 60、CLK 59、MOSI 61、MISO 62(ボードの SPI フラッシュ。構成が終わったあとは GPIO として使う。`build.sh` の `use_mspi_as_gpio`)。
 - PSRAM は CPU の RAM(0〜7FFFF)と漢字画像(200000〜)で分ける。要求元は 4 つ(CPU、復号器、グリフ読み出し器、ローダ)で、`ysd_psram_arb.v` が順に PSRAM のコントローラにつなぐ。
-- 資源: 論理 84%(7,252/8,640)、BSRAM 26/26(100%。漢字用 VRAM 2、ラインバッファ 1)、Fmax は PSRAM 側 76 MHz(制約 72 MHz)。
+- 資源: 上の表(論理 84%、BSRAM 26/26、PSRAM 側の Fmax 76 MHz)。
 
 ## SD カードへの書込みの実機試験
 実機(Tang Nano 9K、書込み有効のビットストリーム、スクラッチ用の SD カード)で、FUZIX と MK09 の両方が**カードから起動し、ファイル、ディレクトリ、コピー、大きいファイルをカードに書き、FPGA を書き直して(リセットして)起動し直しても読み戻せる**ことを確認した(2026-10-17、`fpga/scripts/sdtest.py`)。
@@ -177,3 +182,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.1.0 | 2026-10-18 | LED1 を SYSTEM READY に(リセット解除と PSRAM の初期化完了で点灯。以前は CPU が走っている間) |
 | 0.2.0 | 2026-10-18 | ソフトリセット: `ysd_soc.v` に YSD8F00 RESET(FFF06)。UART の送信が空になってから `rst_n` と同じリセットが CPU と周辺にかかる(RAM、PSRAM、クロックは対象外)。`reboot` が使う。ビットストリームの再ビルドが必要 |
 | 0.2.0 | 2026-10-19 | YSD8005 の漢字: 漢字画像(SPI フラッシュ 0x100000 → PSRAM 0x200000)、PSRAM の調停器、ローダ、書込み手順。資源は論理 84%、BSRAM 26/26 |
+| 0.2.1 | 2026-10-19 | 資源の表を漢字を入れた版に更新(復号器、グリフ読み出し器、調停器、ローダの行を追加) |

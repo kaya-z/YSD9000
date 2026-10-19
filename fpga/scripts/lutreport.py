@@ -5,6 +5,7 @@
 # Date    : 2026-10-17
 # History :
 #   0.1.0  2026-10-17  Initial release.
+#   0.1.0  2026-10-19  The kanji parts of the YSD8005 (decoder, glyph engine, look-up transfer), the kanji loader and the PSRAM arbiter.
 # ============================================================
 """lutreport.py [BUILD_DIR]: the resource table of the FPGA design, per module, from the Gowin synthesis report
 (build/fpga/tn9k/impl/gwsynthesis/ysd9000_tn9k_syn_rsc.xml) and the totals of the place & route report (…/pnr/ysd9000_tn9k.rpt.txt).
@@ -49,9 +50,13 @@ l = sum(fig(find(hd, e), False)[0] for e in ('enc_b', 'enc_g', 'enc_r'))
 a = sum(fig(find(hd, e), False)[1] for e in ('enc_b', 'enc_g', 'enc_r'))
 r = sum(fig(find(hd, e), False)[2] for e in ('enc_b', 'enc_g', 'enc_r'))
 rows.append(('  TMDS encoders x3 (`ysd8005_tmds.v`)', l, a, r, 0, 0, 0))
-add('  of YSD8005 itself: CDC, registers, VRAM, font ROM', hd, own=True)
+for n, lab in (('decode', '  character decoder (`ysd8005_decode.v`)'), ('glyph', '  glyph engine (`ysd8005_glyph.v`)'), ('xfer', '  look-up transfer (`ysd8005_xfer.v`)')):
+    add(lab, find(hd, n))
+add('  of YSD8005 itself: CDC, registers, VRAM (3 copies), line buffer, font ROM', hd, own=True)
 add('SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM)', soc, own=True)
 add('PSRAM interface (`psram_if.v`)', find(rsc, 'ram'))
+add('PSRAM arbiter (`ysd_psram_arb.v`)', find(rsc, 'arb'))
+add('kanji loader (`ysd8005_loader.v`: SPI flash -> PSRAM)', find(rsc, 'loader'))
 add('PSRAM controller (`psram_controller.v`)', find(rsc, 'psram'))
 add('top (`tn9k_top.v`: reset, LEDs, clock domains)', rsc, own=True)
 print('| 部分 | LUT | ALU | LUT+ALU | FF | BSRAM | SSRAM | DSP |')
