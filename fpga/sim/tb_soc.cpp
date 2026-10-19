@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
     unsigned bit_arg = 60, gap_bits = 2;                // -b: bit time of the UART (BAUD_RST+1 of the build), -g: idle bits between received characters
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
-    const char *kanji_file = NULL, *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
+    long stuck_addr = -1; const char *kanji_file = NULL, *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-l") && i + 1 < argc) lat = atoi(argv[++i]);
@@ -107,6 +107,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-i") && i + 1 < argc) inf = argv[++i];
         else if (!strcmp(argv[i], "-P") && i + 1 < argc) rx_pace = strtoull(argv[++i], NULL, 0);   // extra clocks between received characters
         else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(argv[i], "-X") && i + 1 < argc) stuck_addr = strtol(argv[++i], NULL, 0);     // a RAM cell with bit 0 of the byte stuck at 1 (tests the memory test of the boot ROM)
         else if (!strcmp(argv[i], "-K") && i + 1 < argc) kanji_file = argv[++i];      // the kanji image (fpga/data/kanji.bin): served to the HDMI screen as the PSRAM above the RAM is on the board
         else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames   // write the YSD8005 screen at exit
         else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
@@ -179,7 +180,7 @@ int main(int argc, char **argv)
                 if (t->ram_we) {
                     if (t->ram_byte) { uint16_t v = ram[w]; if (a & 1) v = (v & 0x00FF) | (t->ram_wdata & 0xFF) << 8; else v = (v & 0xFF00) | (t->ram_wdata & 0xFF); ram[w] = v; }
                     else ram[w] = t->ram_wdata;
-                } else t->ram_rdata = ram[w];
+                } else { t->ram_rdata = ram[w]; if (stuck_addr >= 0 && (long)(a & ~1u) == (stuck_addr & ~1L)) t->ram_rdata |= (stuck_addr & 1) ? 0x100 : 0x001; }
                 t->ram_ack = 1; rwait = -1;
             } else rwait--;
         } else rwait = -1;

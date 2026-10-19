@@ -137,6 +137,19 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 * Fmax(4 MHz 版): CPU 側 35.1 MHz(制約 4 MHz)、PSRAM 側 76.2 MHz(制約 72 MHz)、画素クロック 43.0 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 36.2 MHz(制約 33.75 MHz)、PSRAM 側 68.1 MHz(制約 67.5 MHz。余裕は 0.1 ns ほど)、画素クロック 38.6 MHz。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
 * BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
+### メモリ検査(ブート ROM 1.1.0)
+FPGA 版のブート ROM(`fpga/boot/fboot.s`、`os/hal/sdboot.s` の `MEMTEST`)は、タイトルのあとに RAM(物理 00000〜7FFFF、512 KB)を検査する。sim09 の FPGA 版の `Memory >>>> OK 2048K` に合わせたもので、sim09 は CPU が動く前に RTL が行うが、こちらはブート ROM(ソフト)が行う。
+```
+YSD9000_poc boot ROM 1.1.0
+MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K
+
+  SD card : OS found, loading (DOS mode)
+```
+- 3 回(`5555`、`AAAA`、フレームごとに始まりの違う連番)、全フレームを書いてから全フレームを読み戻して比べる(連番は、アドレス線が 1 本つながっていないなどで 2 つのアドレスが同じ番地になっているのを見つける)。フレームは 4 KB ずつ、ウィンドウのページ D(D000〜DFFF)に写して調べる(MMU を使うので、検査の前にローダのメモリマップ `setup_map` を作る)。
+- 64 KB 読み戻すごとに `>` を 1 つ(3 回で 24 個)。**HDMI の画面では `>` が緑**(UART には色の指定を送らない)。終わると ` OK 512K` と、空行を 1 行。検査の間だけ YSD8005 の MIRROR を切って(CTRL = 2)、検査の文字は UART と HDMI の DATA に別々に出す。UART が送り終わるのを待ってから MIRROR を戻す。食い違いがあれば ` NG @xxxxx`(最初の食い違いの物理アドレス 16 進 5 桁)を出して、そのまま起動を続ける。食い違いのあるフレームは、その回の残りを調べない(最初の 1 つだけ報告する)。
+- 検査は RAM の内容を壊す。ソフトリセット(`reboot`)でも、ブート ROM が走り直すので検査が走る(OS はカードから読み直されるので問題ない)。
+- 時間: 実機で測る(下に記す)。シミュレータ(`ysd-sim`)と ROMFS モードの `sdboot.s`、Verilator の試験用モデル(`fpga/boot/fboot_sim.s`、`build/fpga/bootrom_sim.mem`)は検査しない(遅くなる)。Verilator で検査を試すには `+rom=build/fpga/bootrom.mem`、故障を作るには `-X 番地`(その番地のビット 0 が 1 に固定された RAM)を付ける(`tests/run_tests.sh` の `FPGA_LONG`)。
+
 ### 漢字(YSD8005 v0.2)
 HDMI の画面は漢字を出せる(JIS X 0208 の記号・英数・かな・ギリシャ・キリルと第 1 水準漢字。UTF-8 / EUC-JP / Shift_JIS。仕様は `docs/YSD8005.md` §8)。字形は**漢字画像**(`fpga/data/kanji.bin`、185,856 バイト)にあり、ボードの **SPI フラッシュの 0x100000 番地**に書いておく。電源を入れるたび(リセットのたび)に FPGA が PSRAM の 0x200000 番地へ写す(約 0.1 秒。写し終えると YSD8005 の STATUS bit2 が立つ)。写せなければ(フラッシュに画像が無ければ)漢字は箱で出る。英数字は影響を受けない。
 ```sh
@@ -183,3 +196,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.0 | 2026-10-18 | ソフトリセット: `ysd_soc.v` に YSD8F00 RESET(FFF06)。UART の送信が空になってから `rst_n` と同じリセットが CPU と周辺にかかる(RAM、PSRAM、クロックは対象外)。`reboot` が使う。ビットストリームの再ビルドが必要 |
 | 0.2.0 | 2026-10-19 | YSD8005 の漢字: 漢字画像(SPI フラッシュ 0x100000 → PSRAM 0x200000)、PSRAM の調停器、ローダ、書込み手順。資源は論理 84%、BSRAM 26/26 |
 | 0.2.1 | 2026-10-19 | 資源の表を漢字を入れた版に更新(復号器、グリフ読み出し器、調停器、ローダの行を追加) |
+| 0.2.2 | 2026-10-19 | ブート ROM 1.1.0: RAM の検査(`MEMORY CHECK >>>> OK 512K`、HDMI では `>` が緑、OK のあとに空行)。Verilator の試験用 ROM(`bootrom_sim.mem`)は検査しない |

@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (278 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 284 pass)
+make test       # 回帰テスト一式 (278 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 287 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -91,3 +91,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.2.0 | 2026-10-18 | ソフトリセット: 周辺 YSD8F00 に RESET(FFF06、`docs/ISA.md` 0.2.0)。`reboot` が YMK、FUZIX、MK09 でシステムをリセットして再起動する(シミュレータと RTL)。`docs/` の改版番号を更新 |
 | 0.3.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2、ビットマップ)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。ブート ROM が起動時に版数(1.0.0)を表示(`docs/FS.md`、`docs/OS.md`) |
 | 0.4.0 | 2026-10-19 | HDMI(YSD8005)が漢字を出す(UTF-8 / EUC-JP / Shift_JIS、JIS X 0208 の第 1 水準まで)。sim09 の FPGA 実装を取り込み、PSRAM の調停器、フラッシュからの漢字画像の読み込みを追加(`docs/YSD8005.md` §8、`docs/FPGA.md`) |
+| 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版が起動時に RAM(512 KB)を検査して `MEMORY CHECK >>>> OK 512K` を出す(sim09 の FPGA 版に合わせた。`docs/FPGA.md`) |

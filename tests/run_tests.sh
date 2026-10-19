@@ -508,7 +508,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
@@ -531,7 +531,7 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
     out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
     echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"
     if [ -n "$FPGA_LONG" ]; then
-        python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
+        python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga_sim.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
         echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
@@ -550,6 +550,21 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem >build/fp
         out=$(timeout 1500 build/fpga/soc_baud/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
         n=$(echo "$out" | tr -d "\r" | grep -c "abcdefghijklmnopqrstuvwx")
         [ "$n" -ge 32 ] && echo "$out" | grep -q "exit port" && ok "fpga: MK09 (RTL, 9600 baud): 16 commands pasted at once all run (the receive ring in the kernel)" || bad "fpga: MK09 paste at 9600 baud" "lines with the text: $n of 32 $(echo "$out" | tail -c 300)"
+        # the memory test of the boot ROM of the board (fpga/boot/fboot.s, MEMTEST): 3 passes over the 512 KB RAM, 24 ">" and " OK 512K"; a RAM cell with a stuck bit is found (NG @address)
+        out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -c 100000000 -screen $B/mt.scr 2>&1 | tr -d "\r")
+        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K$" && echo "$out" | grep -A1 "OK 512K" | tail -1 | grep -q "^$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the boot ROM tests the RAM (MEMORY CHECK >>>>... OK 512K, a blank line) and goes on to load the OS" || bad "fpga: memory test" "$out"
+        # on the HDMI screen the title is whole, the 24 > are green (colour 2), the rest is white, and nothing is shown twice
+        python3 - $B/mt.scr <<'PY' && ok "fpga: the HDMI screen shows the memory check: the > in green, the other characters white, the title and the lines once" || bad "fpga: memory check on the screen" "$(head -c 300 $B/mt.scr)"
+import sys
+t = open(sys.argv[1]).read().split('\n')
+row = lambda r: ''.join(chr(int(t[r][i:i+4], 16)) for i in range(0, 320, 4)).rstrip()
+at = lambda r, c: int(t[25 + r][2 * c:2 * c + 2], 16)
+ok = row(1) == 'YSD9000_poc boot ROM 1.1.0' and row(2) == 'MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K' and row(3) == '' and row(4).startswith('  SD card')
+ok = ok and all(at(2, c) == 2 for c in range(13, 37)) and all(at(2, c) == 7 for c in list(range(0, 13)) + list(range(37, 45)))
+sys.exit(0 if ok else 1)
+PY
+        out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
+        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
         # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
         printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
         cp build/disk.img $B/yrtl.img

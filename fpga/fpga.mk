@@ -4,6 +4,7 @@
 # Date    : 2026-10-12
 # History :
 #   0.1.0  2026-10-12  Initial release.
+#   0.1.0  2026-10-19  bootrom_sim.mem: the boot ROM of the Verilator models, without the memory test.
 # ============================================================
 # Tang Nano 9K build.  `make fpga-bit` builds build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (the YSD8003A: it writes to the SD card; `make fpga-bit-ro` the read-only YSD8003) (boot ROM = the YMK kernel image with the
 # UART-boot loader); `make fpga-load` writes it to the FPGA's SRAM; `make fpga-sim` builds the Verilator models (fpga/sim).
@@ -21,6 +22,12 @@ $$(BUILD)/$(1)/kernel_fpga.hex: $$(BUILD)/$(1)/fboot.o os/ld/kernel.ld $$(YLD)
 	$$(YLD) -T os/ld/kernel.ld -o $$(BUILD)/$(1)/kernel_fpga -m $$(BUILD)/$(1)/kernel_fpga.map $$(BUILD)/$(1)/fboot.o
 $$(BUILD)/$(1)/bootrom.mem: $$(BUILD)/$(1)/kernel_fpga.hex fpga/scripts/hex2mem.py
 	python3 fpga/scripts/hex2mem.py $$< $$@ --fold
+$$(BUILD)/$(1)/fboot_sim.o: fpga/boot/fboot_sim.s fpga/boot/fboot.s os/hal/sdboot.s $$(BUILD)/$(1)/fclk.s $$(YAS)
+	$$(YAS) -I fpga/boot -I os/hal -I $$(BUILD)/$(1) -o $$@ $$<
+$$(BUILD)/$(1)/kernel_fpga_sim.hex: $$(BUILD)/$(1)/fboot_sim.o os/ld/kernel.ld $$(YLD)
+	$$(YLD) -T os/ld/kernel.ld -o $$(BUILD)/$(1)/kernel_fpga_sim -m $$(BUILD)/$(1)/kernel_fpga_sim.map $$(BUILD)/$(1)/fboot_sim.o
+$$(BUILD)/$(1)/bootrom_sim.mem: $$(BUILD)/$(1)/kernel_fpga_sim.hex fpga/scripts/hex2mem.py
+	python3 fpga/scripts/hex2mem.py $$< $$@ --fold
 endef
 $(eval $(call FBOOT_RULES,fpga,$(FPGA_WAIT_4)))
 $(eval $(call FBOOT_RULES,fpga33,$(FPGA_WAIT_33)))
@@ -36,6 +43,6 @@ fpga-bit-ro-fast: $(BUILD)/fpga33/kernel_fpga.hex
 	CPU_FAST=1 SD_WRITE_EN=0 sh fpga/scripts/build.sh
 fpga-load:
 	openFPGALoader -b tangnano9k $(BUILD)/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
-fpga-sim: $(BUILD)/fpga/bootrom.mem
+fpga-sim: $(BUILD)/fpga/bootrom_sim.mem
 	$(MAKE) -C fpga/sim all soc soc_full
 .PHONY: fpga-bit fpga-bit-ro fpga-bit-fast fpga-bit-ro-fast fpga-load fpga-sim
