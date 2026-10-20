@@ -22,6 +22,14 @@ $(BUILD)/soc/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -CFLAGS -O2 -I$(abspath $(RTL)) --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
 
+# the SoC with the RAM path of the board (psram_if, arbiter, model of the PSRAM controller; the PSRAM clock is 18 x the CPU clock): the memory timing of the board (docs/MEMTIMING.md)
+PS_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v psram_if.v ysd_psram_arb.v) $(CURDIR)/psram_model.v $(CURDIR)/soc_ps.v
+soc_ps: $(BUILD)/soc_ps/Vysd_soc
+$(BUILD)/soc_ps/Vysd_soc: $(PS_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_ps $(PS_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+
 # the same SoC with the UART of the board (BAUD_RST 416 = 9600 baud at 4 MHz; tb_soc -b 417 -g 0): the receive tests at the real character rate
 soc_baud: $(BUILD)/soc_baud/Vysd_soc
 $(BUILD)/soc_baud/Vysd_soc: $(SOC_SRC) tb_soc.cpp

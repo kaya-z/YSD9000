@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-20  strcpy and strcmp moved to lib/strasm.s (assembler).
  * ============================================================ */
 #include <string.h>
 
@@ -44,12 +45,6 @@ size_t strlen(const char *s)
     while (*p) p++;
     return p - s;
 }
-char *strcpy(char *d, const char *s)
-{
-    char *r = d;
-    while ((*d++ = *s++)) ;
-    return r;
-}
 char *strncpy(char *d, const char *s, size_t n)
 {
     char *r = d;
@@ -63,11 +58,6 @@ char *strcat(char *d, const char *s)
     while (*d) d++;
     while ((*d++ = *s++)) ;
     return r;
-}
-int strcmp(const char *a, const char *b)
-{
-    while (*a && *a == *b) { a++; b++; }
-    return (unsigned char)*a - (unsigned char)*b;
 }
 int strncmp(const char *a, const char *b, size_t n)
 {

@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-20  String literals of 3 characters or more start on an even address (word-wise strcpy / strcmp, lib/strasm.s).
  * ============================================================ */
 /* ysd-cc: register allocation (linear scan over liveness-derived intervals) and YSD9000 code generation.
  *
@@ -653,6 +654,7 @@ void cg_strings(FILE *out)
     if (!strlits) return;
     fprintf(out, "\t.rodata\n");
     for (strlit_t *s = strlits; s; s = s->next) {
+        if (s->len > 2) fprintf(out, "\t.align 2\n");          /* a string of some length starts on an even address: strcpy / strcmp (lib/strasm.s) go a word at a time then */
         fprintf(out, "%s:\n", s->label);
         for (int i = 0; i < s->len; i += 16) {
             fprintf(out, "\t.byte ");

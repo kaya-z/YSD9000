@@ -65,7 +65,7 @@ $(YAR): src/tools/ar.c $(COMMON) src/common/*.h
 	$(CC) $(CFLAGS) -o $@ src/tools/ar.c $(COMMON)
 
 # ---- libraries ------------------------------------------------------------
-LIBC_OBJ = $(addprefix $(BUILD)/lib/,string.o stdio.o stdlib.o ctype.o rt.o rts.o)
+LIBC_OBJ = $(addprefix $(BUILD)/lib/,string.o strasm.o stdio.o stdlib.o ctype.o rt.o rts.o)
 LIBBARE_OBJ = $(BUILD)/lib/plat_bare.o
 
 libs: $(BUILD)/lib/libc.a $(BUILD)/lib/libbare.a $(BUILD)/lib/crt0_bare.o $(BUILD)/lib/libos.a $(BUILD)/lib/crt0_os.o

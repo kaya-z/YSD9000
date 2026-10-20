@@ -277,6 +277,32 @@ printf 'run /bin/trunc\nrun /bin/text\nrun /bin/sdnop\nrun /bin/none\nls /bin\ns
 out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
 [ "$(echo "$out" | grep -c 'no such program')" = "1" ] && [ "$(echo "$out" | grep -c 'cannot start program')" = "2" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text executables are rejected by the kernel, a missing one by the process server; the system keeps running" || bad "bad executables" "$out"
 
+echo "== memory-cycle timing (ysd-sim -mem, docs/MEMTIMING.md)"
+mkdir -p build/mem
+bin/ysd-as -o build/mem/mtime.o tests/mem/mtime.s && bin/ysd-ld -T os/ld/bare.ld -o build/mem/mtime build/mem/mtime.o build/lib/crt0_bare.o
+bin/ysd-cc -c -O2 -DRUNS=100 -I lib/include bench/dhrystone.c -o build/mem/d100.o && bin/ysd-ld -T os/ld/bare.ld -o build/mem/d100 build/lib/crt0_bare.o build/mem/d100.o build/lib/libbare.a build/lib/libc.a
+bin/ysd-sim -q build/mem/mtime.hex > build/mem/mtime.isa.txt 2>&1
+bin/ysd-sim -q -mem fpga/timing/tn9k.tim build/mem/mtime.hex > build/mem/mtime.tn9k.txt 2>&1
+python3 - build/mem/mtime.tn9k.txt tests/mem/mtime_rtl.expected build/mem/mtime.isa.txt <<'PY' && ok "ysd-sim -mem fpga/timing/tn9k.tim: the micro benchmark (40 loops: every region and kind of bus cycle, branches, calls, push/pop, multiply, divide, ...) is within 2 clocks of the RTL with the board's PSRAM path" || bad "memory timing: micro benchmark" "$(paste build/mem/mtime.tn9k.txt tests/mem/mtime_rtl.expected | head -50)"
+import re, sys
+def rd(f):
+    d = {}
+    for l in open(f):
+        m = re.match(r'(\d+) ([0-9A-F]{4})', l)
+        if m: d[int(m.group(1))] = int(m.group(2), 16)
+    return d
+m, r, i = rd(sys.argv[1]), rd(sys.argv[2]), rd(sys.argv[3])
+bad = [t for t in r if t not in m or abs(((m[t] - r[t] + 32768) % 65536) - 32768) > 2]            # (the counter has 16 bits)
+sys.exit(1 if bad or len(m) != len(r) or i == m else 0)                                           # (and the ISA model, without -mem, gives other numbers)
+PY
+out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn9k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
+[ "$out" = "Measured: $(cat tests/mem/dhry100_rtl.expected) clocks (207 ms @ 4 MHz) for 100 runs" ] && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
+out=$(bin/ysd-sim -B 59 build/mem/d100.hex 2>&1 | grep "^Measured")
+echo "$out" | grep -q "^Measured: 267416 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 267416 clocks)" || bad "memory timing: ISA model" "$out"
+printf 'rom.read = 3\nbogus.key = 1\n' > build/mem/bad.tim
+bin/ysd-sim -q -mem build/mem/bad.tim build/mem/mtime.hex >build/mem/bad.out 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "unknown parameter 'bogus.key'" build/mem/bad.out && ok "ysd-sim -mem: an unknown parameter is refused" || bad "memory timing: bad file" "rc=$rc $(cat build/mem/bad.out)"
+
 echo "== YFS version 2: writing files and directories (fs server + sdrv BLK_WRITE, YSD8003A in the simulator)"
 python3 tests/yfs_check.py build/disk.img >$B/ycheck.txt 2>&1 && ok "mkdisk: the OS disk's YFS volume is consistent (bitmap, extents)" || bad "yfs_check build/disk.img" "$(cat $B/ycheck.txt)"
 python3 tests/yfs_check.py build/data.img >$B/ycheck.txt 2>&1 && ok "mkdisk: the data card's YFS volume is consistent" || bad "yfs_check build/data.img" "$(cat $B/ycheck.txt)"
@@ -508,7 +534,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud soc_ps >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
@@ -565,6 +591,12 @@ sys.exit(0 if ok else 1)
 PY
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
         echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
+        # the board's PSRAM path in the RTL (fpga/sim soc_ps: psram_if, arbiter, model of the PSRAM controller, PSRAM clock 18 x CPU clock) gives the numbers that ysd-sim -mem is held to
+        python3 fpga/scripts/hex2mem.py build/mem/mtime.hex build/mem/mtime.mem && python3 fpga/scripts/hex2mem.py build/mem/d100.hex build/mem/d100.mem
+        timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/mtime.mem -c 14000000 > build/mem/mtime.rtl.txt 2>/dev/null
+        cmp -s build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected && ok "fpga: soc_ps (the RTL with the PSRAM path of the board): the micro benchmark gives the numbers in tests/mem/mtime_rtl.expected" || bad "fpga: soc_ps micro benchmark" "$(diff build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected | head)"
+        out=$(timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/d100.mem -c 5000000 2>/dev/null | grep "^Measured")
+        echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "fpga: soc_ps: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl.expected) clocks" || bad "fpga: soc_ps Dhrystone" "$out"
         # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
         printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
         cp build/disk.img $B/yrtl.img

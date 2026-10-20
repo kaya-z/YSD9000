@@ -8,6 +8,7 @@
  *   0.1.0  2026-10-03  YSD8003 storage controller model (-S SD card image), INTC bit1.
  *   0.1.0  2026-10-03  Longest kernel-mode stretch statistic.
  *   0.1.0  2026-10-04  YSD8001 16-stage RX/TX FIFOs (-fifo), level RX interrupt, TX serializer at 10*(BAUD+1).
+ *   0.1.0  2026-10-20  -mem FILE: memory-cycle timing parameters (clocks of every bus cycle by region and kind, the non-memory clocks E by class): docs/MEMTIMING.md.
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
@@ -341,7 +342,7 @@ static void hd_put(uint8_t cur)
                 if (cur == 0x8f) { hd.ms = 3; return; }
                 hd_term(cur); return;
             } else if (hd.ms == 1) {
-                if (cur >= 0xa1 && cur <= 0xfe) { hd.ms = 0; hd_wide_jis((hd.l1 & 0x7f) - 32 & 0x7f, (cur & 0x7f) - 32 & 0x7f); return; }
+                if (cur >= 0xa1 && cur <= 0xfe) { hd.ms = 0; hd_wide_jis(((hd.l1 & 0x7f) - 32) & 0x7f, ((cur & 0x7f) - 32) & 0x7f); return; }
                 bad = 1;
             } else if (hd.ms == 2) {
                 if (cur >= 0xa1 && cur <= 0xdf) { hd.ms = 0; hd_term(cur); return; }
@@ -742,6 +743,74 @@ static void io_write8(uint32_t pa, uint8_t v)
     longjmp(jb, 1);
 }
 
+/* ------------------------------------------------------------ memory timing */
+/* The clocks of a bus cycle and the non-memory clocks E of an instruction.  Without -mem they are the estimate of docs/ISA.md section 9 (a bus cycle is 2 clocks
+ * wherever it goes, E = 1 / 3 / 9 / 18 ...).  With -mem FILE (docs/MEMTIMING.md) every bus cycle costs the clocks of its region and kind, and E is per class: the
+ * simulation is then at the level of the memory cycles of an implementation (e.g. the Tang Nano 9K: fpga/timing/tn9k.tim). */
+enum { MT_ROM, MT_BRAM, MT_IO, MT_RAM };               /* the boot ROM (and the program ROM), the boot RAM, the I/O page, the RAM */
+enum { MK_READ, MK_WRITE, MK_WRITE8 };                 /* a read (also a fetch and a byte read), a word write, a byte write */
+static struct {
+    int on;
+    char name[80];
+    int bus[4][3];
+    int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc;
+} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1 };
+static inline int mt_class(uint32_t pa)
+{
+    if (pa < 0x80000) return MT_RAM;
+    if (pa >= 0xFC000) return MT_IO;
+    if (pa >= 0xF8000) return MT_BRAM;
+    return MT_ROM;
+}
+#define BUSCLK(pa, kind) (mt.on ? mt.bus[mt_class(pa)][kind] : 2)
+static void mt_load(const char *path)
+{
+    static const struct { const char *key; int *p; } keys[] = {
+        { "rom.read", &mt.bus[MT_ROM][MK_READ] }, { "rom.write", &mt.bus[MT_ROM][MK_WRITE] }, { "rom.write8", &mt.bus[MT_ROM][MK_WRITE8] },
+        { "bram.read", &mt.bus[MT_BRAM][MK_READ] }, { "bram.write", &mt.bus[MT_BRAM][MK_WRITE] }, { "bram.write8", &mt.bus[MT_BRAM][MK_WRITE8] },
+        { "io.read", &mt.bus[MT_IO][MK_READ] }, { "io.write", &mt.bus[MT_IO][MK_WRITE] }, { "io.write8", &mt.bus[MT_IO][MK_WRITE8] },
+        { "ram.read", &mt.bus[MT_RAM][MK_READ] }, { "ram.write", &mt.bus[MT_RAM][MK_WRITE] }, { "ram.write8", &mt.bus[MT_RAM][MK_WRITE8] },
+        { "e.alu", &mt.e_alu }, { "e.bcc_taken", &mt.e_bcc_t }, { "e.bcc_nottaken", &mt.e_bcc_n }, { "e.jmp_taken", &mt.e_jmp }, { "e.jmp_nottaken", &mt.e_jmp_n },
+        { "e.call", &mt.e_call }, { "e.ret", &mt.e_ret }, { "e.mul", &mt.e_mul }, { "e.div", &mt.e_div }, { "e.pushm", &mt.e_push }, { "e.pushm_each", &mt.e_push_n }, { "e.popm", &mt.e_pop }, { "e.popm_each", &mt.e_pop_n },
+        { "e.cmp", &mt.e_cmp }, { "e.lea", &mt.e_lea }, { "e.xchg", &mt.e_xchg }, { "e.scc", &mt.e_scc },
+        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.wait", &mt.e_wait },
+    };
+    FILE *f = fopen(path, "r");
+    char line[256];
+    int ln = 0;
+    if (!f) { fprintf(stderr, "ysd-sim: cannot read %s\n", path); exit(2); }
+    mt.e_cmp = mt.e_lea = mt.e_xchg = mt.e_scc = -1;          /* (not given: the same as e.alu) */
+    while (fgets(line, sizeof line, f)) {
+        char *p = line, *eq, *key, *val;
+        size_t k;
+        ln++;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '#' || *p == '\n' || *p == '\r') continue;
+        eq = strchr(p, '=');
+        if (!eq) { fprintf(stderr, "%s:%d: key = value expected\n", path, ln); exit(2); }
+        *eq = 0; key = p; val = eq + 1;
+        for (p = key + strlen(key); p > key && (p[-1] == ' ' || p[-1] == '\t'); ) *--p = 0;
+        while (*val == ' ' || *val == '\t') val++;
+        for (p = val + strlen(val); p > val && (p[-1] == '\n' || p[-1] == '\r' || p[-1] == ' ' || p[-1] == '\t'); ) *--p = 0;
+        if (!strcmp(key, "name")) { snprintf(mt.name, sizeof mt.name, "%s", val); continue; }
+        for (k = 0; k < sizeof keys / sizeof keys[0]; k++)
+            if (!strcmp(key, keys[k].key)) {
+                char *end;
+                long v = strtol(val, &end, 0);
+                if (*end || v < 0 || v > 1000) { fprintf(stderr, "%s:%d: bad value '%s' for %s\n", path, ln, val, key); exit(2); }
+                *keys[k].p = (int)v;
+                break;
+            }
+        if (k == sizeof keys / sizeof keys[0]) { fprintf(stderr, "%s:%d: unknown parameter '%s'\n", path, ln, key); exit(2); }
+    }
+    fclose(f);
+    if (mt.e_cmp < 0) mt.e_cmp = mt.e_alu;
+    if (mt.e_lea < 0) mt.e_lea = mt.e_alu;
+    if (mt.e_xchg < 0) mt.e_xchg = mt.e_alu;
+    if (mt.e_scc < 0) mt.e_scc = mt.e_alu;
+    mt.on = 1;
+}
+
 /* ------------------------------------------------------------------- memory */
 enum { RG_NONE, RG_RAM, RG_ROM, RG_IO };
 static inline int region(uint32_t pa)
@@ -778,7 +847,7 @@ static uint16_t rd16(uint16_t la, int acc, int fu)
 {
     if (la & 1) throw_fault(VEC_ADDR, la, acc);
     uint32_t pa = xlate(la, acc, fu);
-    cycles += 2;
+    cycles += BUSCLK(pa, MK_READ);
     switch (region(pa)) {
     case RG_RAM: case RG_ROM: return mem[pa] | (mem[pa + 1] << 8);
     case RG_IO: { uint16_t lo = io_read8(pa), hi = io_read8(pa + 1); return lo | (hi << 8); }
@@ -789,7 +858,7 @@ static uint16_t rd16(uint16_t la, int acc, int fu)
 static uint8_t rd8(uint16_t la, int fu)
 {
     uint32_t pa = xlate(la, 0, fu);
-    cycles += 2;
+    cycles += BUSCLK(pa, MK_READ);
     switch (region(pa)) {
     case RG_RAM: case RG_ROM: return mem[pa];
     case RG_IO: return io_read8(pa);
@@ -802,7 +871,7 @@ static void wr16(uint16_t la, uint16_t v, int fu)
     if (opt_watch >= 0 && user_mode() && ((la & ~1) == (opt_watch & ~1))) fprintf(stderr, "[watch %llu: pc=%04X write16 %04X -> %04X (umap=%04X)]\n", (unsigned long long)cycles, insn_pc, v, la, umap[la >> 12]);
     if (la & 1) throw_fault(VEC_ADDR, la, 1);
     uint32_t pa = xlate(la, 1, fu);
-    cycles += 2;
+    cycles += BUSCLK(pa, MK_WRITE);
     switch (region(pa)) {
     case RG_RAM:
         if (opt_pwatch >= 0 && (pa & ~1u) == ((unsigned)opt_pwatch & ~1u)) fprintf(stderr, "[pwatch %llu: pc=%04X %c write16 %04X -> %05X]\n", (unsigned long long)cycles, insn_pc, user_mode() ? 'U' : 'K', v, pa);
@@ -815,7 +884,7 @@ static void wr8(uint16_t la, uint8_t v, int fu)
 {
     if (opt_watch >= 0 && user_mode() && ((la & ~1) == (opt_watch & ~1))) fprintf(stderr, "[watch %llu: pc=%04X write8 %02X -> %04X]\n", (unsigned long long)cycles, insn_pc, v, la);
     uint32_t pa = xlate(la, 1, fu);
-    cycles += 2;
+    cycles += BUSCLK(pa, MK_WRITE8);
     switch (region(pa)) {
     case RG_RAM:
         if (opt_pwatch >= 0 && (pa & ~1u) == ((unsigned)opt_pwatch & ~1u)) fprintf(stderr, "[pwatch %llu: pc=%04X %c write8 %02X -> %05X]\n", (unsigned long long)cycles, insn_pc, user_mode() ? 'U' : 'K', v, pa);
@@ -865,7 +934,7 @@ static void enter_exception(int vec, uint16_t push_pc)
     psw &= ~PSW_IE;
     pc = rd16(vbr + 2 * vec, 0, 0);
     in_exc = 0;
-    cycles = c0 + 20;
+    cycles = c0 + mt.e_trap;
     waiting = 0;
 }
 
@@ -950,9 +1019,8 @@ static uint16_t ea_read(ea_t *e, int size, int sgn)
     if (size == 1) { uint8_t v = rd8(e->addr, 0); return sgn ? (uint16_t)(int16_t)(int8_t)v : v; }
     return rd16(e->addr, 0, 0);
 }
-static inline void ea_commit(ea_t *e) { if (e->upd) r[e->ureg] = e->unew; }
+static inline void ea_commit(ea_t *e) { if (e->upd) { r[e->ureg] = e->unew; cycles += mt.e_update; } }
 
-static const uint8_t cyc_md[7] = { 9, 9, 9, 18, 18, 18, 18 };
 
 static void sys_ctl(int a, uint16_t pcn);
 
@@ -961,7 +1029,7 @@ static void step(void)
     /* interrupts */
     if (waiting) {
         if (((irqmask & 1) && tmr.irq_req) || ((irqmask & 2) && irq1_line())) waiting = 0;
-        else { cycles += 1; return; }
+        else { cycles += mt.e_wait; return; }
     }
     if (psw & PSW_IE) {
         if ((irqmask & 1) && tmr.irq_req) {
@@ -979,11 +1047,11 @@ static void step(void)
     insn_pc = pc;
     uint16_t w = fetch16(pc);
     uint16_t pcn = pc + 2;
-    int E = 1;
+    int E = mt.e_alu;
     insns++;
 
     if (I_ISBCC(w)) {
-        if (cond_true(I_BCOND(w))) { pc = pcn + 2 * I_BDISP(w); E = 3; } else pc = pcn;
+        if (cond_true(I_BCOND(w))) { pc = pcn + 2 * I_BDISP(w); E = mt.e_bcc_t; } else { pc = pcn; E = mt.e_bcc_n; }
         cycles += E;
         return;
     }
@@ -1070,7 +1138,7 @@ static void step(void)
         case OP_TST: setnz(v & t); psw &= ~PSW_V; break;
         }
         ea_commit(&e);
-        if (op != OP_CMP && op != OP_TST) r[a] = v;
+        if (op != OP_CMP && op != OP_TST) r[a] = v; else E = mt.e_cmp;
         break;
 
     case OP_SHL: case OP_SHR: case OP_SAR:
@@ -1097,7 +1165,7 @@ static void step(void)
         }
         setnz(v);
         r[a] = v;
-        E = cyc_md[x];
+        E = x < 3 ? mt.e_mul : mt.e_div;
         break;
     }
 
@@ -1159,10 +1227,11 @@ static void step(void)
             else if (x == M_PREDEC) r[b] -= 2;
             if (op == OP_CALL) r[15] -= 2;
             pc = tgt;
-            E = 3;
+            E = op == OP_CALL ? mt.e_call : mt.e_jmp;
             cycles += E;
             return;
         }
+        E = mt.e_jmp_n;
         break;
     }
 
@@ -1175,6 +1244,7 @@ static void step(void)
         default: illegal(); v = 0;
         }
         r[a] = v;
+        E = mt.e_lea;
         break;
 
     case OP_XCHG:
@@ -1185,10 +1255,12 @@ static void step(void)
         wr16(e.addr, r[a], 0);
         ea_commit(&e);
         r[a] = t;
+        E = mt.e_xchg;
         break;
 
     case OP_SCC:
         r[a] = cond_true(b) ? 1 : 0;
+        E = mt.e_scc;
         break;
 
     case OP_PUSHM: {
@@ -1196,7 +1268,7 @@ static void step(void)
         int n = 0;
         for (int i = 14; i >= 0; i--) if (ext & (1 << i)) { sp -= 2; wr16(sp, r[i], 0); n++; }
         r[15] = sp;
-        E = 1 + n;
+        E = mt.e_push + n * mt.e_push_n;
         break;
     }
     case OP_POPM: {
@@ -1205,7 +1277,7 @@ static void step(void)
         for (int i = 0; i < 15; i++) if (ext & (1 << i)) { tmp[i] = rd16(sp, 0, 0); sp += 2; n++; }
         for (int i = 0; i < 15; i++) if (ext & (1 << i)) r[i] = tmp[i];
         r[15] = sp;
-        E = 1 + n;
+        E = mt.e_pop + n * mt.e_pop_n;
         break;
     }
     default:
@@ -1217,14 +1289,14 @@ static void step(void)
 
 static void sys_ctl(int a, uint16_t pcn)
 {
-    int E = 1;
+    int E = mt.e_alu;
     switch (a) {
     case CTL_NOP: break;
     case CTL_HALT: priv(); halted = 1; exit_code = 0; break;
     case CTL_RET: {
         uint16_t t = rd16(r[15], 0, 0);
         r[15] += 2;
-        pc = t; cycles += 3;
+        pc = t; cycles += mt.e_ret;
         return;
     }
     case CTL_RETI: {
@@ -1237,7 +1309,7 @@ static void sys_ctl(int a, uint16_t pcn)
         int nu = (npsw & PSW_U) != 0;
         psw = npsw & ~PSW_U;                      /* replace the whole PSW (flags, IE) ... */
         if (nu) set_mode(1);                      /* ... and switch the SP bank / mode bit last */
-        cycles += 3;
+        cycles += mt.e_ret;
         return;
     }
     case CTL_EI: priv(); psw |= PSW_IE; break;
@@ -1337,6 +1409,7 @@ static void report(void)
     hd_dump();
     if (opt_quiet) return;
     double secs = (double)cycles / CPU_HZ;
+    if (mt.on) fprintf(stderr, "\n--- memory timing: %s", mt.name[0] ? mt.name : "(a parameter file)");
     fprintf(stderr, "\n--- ysd-sim: %llu instructions, %llu clocks (%.6f s @ 4 MHz), CPI %.2f, %.3f MIPS\n",
             (unsigned long long)insns, (unsigned long long)cycles, secs, insns ? (double)cycles / insns : 0.0,
             secs > 0 ? insns / secs / 1e6 : 0.0);
@@ -1413,6 +1486,7 @@ static void usage(void)
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
         "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
+        "  -mem FILE   memory-cycle timing parameters (docs/MEMTIMING.md, e.g. fpga/timing/tn9k.tim): the clocks of every bus cycle by region and kind, and the other clocks of the instructions\n"
         "  -kanji FILE  the kanji image of the YSD8005 (fpga/data/kanji.bin): without it UTF-8 kanji are shown as a box (EUC-JP and Shift_JIS need no image)\n"
         "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
         "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
@@ -1488,6 +1562,7 @@ int main(int argc, char **argv)
             else die("-sd expects 8003|8003a");
         }
         else if (!strcmp(a, "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(a, "-mem") && i + 1 < argc) mt_load(argv[++i]);
         else if (!strcmp(a, "-kanji") && i + 1 < argc) {
             FILE *kf = fopen(argv[++i], "rb");
             if (!kf) { fprintf(stderr, "ysd-sim: cannot read %s\n", argv[i]); return 2; }

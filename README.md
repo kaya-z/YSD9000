@@ -6,7 +6,7 @@
 
 | ディレクトリ | 内容 |
 |---|---|
-| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PROGRESS.md |
+| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / PROGRESS.md |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (278 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 287 pass)
+make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 298 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -31,7 +31,7 @@ bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHA
 ```
 
 ベアメタルの Dhrystone(`build/dhrystone.hex`)はシミュレータで `bin/ysd-sim -D 2000 build/dhrystone.hex`。
-結果(4 MHz): `-O2`(既定)で 約 1277 Dhrystones/s ≈ 0.73 DMIPS、`-O1` では 約 966 Dhrystones/s ≈ 0.55 DMIPS。YMK ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
+結果(4 MHz): `-O2`(既定)で 約 1496 Dhrystones/s ≈ 0.85 DMIPS(DMIPS/MHz 0.21)、`-O1` では 約 1249 Dhrystones/s ≈ 0.71 DMIPS(`strcpy` / `strcmp` を手書きアセンブラにする前は 1277 と 966。`docs/PERFORMANCE.md`)。YMK ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
 
 ## 実機(Tang Nano 9K)
 
@@ -92,3 +92,5 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.3.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2、ビットマップ)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。ブート ROM が起動時に版数(1.0.0)を表示(`docs/FS.md`、`docs/OS.md`) |
 | 0.4.0 | 2026-10-19 | HDMI(YSD8005)が漢字を出す(UTF-8 / EUC-JP / Shift_JIS、JIS X 0208 の第 1 水準まで)。sim09 の FPGA 実装を取り込み、PSRAM の調停器、フラッシュからの漢字画像の読み込みを追加(`docs/YSD8005.md` §8、`docs/FPGA.md`) |
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版が起動時に RAM(512 KB)を検査して `MEMORY CHECK >>>> OK 512K` を出す(sim09 の FPGA 版に合わせた。`docs/FPGA.md`) |
+| 0.4.2 | 2026-10-20 | `strcpy` / `strcmp` を手書きアセンブラのライブラリに(`lib/strasm.s`、2 バイト境界ならワード単位)、コンパイラが文字列リテラルを偶数番地に置く。Dhrystone 1277 → 1496 D/s(+17%)。性能の検討を `docs/PERFORMANCE.md` に |
+| 0.4.3 | 2026-10-20 | `ysd-sim -mem`: メモリサイクルのパラメータのファイルを渡すと、実装のメモリサイクルのレベルでシミュレートする(Tang Nano 9K のパラメータ `fpga/timing/tn9k.tim` は RTL で測定)。実装の CPU は ISA の見積りの約 3 倍遅い(Dhrystone 約 490 D/s)ことが分かった(`docs/MEMTIMING.md`)
