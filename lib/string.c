@@ -5,26 +5,15 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-20  strcpy and strcmp moved to lib/strasm.s (assembler).
+ *   0.1.0  2026-10-20  memcpy, memset, strlen and strcat moved to lib/strasm.s, too.
  * ============================================================ */
 #include <string.h>
 
-void *memcpy(void *d, const void *s, size_t n)
-{
-    char *dp = d; const char *sp = s;
-    while (n--) *dp++ = *sp++;
-    return d;
-}
 void *memmove(void *d, const void *s, size_t n)
 {
     char *dp = d; const char *sp = s;
     if (dp < sp) { while (n--) *dp++ = *sp++; }
     else { dp += n; sp += n; while (n--) *--dp = *--sp; }
-    return d;
-}
-void *memset(void *d, int c, size_t n)
-{
-    char *dp = d;
-    while (n--) *dp++ = c;
     return d;
 }
 int memcmp(const void *a, const void *b, size_t n)
@@ -39,24 +28,11 @@ void *memchr(const void *s, int c, size_t n)
     while (n--) { if (*p == (unsigned char)c) return (void *)p; p++; }
     return 0;
 }
-size_t strlen(const char *s)
-{
-    const char *p = s;
-    while (*p) p++;
-    return p - s;
-}
 char *strncpy(char *d, const char *s, size_t n)
 {
     char *r = d;
     while (n && (*d++ = *s++)) n--;
     while (n-- > 1) *d++ = 0;
-    return r;
-}
-char *strcat(char *d, const char *s)
-{
-    char *r = d;
-    while (*d) d++;
-    while ((*d++ = *s++)) ;
     return r;
 }
 int strncmp(const char *a, const char *b, size_t n)

@@ -94,3 +94,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版が起動時に RAM(512 KB)を検査して `MEMORY CHECK >>>> OK 512K` を出す(sim09 の FPGA 版に合わせた。`docs/FPGA.md`) |
 | 0.4.2 | 2026-10-20 | `strcpy` / `strcmp` を手書きアセンブラのライブラリに(`lib/strasm.s`、2 バイト境界ならワード単位)、コンパイラが文字列リテラルを偶数番地に置く。Dhrystone 1277 → 1496 D/s(+17%)。性能の検討を `docs/PERFORMANCE.md` に |
 | 0.4.3 | 2026-10-20 | `ysd-sim -mem`: メモリサイクルのパラメータのファイルを渡すと、実装のメモリサイクルのレベルでシミュレートする(Tang Nano 9K のパラメータ `fpga/timing/tn9k.tim` は RTL で測定)。実装の CPU は ISA の見積りの約 3 倍遅い(Dhrystone 約 490 D/s)ことが分かった(`docs/MEMTIMING.md`)
+| 0.4.4 | 2026-10-20 | `memcpy` `memset` `strlen` `strcat` を手書きアセンブラに(`lib/strasm.s`。256 バイトのコピーが約 3.7 倍、`memset` が約 5.3 倍。`docs/PERFORMANCE.md`) |

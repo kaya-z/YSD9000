@@ -103,3 +103,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.3.0 | 2026-10-18 | ysd-mkdisk: YFS 版数 2(空きセクタのビットマップ、`-f`)。`tests/yfs_check.py`(YFS ボリュームの検査) |
 | 0.3.1 | 2026-10-20 | ysd-cc: 3 文字以上の文字列リテラルを偶数番地に置く。libc の `strcpy` / `strcmp` は手書きアセンブラ(`lib/strasm.s`) |
 | 0.3.2 | 2026-10-20 | ysd-sim: `-mem FILE`(メモリサイクルのパラメータ。`docs/MEMTIMING.md`、`fpga/timing/tn9k.tim`)
+| 0.3.3 | 2026-10-20 | libc の `memcpy` `memset` `strlen` `strcat` も手書きアセンブラ(`lib/strasm.s`) |
