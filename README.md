@@ -6,7 +6,7 @@
 
 | ディレクトリ | 内容 |
 |---|---|
-| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / PROGRESS.md |
+| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / CACHE.md(キャッシュの検討) / PIPELINE.md(パイプライン化の検討) / PROGRESS.md |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
@@ -95,3 +95,5 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.2 | 2026-10-20 | `strcpy` / `strcmp` を手書きアセンブラのライブラリに(`lib/strasm.s`、2 バイト境界ならワード単位)、コンパイラが文字列リテラルを偶数番地に置く。Dhrystone 1277 → 1496 D/s(+17%)。性能の検討を `docs/PERFORMANCE.md` に |
 | 0.4.3 | 2026-10-20 | `ysd-sim -mem`: メモリサイクルのパラメータのファイルを渡すと、実装のメモリサイクルのレベルでシミュレートする(Tang Nano 9K のパラメータ `fpga/timing/tn9k.tim` は RTL で測定)。実装の CPU は ISA の見積りの約 3 倍遅い(Dhrystone 約 490 D/s)ことが分かった(`docs/MEMTIMING.md`)
 | 0.4.4 | 2026-10-20 | `memcpy` `memset` `strlen` `strcat` を手書きアセンブラに(`lib/strasm.s`。256 バイトのコピーが約 3.7 倍、`memset` が約 5.3 倍。`docs/PERFORMANCE.md`) |
+| 0.4.5 | 2026-10-21 | キャッシュの検討(`docs/CACHE.md`): 残りの資源で作れるが効果は +10% ほどで、先に先読み・パイプライン化を検討する方がよい |
+| 0.4.6 | 2026-10-21 | パイプライン化(先読み)の検討(`docs/PIPELINE.md`): 資源は足りる。状態の併合 + バスの握手 + 先読みで約 1.7 倍の見込み |

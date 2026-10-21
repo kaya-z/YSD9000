@@ -1,0 +1,50 @@
+# ============================================================
+# YSD9000_poc  fpga/timing/study/prefetch.tim
+# Version : 0.1.0
+# Date    : 2026-10-21
+# History :
+#   0.1.0  2026-10-21  Initial release.
+# ============================================================
+# A STUDY, not an implementation (docs/PIPELINE.md): tn9k.tim plus `prefetch = 1`: a fetch overlaps the other clocks E of the instruction before it (an upper bound for a prefetch queue).
+name = study prefetch (from Tang Nano 9K, CPU 4 MHz)
+
+# The clocks of one bus cycle (a fetch, a data read or a write) as the CPU sees it: the access time of the memory (bus request to acknowledge: ROM and boot RAM 3,
+# I/O 4, RAM 5 for a read and 4 for a write) plus 3 clocks of the CPU's own sequencing for a read and 1 for a write.  A byte read costs the same as a word read.
+rom.read    = 6
+rom.write   = 6
+rom.write8  = 6
+bram.read   = 6
+bram.write  = 4
+bram.write8 = 4
+io.read     = 7
+io.write    = 5
+io.write8   = 5
+ram.read    = 8
+ram.write   = 5
+ram.write8  = 5
+
+# The other clocks of an instruction, E (the ISA model: 1 for most, 3 for a taken branch, 9 for a multiply, 18 for a divide).
+e.alu            = 5
+e.bcc_taken      = 1
+e.bcc_nottaken   = 1
+e.jmp_taken      = 5
+e.jmp_nottaken   = 3
+e.call           = 6
+e.ret            = 6
+e.mul            = 6
+e.div            = 23
+e.update         = 1
+e.cmp            = 4
+e.lea            = 4
+e.scc            = 4
+e.xchg           = 6
+# PUSHM / POPM step through all 15 register slots (POPM twice); the register itself is one more bus cycle
+e.pushm          = 33
+e.pushm_each     = 2
+e.popm           = 65
+e.popm_each      = 3
+# not measured: the model's own values
+e.trap           = 20
+e.wait           = 1
+
+prefetch = 1

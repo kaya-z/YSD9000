@@ -753,8 +753,9 @@ static struct {
     int on;
     char name[80];
     int bus[4][3];
+    int prefetch;                                       /* 1: a fetch overlaps the other clocks E of the instruction before it (an estimate of a prefetch queue) */
     int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc;
-} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1 };
+} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1 };
 static inline int mt_class(uint32_t pa)
 {
     if (pa < 0x80000) return MT_RAM;
@@ -762,7 +763,20 @@ static inline int mt_class(uint32_t pa)
     if (pa >= 0xF8000) return MT_BRAM;
     return MT_ROM;
 }
-#define BUSCLK(pa, kind) (mt.on ? mt.bus[mt_class(pa)][kind] : 2)
+static int atrace_sw;                                   /* -atracesw: only between the YSD8002 SW_START and SW_STOP strobes (the measured loop of Dhrystone) */
+static FILE *atrace;                                    /* -atrace FILE: every bus cycle (physical address, kind) for cache studies (docs/CACHE.md) */
+static int pf_slack;                                    /* clocks of the last instruction in which the bus was idle: a prefetch can use them */
+static inline int bus_clk(uint32_t pa, int kind, int fetch)
+{
+    if (atrace && (!atrace_sw || tmr.sw_busy)) { uint32_t rec = (pa << 3) | (uint32_t)(fetch ? 3 : kind); fwrite(&rec, 4, 1, atrace); }
+    if (!mt.on) return 2;
+    {
+        int c = mt.bus[mt_class(pa)][kind];
+        if (fetch && mt.prefetch && pf_slack > 0) { int h = c < pf_slack ? c : pf_slack; c -= h; pf_slack -= h; }
+        return c;
+    }
+}
+#define BUSCLK(pa, kind) bus_clk(pa, kind, 0)
 static void mt_load(const char *path)
 {
     static const struct { const char *key; int *p; } keys[] = {
@@ -773,7 +787,7 @@ static void mt_load(const char *path)
         { "e.alu", &mt.e_alu }, { "e.bcc_taken", &mt.e_bcc_t }, { "e.bcc_nottaken", &mt.e_bcc_n }, { "e.jmp_taken", &mt.e_jmp }, { "e.jmp_nottaken", &mt.e_jmp_n },
         { "e.call", &mt.e_call }, { "e.ret", &mt.e_ret }, { "e.mul", &mt.e_mul }, { "e.div", &mt.e_div }, { "e.pushm", &mt.e_push }, { "e.pushm_each", &mt.e_push_n }, { "e.popm", &mt.e_pop }, { "e.popm_each", &mt.e_pop_n },
         { "e.cmp", &mt.e_cmp }, { "e.lea", &mt.e_lea }, { "e.xchg", &mt.e_xchg }, { "e.scc", &mt.e_scc },
-        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.wait", &mt.e_wait },
+        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.wait", &mt.e_wait }, { "prefetch", &mt.prefetch },
     };
     FILE *f = fopen(path, "r");
     char line[256];
@@ -847,7 +861,7 @@ static uint16_t rd16(uint16_t la, int acc, int fu)
 {
     if (la & 1) throw_fault(VEC_ADDR, la, acc);
     uint32_t pa = xlate(la, acc, fu);
-    cycles += BUSCLK(pa, MK_READ);
+    cycles += bus_clk(pa, MK_READ, acc == 2);
     switch (region(pa)) {
     case RG_RAM: case RG_ROM: return mem[pa] | (mem[pa + 1] << 8);
     case RG_IO: { uint16_t lo = io_read8(pa), hi = io_read8(pa + 1); return lo | (hi << 8); }
@@ -934,7 +948,7 @@ static void enter_exception(int vec, uint16_t push_pc)
     psw &= ~PSW_IE;
     pc = rd16(vbr + 2 * vec, 0, 0);
     in_exc = 0;
-    cycles = c0 + mt.e_trap;
+    cycles = c0 + mt.e_trap; pf_slack = 0;
     waiting = 0;
 }
 
@@ -1029,7 +1043,7 @@ static void step(void)
     /* interrupts */
     if (waiting) {
         if (((irqmask & 1) && tmr.irq_req) || ((irqmask & 2) && irq1_line())) waiting = 0;
-        else { cycles += mt.e_wait; return; }
+        else { cycles += mt.e_wait; pf_slack = 0; return; }
     }
     if (psw & PSW_IE) {
         if ((irqmask & 1) && tmr.irq_req) {
@@ -1052,7 +1066,7 @@ static void step(void)
 
     if (I_ISBCC(w)) {
         if (cond_true(I_BCOND(w))) { pc = pcn + 2 * I_BDISP(w); E = mt.e_bcc_t; } else { pc = pcn; E = mt.e_bcc_n; }
-        cycles += E;
+        cycles += E; pf_slack = (pc == pcn) ? E : 0;                      /* (a taken branch empties the prefetch) */
         return;
     }
     int op = I_OP5(w), a = I_A(w), b = I_B(w), x = I_X(w);
@@ -1228,7 +1242,7 @@ static void step(void)
             if (op == OP_CALL) r[15] -= 2;
             pc = tgt;
             E = op == OP_CALL ? mt.e_call : mt.e_jmp;
-            cycles += E;
+            cycles += E; pf_slack = 0;
             return;
         }
         E = mt.e_jmp_n;
@@ -1284,7 +1298,7 @@ static void step(void)
         illegal();
     }
     pc = pcn;
-    cycles += E;
+    cycles += E; pf_slack = E;
 }
 
 static void sys_ctl(int a, uint16_t pcn)
@@ -1296,7 +1310,7 @@ static void sys_ctl(int a, uint16_t pcn)
     case CTL_RET: {
         uint16_t t = rd16(r[15], 0, 0);
         r[15] += 2;
-        pc = t; cycles += mt.e_ret;
+        pc = t; cycles += mt.e_ret; pf_slack = 0;
         return;
     }
     case CTL_RETI: {
@@ -1309,7 +1323,7 @@ static void sys_ctl(int a, uint16_t pcn)
         int nu = (npsw & PSW_U) != 0;
         psw = npsw & ~PSW_U;                      /* replace the whole PSW (flags, IE) ... */
         if (nu) set_mode(1);                      /* ... and switch the SP bank / mode bit last */
-        cycles += mt.e_ret;
+        cycles += mt.e_ret; pf_slack = 0;
         return;
     }
     case CTL_EI: priv(); psw |= PSW_IE; break;
@@ -1322,7 +1336,7 @@ static void sys_ctl(int a, uint16_t pcn)
     default: illegal();
     }
     pc = pcn;
-    cycles += E;
+    cycles += E; pf_slack = E;
 }
 
 /* ----------------------------------------------------------- symbols/profile */
@@ -1487,6 +1501,7 @@ static void usage(void)
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
         "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
         "  -mem FILE   memory-cycle timing parameters (docs/MEMTIMING.md, e.g. fpga/timing/tn9k.tim): the clocks of every bus cycle by region and kind, and the other clocks of the instructions\n"
+        "  -atrace FILE write every bus cycle to FILE (4 bytes: physical address << 3 | kind: 0 read, 1 write, 2 byte write, 3 fetch) for cache studies; -atracesw FILE: only between SW_START and SW_STOP\n"
         "  -kanji FILE  the kanji image of the YSD8005 (fpga/data/kanji.bin): without it UTF-8 kanji are shown as a box (EUC-JP and Shift_JIS need no image)\n"
         "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
         "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
@@ -1563,6 +1578,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "-screen") && i + 1 < argc) screen_file = argv[++i];
         else if (!strcmp(a, "-mem") && i + 1 < argc) mt_load(argv[++i]);
+        else if ((!strcmp(a, "-atrace") || !strcmp(a, "-atracesw")) && i + 1 < argc) { atrace_sw = a[7] == 's'; atrace = fopen(argv[++i], "wb"); if (!atrace) { fprintf(stderr, "ysd-sim: cannot write %s\n", argv[i]); return 2; } }
         else if (!strcmp(a, "-kanji") && i + 1 < argc) {
             FILE *kf = fopen(argv[++i], "rb");
             if (!kf) { fprintf(stderr, "ysd-sim: cannot read %s\n", argv[i]); return 2; }

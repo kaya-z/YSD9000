@@ -1,0 +1,48 @@
+# ============================================================
+# YSD9000_poc  fpga/timing/study/merge.tim
+# Version : 0.1.0
+# Date    : 2026-10-21
+# History :
+#   0.1.0  2026-10-21  Initial release.
+# ============================================================
+# A STUDY, not an implementation (docs/PIPELINE.md): E of the instructions cut by merging FSM states (decode / operands / execute / write back in 1-2 clocks); the bus as it is.
+name = study merge (from Tang Nano 9K, CPU 4 MHz)
+
+# The clocks of one bus cycle (a fetch, a data read or a write) as the CPU sees it: the access time of the memory (bus request to acknowledge: ROM and boot RAM 3,
+# I/O 4, RAM 5 for a read and 4 for a write) plus 3 clocks of the CPU's own sequencing for a read and 1 for a write.  A byte read costs the same as a word read.
+rom.read    = 6
+rom.write   = 6
+rom.write8  = 6
+bram.read   = 6
+bram.write  = 4
+bram.write8 = 4
+io.read     = 7
+io.write    = 5
+io.write8   = 5
+ram.read    = 8
+ram.write   = 5
+ram.write8  = 5
+
+# The other clocks of an instruction, E (the ISA model: 1 for most, 3 for a taken branch, 9 for a multiply, 18 for a divide).
+e.alu = 2
+e.bcc_taken = 1
+e.bcc_nottaken = 1
+e.jmp_taken = 2
+e.jmp_nottaken = 1
+e.call = 3
+e.ret = 3
+e.mul = 3
+e.div = 20
+e.update = 0
+e.cmp = 1
+e.lea = 1
+e.scc = 1
+e.xchg = 3
+# PUSHM / POPM step through all 15 register slots (POPM twice); the register itself is one more bus cycle
+e.pushm = 10
+e.pushm_each     = 2
+e.popm = 20
+e.popm_each      = 3
+# not measured: the model's own values
+e.trap           = 20
+e.wait           = 1

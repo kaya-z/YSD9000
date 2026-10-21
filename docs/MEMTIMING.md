@@ -39,6 +39,7 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | `e.update` | 自動増減アドレッシング(`[Rb]+` `-[Rb]`)の追加(0) |
 | `e.trap` | 例外・割り込みのエントリ全体(20。メモリのクロックを含む) |
 | `e.wait` | `wait` で待っている間の 1 ステップ(1) |
+| `prefetch` | 1 にすると、命令の取り出しが前の命令の E に重なる(先読みの上限の見積り。分岐の成立・例外で捨てる)。0(既定) |
 
 ## 2. Tang Nano 9K のパラメータ(`fpga/timing/tn9k.tim`)
 **実装(RTL)で測った値**。CPU は先読みのない多サイクルの FSM(`fpga/rtl/ysd9000_cpu.v`)で、命令の取り出しも 1 ワードずつ、バスの 1 回ごとに応答を待つ。測り方:
@@ -83,3 +84,4 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-20 | 初版: `ysd-sim -mem`、パラメータのファイル、Tang Nano 9K のパラメータ(RTL で測定)、RTL のモデル(`soc_ps`)とマイクロベンチマーク |
+| 0.2.0 | 2026-10-21 | `prefetch`(先読みの見積り)。`-atrace`。研究用のパラメータ `fpga/timing/study/`(`docs/PIPELINE.md`) |
