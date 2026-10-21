@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.1.0
-// Date    : 2026-10-12
+// Version : 0.2.0
+// Date    : 2026-10-21
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
 //   0.1.0  2026-10-19  YSD8005 kanji: clk_ps / rst_ps, kanji_ok and two PSRAM word-read masters (x1, x2) of the HDMI screen.
 // ============================================================
 // The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
@@ -70,8 +71,9 @@ module ysd_soc #(
     wire        b_req, b_we, b_byte;
     wire [19:0] b_addr;
     wire [15:0] b_wdata;
-    reg         b_ack, b_err;
-    reg  [15:0] b_rdata;
+    wire        b_ack, b_err;
+    wire [15:0] b_rdata;
+    reg  [15:0] b_rdata_r;
     wire        irq0_ack, dfault;
     reg  [31:0] cyc;
     wire        t_irq, i_irq1;
@@ -102,6 +104,9 @@ module ysd_soc #(
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
 
+    // the states of the bus FSM (below)
+    localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7;
+    reg [3:0]  bst;
     // ---------------------------------------------------------------- block RAMs
     reg [15:0] rom [0:(ROM_FOLD ? 4095 : 16383)];
     reg [8*200-1:0] rom_name;
@@ -118,12 +123,13 @@ module ysd_soc #(
     reg [13:0] a_r;                       // registered word address
     reg        bram_we_lo, bram_we_hi;
     reg [7:0]  bram_d_lo, bram_d_hi;
+    wire [13:0] a_m = (bst == B_IDLE) ? b_addr[14:1] : a_r;        // (the CPU's address while the request is taken, the registered one after it: a write comes a clock later)
     always @(posedge clk) begin
-        rom_q <= ROM_FOLD ? rom[{a_r[13:11] == 3'b111, a_r[10:0]}] : rom[a_r[13:0]];
+        rom_q <= ROM_FOLD ? rom[{a_m[13:11] == 3'b111, a_m[10:0]}] : rom[a_m[13:0]];
         if (bram_we_lo) bram_lo[a_r[12:0]] <= bram_d_lo;
         if (bram_we_hi) bram_hi[a_r[12:0]] <= bram_d_hi;
-        bram_q_lo <= bram_lo[a_r[12:0]];
-        bram_q_hi <= bram_hi[a_r[12:0]];
+        bram_q_lo <= bram_lo[a_m[12:0]];
+        bram_q_hi <= bram_hi[a_m[12:0]];
     end
 
     // ---------------------------------------------------------------- I/O devices
@@ -180,19 +186,21 @@ module ysd_soc #(
     end
 
     // ---------------------------------------------------------------- bus FSM
-    // IDLE -> (RAM | ROM/BRAM | I/O bytes | error) -> ACK (one clock: b_ack with the data) -> IDLE.
-    // An I/O word access is two byte accesses (even byte first); every byte takes: IO_S (set the address, pulse the
-    // strobe) -> IO_T (the devices see the strobe; the read data is valid; a held SD STAT read repeats the strobe).
-    localparam B_IDLE = 4'd0, B_ROM = 4'd1, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_GAP = 4'd8;
-    reg [3:0]  bst;
+    // IDLE -> (RAM | ROM/BRAM | I/O bytes | error) -> an acknowledge state: b_ack and b_rdata come from the state itself in the same clock (the CPU drops its
+    // request at the end of that clock and the FSM is idle again).  The boot ROM / boot RAM are read with the CPU's address in IDLE (the data is there in B_ROM2).
+    // An I/O word access is two byte accesses (even byte first); every byte takes: IO_S (set the address, pulse the strobe) -> IO_T (the devices see the strobe;
+    // the read data is valid; a held SD STAT read repeats the strobe).
     reg [15:0] wd_r;
     reg [19:0] ad_r;
     reg        we_r, by_r, rg_rom, hi_byte, err_r;
     reg [7:0]  lo_r;
+    assign b_ack   = (bst == B_ROM2) || (bst == B_ACK) || (bst == B_BRAMW) || (bst == B_RAM && ram_ack);
+    assign b_err   = (bst == B_ACK) && err_r;
+    assign b_rdata = (bst == B_ROM2) ? (rg_rom ? rom_q : {bram_q_hi, bram_q_lo}) : (bst == B_RAM) ? ram_rdata : b_rdata_r;
     always @(posedge clk) begin
-        b_ack <= 1'b0; b_err <= 1'b0; dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0; reset_wr <= 1'b0;
+        dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0; reset_wr <= 1'b0;
         if (!rst_n_i) begin
-            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
+            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata_r <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
             a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
         end else case (bst)
             B_IDLE: if (b_req && !x_exit && !(is_ram && ram_ack)) begin
@@ -201,7 +209,7 @@ module ysd_soc #(
                     ram_req <= 1'b1; ram_we <= b_we; ram_byte <= b_byte; ram_addr <= b_addr[18:0]; ram_wdata <= b_wdata; bst <= B_RAM;
                 end else if (is_rom) begin
                     if (b_we) begin err_r <= 1'b1; bst <= B_ACK; end
-                    else begin a_r <= b_addr[14:1]; bst <= B_ROM; end
+                    else begin a_r <= b_addr[14:1]; bst <= B_ROM2; end
                 end else if (is_bram) begin
                     a_r <= {1'b0, b_addr[13:1]};
                     if (b_we) begin
@@ -211,15 +219,14 @@ module ysd_soc #(
                             bram_we_lo <= 1'b1; bram_we_hi <= 1'b1; bram_d_lo <= b_wdata[7:0]; bram_d_hi <= b_wdata[15:8];
                         end
                         bst <= B_BRAMW;
-                    end else bst <= B_ROM;
+                    end else bst <= B_ROM2;
                 end else if (is_io || is_sim) begin
                     d_a <= b_addr[11:0]; d_wd <= b_wdata[7:0]; bst <= B_IO_S;
                 end else begin err_r <= 1'b1; bst <= B_ACK; end
             end
-            B_BRAMW: bst <= B_ACK;
-            B_ROM: bst <= B_ROM2;
-            B_ROM2: begin b_rdata <= rg_rom ? rom_q : {bram_q_hi, bram_q_lo}; b_ack <= 1'b1; bst <= B_GAP; end
-            B_RAM: if (ram_ack) begin ram_req <= 1'b0; b_rdata <= ram_rdata; b_ack <= 1'b1; bst <= B_GAP; end
+            B_BRAMW: bst <= B_IDLE;                                         // (the write enables were set in IDLE: the byte is written at the end of this clock)
+            B_ROM2: bst <= B_IDLE;
+            B_RAM: if (ram_ack) begin ram_req <= 1'b0; bst <= B_IDLE; end
             B_IO_S: begin
                 if (we_r) d_wr <= 1'b1; else d_rd <= 1'b1;
                 bst <= B_IO_T;
@@ -238,13 +245,12 @@ module ysd_soc #(
                     if (!by_r && !hi_byte) begin                           // word access: now the odd byte
                         lo_r <= d_rdata; hi_byte <= 1'b1; d_a <= d_a + 12'd1; d_wd <= wd_r[15:8]; bst <= B_IO_S;
                     end else begin
-                        b_rdata <= by_r ? {d_rdata, d_rdata} : {d_rdata, lo_r};
+                        b_rdata_r <= by_r ? {d_rdata, d_rdata} : {d_rdata, lo_r};
                         bst <= B_ACK;
                     end
                 end
             end
-            B_ACK: begin b_ack <= 1'b1; b_err <= err_r; bst <= B_GAP; end
-            B_GAP: bst <= B_IDLE;                                          // the CPU drops its request after the ack
+            B_ACK: bst <= B_IDLE;
             default: bst <= B_IDLE;
         endcase
     end

@@ -296,7 +296,7 @@ bad = [t for t in r if t not in m or abs(((m[t] - r[t] + 32768) % 65536) - 32768
 sys.exit(1 if bad or len(m) != len(r) or i == m else 0)                                           # (and the ISA model, without -mem, gives other numbers)
 PY
 out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn9k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
-[ "$out" = "Measured: $(cat tests/mem/dhry100_rtl.expected) clocks (207 ms @ 4 MHz) for 100 runs" ] && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
+echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
 out=$(bin/ysd-sim -B 59 build/mem/d100.hex 2>&1 | grep "^Measured")
 echo "$out" | grep -q "^Measured: 267416 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 267416 clocks)" || bad "memory timing: ISA model" "$out"
 printf 'rom.read = 3\nbogus.key = 1\n' > build/mem/bad.tim

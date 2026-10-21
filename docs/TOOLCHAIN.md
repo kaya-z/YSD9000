@@ -106,3 +106,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.3.3 | 2026-10-20 | libc の `memcpy` `memset` `strlen` `strcat` も手書きアセンブラ(`lib/strasm.s`) |
 | 0.3.4 | 2026-10-21 | ysd-sim: `-atrace FILE`(全バスサイクルの記録)。`fpga/scripts/cachesim.py`(キャッシュの見積り。`docs/CACHE.md`) |
 | 0.3.5 | 2026-10-21 | ysd-sim: `-mem` の `prefetch`(先読みの見積り)。`docs/PIPELINE.md` |
+| 0.3.6 | 2026-10-21 | `fpga/timing/tn9k.tim` 0.2.0(バスの握手を速くした RTL に合わせた) |

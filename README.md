@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 298 pass)
+make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 300 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -93,7 +93,8 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.0 | 2026-10-19 | HDMI(YSD8005)が漢字を出す(UTF-8 / EUC-JP / Shift_JIS、JIS X 0208 の第 1 水準まで)。sim09 の FPGA 実装を取り込み、PSRAM の調停器、フラッシュからの漢字画像の読み込みを追加(`docs/YSD8005.md` §8、`docs/FPGA.md`) |
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版が起動時に RAM(512 KB)を検査して `MEMORY CHECK >>>> OK 512K` を出す(sim09 の FPGA 版に合わせた。`docs/FPGA.md`) |
 | 0.4.2 | 2026-10-20 | `strcpy` / `strcmp` を手書きアセンブラのライブラリに(`lib/strasm.s`、2 バイト境界ならワード単位)、コンパイラが文字列リテラルを偶数番地に置く。Dhrystone 1277 → 1496 D/s(+17%)。性能の検討を `docs/PERFORMANCE.md` に |
-| 0.4.3 | 2026-10-20 | `ysd-sim -mem`: メモリサイクルのパラメータのファイルを渡すと、実装のメモリサイクルのレベルでシミュレートする(Tang Nano 9K のパラメータ `fpga/timing/tn9k.tim` は RTL で測定)。実装の CPU は ISA の見積りの約 3 倍遅い(Dhrystone 約 490 D/s)ことが分かった(`docs/MEMTIMING.md`)
+| 0.4.3 | 2026-10-20 | `ysd-sim -mem`: メモリサイクルのパラメータのファイルを渡すと、実装のメモリサイクルのレベルでシミュレートする(Tang Nano 9K のパラメータ `fpga/timing/tn9k.tim` は RTL で測定)。実装の CPU は ISA の見積りの約 2.4 倍遅い(Dhrystone 約 625 D/s)ことが分かった(`docs/MEMTIMING.md`)
 | 0.4.4 | 2026-10-20 | `memcpy` `memset` `strlen` `strcat` を手書きアセンブラに(`lib/strasm.s`。256 バイトのコピーが約 3.7 倍、`memset` が約 5.3 倍。`docs/PERFORMANCE.md`) |
 | 0.4.5 | 2026-10-21 | キャッシュの検討(`docs/CACHE.md`): 残りの資源で作れるが効果は +10% ほどで、先に先読み・パイプライン化を検討する方がよい |
 | 0.4.6 | 2026-10-21 | パイプライン化(先読み)の検討(`docs/PIPELINE.md`): 資源は足りる。状態の併合 + バスの握手 + 先読みで約 1.7 倍の見込み |
+| 0.4.7 | 2026-10-21 | CPU のバスの握手を速くした(`ysd_soc.v` 0.2.0): Dhrystone 483 → 625 D/s(×1.30、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の C) |

@@ -1,28 +1,29 @@
 # ============================================================
 # YSD9000_poc  fpga/timing/tn9k.tim
-# Version : 0.1.0
-# Date    : 2026-10-20
+# Version : 0.2.0
+# Date    : 2026-10-21
 # History :
 #   0.1.0  2026-10-20  Initial release.
+#   0.2.0  2026-10-21  The faster bus handshake (ysd_soc.v 0.2.0): the acknowledge and the read data in the same clock; ROM / boot RAM read 6 -> 4, boot RAM write 4 -> 2, I/O 7/5 -> 6/4, RAM 8/5 -> 7/4.
 # ============================================================
 # Memory-cycle parameters of the Tang Nano 9K build (CPU 4 MHz, PSRAM 72 MHz; `make fpga-bit`) for `ysd-sim -mem fpga/timing/tn9k.tim` (docs/MEMTIMING.md).
 # Measured on the RTL with the board's PSRAM path (fpga/sim, soc_ps; the micro benchmark tests/mem/mtime.s); the CPU is a multi-cycle FSM without prefetch.
 name = Tang Nano 9K, CPU 4 MHz, PSRAM 72 MHz (YSD9000_poc RTL)
 
 # The clocks of one bus cycle (a fetch, a data read or a write) as the CPU sees it: the access time of the memory (bus request to acknowledge: ROM and boot RAM 3,
-# I/O 4, RAM 5 for a read and 4 for a write) plus 3 clocks of the CPU's own sequencing for a read and 1 for a write.  A byte read costs the same as a word read.
-rom.read    = 6
-rom.write   = 6
-rom.write8  = 6
-bram.read   = 6
-bram.write  = 4
-bram.write8 = 4
-io.read     = 7
-io.write    = 5
-io.write8   = 5
-ram.read    = 8
-ram.write   = 5
-ram.write8  = 5
+# I/O 3, RAM 5 for a read and 4 for a write; the bus FSM acknowledges in the clock in which the data is there) plus the CPU's own sequencing: 2 clocks for a read, 0 for a write.  A byte read costs the same as a word read.
+rom.read    = 4
+rom.write   = 4
+rom.write8  = 4
+bram.read   = 4
+bram.write  = 2
+bram.write8 = 2
+io.read     = 6
+io.write    = 4
+io.write8   = 4
+ram.read    = 7
+ram.write   = 4
+ram.write8  = 4
 
 # The other clocks of an instruction, E (the ISA model: 1 for most, 3 for a taken branch, 9 for a multiply, 18 for a divide).
 e.alu            = 5
@@ -41,9 +42,9 @@ e.scc            = 4
 e.xchg           = 6
 # PUSHM / POPM step through all 15 register slots (POPM twice); the register itself is one more bus cycle
 e.pushm          = 33
-e.pushm_each     = 2
+e.pushm_each     = 1
 e.popm           = 65
-e.popm_each      = 3
+e.popm_each      = 2
 # not measured: the model's own values
 e.trap           = 20
 e.wait           = 1
