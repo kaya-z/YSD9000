@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/sim/soc_ps.v
 // Version : 0.1.0
-// Date    : 2026-10-20
+// Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-20  Initial release.
+//   0.1.0  2026-10-22  Parameter CPU_PREFETCH (the CPU prefetch of one word; 0 gives the numbers that tn9k.tim describes exactly).
 // ============================================================
 // ysd_soc with the RAM path of the board: psram_if (CPU clock -> PSRAM clock), the arbiter (CPU, HDMI decoder, HDMI glyph engine) and a model of the PSRAM
 // controller (psram_model.v), the PSRAM clock 18 times the CPU clock as on the board (72 / 4 MHz).  Used to measure the memory timing of the board
@@ -17,7 +18,8 @@ module ysd_soc_ps #(
     parameter SD_WRITE_EN = 1'b1,
     parameter [7:0] SD_SLOW_DIV = 8'd4,
     parameter [7:0] SD_FAST_DIV = 8'd0,
-    parameter [31:0] CLK_HZ = 32'd4000000
+    parameter [31:0] CLK_HZ = 32'd4000000,
+    parameter CPU_PREFETCH = 1'b1
 ) (
     input  wire        clk,
     input  wire        clk_ps,
@@ -52,7 +54,7 @@ module ysd_soc_ps #(
     always @(posedge clk_ps) rs <= {rs[0], rst_n};
     wire rst_ps_n = rs[1];
     ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
-              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ)) soc (
+              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_PREFETCH(CPU_PREFETCH)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(1'b0),

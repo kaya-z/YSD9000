@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 300 pass)
+make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 303 pass)
 make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -99,3 +99,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.6 | 2026-10-21 | パイプライン化(先読み)の検討(`docs/PIPELINE.md`): 資源は足りる。状態の併合 + バスの握手 + 先読みで約 1.7 倍の見込み |
 | 0.4.7 | 2026-10-21 | CPU のバスの握手を速くした(`ysd_soc.v` 0.2.0): Dhrystone 483 → 625 D/s(×1.30、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の C) |
 | 0.4.8 | 2026-10-21 | CPU の FSM の状態を併合した(`ysd9000_cpu.v` 0.2.0): Dhrystone 625 → 821 D/s(×1.31、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の B) |
+| 0.4.9 | 2026-10-22 | CPU に 1 ワードの先読みを入れた(`ysd9000_cpu.v` 0.3.0): Dhrystone 821 → 955 D/s(×1.16、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の A) |

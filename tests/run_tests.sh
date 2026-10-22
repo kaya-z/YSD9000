@@ -534,7 +534,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud soc_ps >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud soc_ps soc_ps0 >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
@@ -591,12 +591,19 @@ sys.exit(0 if ok else 1)
 PY
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
         echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
-        # the board's PSRAM path in the RTL (fpga/sim soc_ps: psram_if, arbiter, model of the PSRAM controller, PSRAM clock 18 x CPU clock) gives the numbers that ysd-sim -mem is held to
+        # the board's PSRAM path in the RTL (fpga/sim soc_ps0: psram_if, arbiter, model of the PSRAM controller, PSRAM clock 18 x CPU clock; the CPU without its prefetch) gives the numbers that ysd-sim -mem is held to
         python3 fpga/scripts/hex2mem.py build/mem/mtime.hex build/mem/mtime.mem && python3 fpga/scripts/hex2mem.py build/mem/d100.hex build/mem/d100.mem
-        timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/mtime.mem -c 14000000 > build/mem/mtime.rtl.txt 2>/dev/null
-        cmp -s build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected && ok "fpga: soc_ps (the RTL with the PSRAM path of the board): the micro benchmark gives the numbers in tests/mem/mtime_rtl.expected" || bad "fpga: soc_ps micro benchmark" "$(diff build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected | head)"
+        timeout 900 build/fpga/soc_ps0/Vysd_soc +rom=build/mem/mtime.mem -c 14000000 > build/mem/mtime.rtl.txt 2>/dev/null
+        cmp -s build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected && ok "fpga: soc_ps0 (the RTL with the PSRAM path of the board, no prefetch): the micro benchmark gives the numbers in tests/mem/mtime_rtl.expected" || bad "fpga: soc_ps micro benchmark" "$(diff build/mem/mtime.rtl.txt tests/mem/mtime_rtl.expected | head)"
+        out=$(timeout 900 build/fpga/soc_ps0/Vysd_soc +rom=build/mem/d100.mem -c 5000000 2>/dev/null | grep "^Measured")
+        echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "fpga: soc_ps0: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl.expected) clocks" || bad "fpga: soc_ps0 Dhrystone" "$out"
+        # the CPU with its prefetch of one word (the board's CPU): the numbers are held (tests/mem/*_pf.expected), and the estimate of ysd-sim (fpga/timing/study/prefetch.tim) is within 5% of the RTL
+        timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/mtime.mem -c 14000000 > build/mem/mtime.rtl_pf.txt 2>/dev/null
+        cmp -s build/mem/mtime.rtl_pf.txt tests/mem/mtime_rtl_pf.expected && ok "fpga: soc_ps (the CPU with its prefetch): the micro benchmark gives the numbers in tests/mem/mtime_rtl_pf.expected" || bad "fpga: soc_ps micro benchmark (prefetch)" "$(diff build/mem/mtime.rtl_pf.txt tests/mem/mtime_rtl_pf.expected | head)"
         out=$(timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/d100.mem -c 5000000 2>/dev/null | grep "^Measured")
-        echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "fpga: soc_ps: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl.expected) clocks" || bad "fpga: soc_ps Dhrystone" "$out"
+        echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl_pf.expected) clocks" && ok "fpga: soc_ps: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl_pf.expected) clocks with the prefetch" || bad "fpga: soc_ps Dhrystone (prefetch)" "$out"
+        est=$(bin/ysd-sim -B 59 -mem fpga/timing/study/prefetch.tim build/mem/d100.hex 2>&1 | sed -n 's/^Measured: \([0-9]*\) clocks.*/\1/p')
+        python3 -c "import sys; e=int(sys.argv[1] or 0); r=int(open('tests/mem/dhry100_rtl_pf.expected').read()); sys.exit(0 if e and abs(e-r) <= r*0.05 else 1)" "$est" && ok "ysd-sim -mem study/prefetch.tim: Dhrystone $est clocks, within 5% of the RTL with the prefetch" || bad "prefetch estimate" "estimate $est, RTL $(cat tests/mem/dhry100_rtl_pf.expected)"
         # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
         printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
         cp build/disk.img $B/yrtl.img

@@ -43,7 +43,7 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | `prefetch` | 1 にすると、命令の取り出しが前の命令の E に重なる(先読みの上限の見積り。分岐の成立・例外で捨てる)。0(既定) |
 
 ## 2. Tang Nano 9K のパラメータ(`fpga/timing/tn9k.tim`)
-**実装(RTL)で測った値**。CPU は先読みのない多サイクルの FSM(`fpga/rtl/ysd9000_cpu.v` 0.2.0。状態を併合した版)で、命令の取り出しも 1 ワードずつ、バスの 1 回ごとに応答を待つ。測り方:
+**実装(RTL)で測った値**。CPU は多サイクルの FSM(`fpga/rtl/ysd9000_cpu.v`。状態を併合した版)で、命令の取り出しも 1 ワードずつ、バスの 1 回ごとに応答を待つ。**この表は先読みを外した CPU(RTL のモデル `soc_ps0`、パラメータ `CPU_PREFETCH=0`)の値**で、ボードの CPU(0.3.0 から 1 ワードの先読みがある)の値は下の「先読みのある CPU」。測り方:
 
 1. **RAM の経路を実機と同じにした RTL のモデル**(`fpga/sim/soc_ps.v`): `ysd_soc` に、`psram_if`、アービタ(`ysd_psram_arb.v`)、PSRAM コントローラの動作モデル(`fpga/sim/psram_model.v`。読出し 12 クロック、書込み 7 クロック。ベンダの `psram_controller.v` の 1x レイテンシ。0.05% の 2x レイテンシは入れていない)をつなぎ、PSRAM のクロックを CPU の 18 倍にする。Verilator で動かす(`fpga/sim/tb_ps.cpp`)。
 2. **マイクロベンチマーク**(`tests/mem/mtime.s`。`gen_mtime.py` が作る): 40 種類の命令を 16 個並べたループを回し、`CYCLO` で全体のクロック数を測って 16 ビットの 16 進で出す。同じプログラムを RTL とシミュレータで動かす。
@@ -67,15 +67,25 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 
 (40 項目すべてで、RTL との差は 2 クロック以内。テスト `tests/run_tests.sh` の「memory-cycle timing」)
 
-**Dhrystone(100 回)**: RTL(`soc_ps`)487,213 クロック(821 Dhrystones/s)、`-mem tn9k.tim` で 487,213 クロック(**完全に一致**)、ISA モデル 267,416 クロック(1,496 Dhrystones/s)。(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
+**Dhrystone(100 回)**: 先読みなしの RTL(`soc_ps0`)487,213 クロック(821 Dhrystones/s)、`-mem tn9k.tim` で 487,213 クロック(**完全に一致**)、ISA モデル 267,416 クロック(1,496 Dhrystones/s)。(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
+
+### 先読みのある CPU(ボードの CPU。`soc_ps`)
+CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワードを先に読む(`docs/PIPELINE.md` の「実施: A」)。`tn9k.tim` では書き表せない(取り出しが隠れる量が命令ごとに違う)ので、値は RTL の測定を固定してある(`tests/mem/mtime_rtl_pf.expected` `dhry100_rtl_pf.expected`)。シミュレータの見積りは `fpga/timing/study/prefetch.tim`(`prefetch = 1`)。
+
+| | RTL(先読みあり) | 先読みなし | `study/prefetch.tim` の見積り |
+|---|--:|--:|--:|
+| Dhrystone(100 回) | 418,698 クロック(955 D/s) | 487,213 | 402,374(RTL より 4% 少ない) |
+| `add r1,r2`(ROM から) | 4 | 6 | |
+| `mov r1,[abs]`(ROM のデータ) | 13 | 15 | |
+| `st r1,[abs]` | 12 | 12 | |
 
 ## 3. わかったこと
-- **実装の CPU は、ISA 文書の見積りサイクル表の約 1.8 倍遅い**(Dhrystone で 1,496 → 約 821 Dhrystones/s、0.47 DMIPS、0.12 DMIPS/MHz。状態を併合する前は約 2.4 倍、バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みがなく、取り出しのあとに復号・実行・書戻しを進める。`add r1,r2` が 3 クロックでなく 6 クロック。
+- **実装の CPU は、ISA 文書の見積りサイクル表の約 1.6 倍遅い**(Dhrystone で 1,496 → 約 955 Dhrystones/s、0.54 DMIPS、0.14 DMIPS/MHz。先読みの前は約 1.8 倍、状態を併合する前は約 2.4 倍、バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みが 1 ワードだけで、取り出しのあとに復号・実行・書戻しを進める。`add r1,r2` が 3 クロックでなく 4〜6 クロック。
 - 命令ごとの E は 2(ALU の命令)まで縮んだ。残りの時間は取り出し(ROM 4、RAM 7 クロック/バスサイクル、2 ワードの命令は 2 回)で、実行場所による差は、RAM から実行すると 1 命令 +3 クロック。
-- したがって、**次に効くのは先読み(取り出しを前の命令の E に重ねる。`docs/PIPELINE.md` の案 A)**。見積りは約 ×1.2(Dhrystone 821 → 約 994 Dhrystones/s)。
+- 1 ワードの先読み(`docs/PIPELINE.md` の案 A)で 821 → 955 Dhrystones/s(×1.16)。次は、取り出しの幅を広げる(PSRAM から 2 ワード以上まとめて読む)、本格的なパイプライン。
 
 ## 4. できないこと(モデルにないもの)
-- 先読み・パイプライン(実装にもない)。メモリのクロック数は命令ごとに足し算するだけ。
+- 本格的なパイプライン(実装にもない)。1 ワードの先読みは `tn9k.tim` では書き表せない(上の「先読みのある CPU」)。メモリのクロック数は命令ごとに足し算するだけ。
 - HDMI(漢字のグリフ読み出し、復号器の表引き)と PSRAM の取り合い(`ysd_psram_arb.v` の調停で CPU が遅れる分)。漢字を出さない画面では起きない。
 - PSRAM の 2x レイテンシ(約 0.05%)、割り込みと命令の境界での待ち、SD カード・UART・タイマの時間(これらはこれまでのシミュレータの扱いのまま)。
 - 例外・割り込みのエントリ(`e.trap` は ISA モデルの 20 のまま。RTL では測っていない)。
@@ -88,3 +98,4 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | 0.2.0 | 2026-10-21 | `prefetch`(先読みの見積り)。`-atrace`。研究用のパラメータ `fpga/timing/study/`(`docs/PIPELINE.md`) |
 | 0.3.0 | 2026-10-21 | バスの握手を速くした RTL(`ysd_soc.v` 0.2.0)に合わせて `tn9k.tim` を 0.2.0 に。表と Dhrystone の数字を更新 |
 | 0.4.0 | 2026-10-21 | CPU の状態を併合した RTL(`ysd9000_cpu.v` 0.2.0)に合わせて `tn9k.tim` を 0.3.0 に(E: ALU 5 → 2 ほか)。表と Dhrystone(821 D/s)を更新。`e.memop`(メモリのオペランドを読む命令の追加の E)を追加(シミュレータ) |
+| 0.5.0 | 2026-10-22 | 先読みのある CPU(RTL 0.3.0)。`tn9k.tim` は先読みなしの RTL(`soc_ps0`)の値、先読みあり(`soc_ps`)は値を固定して `study/prefetch.tim` の見積りと 5% 以内を確認 |

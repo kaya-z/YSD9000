@@ -108,3 +108,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.3.5 | 2026-10-21 | ysd-sim: `-mem` の `prefetch`(先読みの見積り)。`docs/PIPELINE.md` |
 | 0.3.6 | 2026-10-21 | `fpga/timing/tn9k.tim` 0.2.0(バスの握手を速くした RTL に合わせた) |
 | 0.3.7 | 2026-10-21 | `fpga/timing/tn9k.tim` 0.3.0(CPU の状態を併合した RTL に合わせた) |
+| 0.3.8 | 2026-10-22 | `ysd-sim -mem` の見積りは、先読みのある RTL に対して 5% 以内(`study/prefetch.tim`)。先読みなしの RTL(`soc_ps0`)とは `tn9k.tim` で完全に一致 |

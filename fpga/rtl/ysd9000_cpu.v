@@ -1,12 +1,15 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd9000_cpu.v
-// Version : 0.2.0
+// Version : 0.3.0
 // Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Merged states (docs/PIPELINE.md, option B): the operands are read in S_DECODE / S_DECODE2 (no S_OPS) and a register / immediate ALU instruction goes straight to S_ALU;
 //                      the instruction fetch is started in S_BOUND (no S_MEM0); S_MEM1 does the work of S_ST1 (S_OPRD, S_JMP1, S_RET1 and S_CALL2 stay: merging them costs LUTs and the timing of the PSRAM data path for a few % of the speed); PUSHM / POPM skip a register not in the list in one clock.
 //                      The architectural behaviour is unchanged (the instruction trace is the same); an instruction takes 3 clocks less for the usual ALU case.
+//   0.3.0  2026-10-22  Prefetch of one word (docs/PIPELINE.md, option A; parameter PREFETCH): after an ALU instruction with register / immediate operands, after one with a memory operand and after a store the
+//                      bus is idle for the last clocks of the instruction, and the next sequential word is read into pf_w; S_BOUND takes it (or the word that arrives in that clock) instead of fetching.
+//                      A prefetch that would fault, or that falls in the I/O page, is dropped (the real fetch faults); any bus access of the instruction flow waits for a prefetch under way and clears the word.
 // ============================================================
 // YSD9000_poc CPU core: 16-bit data, 4 KB x 16 MMU (KMAP/UMAP) -> 20-bit physical addresses.
 // The specification is docs/ISA.md; the C simulator (src/sim/sim.c) is the golden model (the trace of every
@@ -17,6 +20,7 @@
 //   bus_req / bus_we / bus_byte / bus_addr[19:0] / bus_wdata[15:0] -> bus_ack (1 clock) / bus_rdata[15:0] / bus_err
 //   Word accesses are even-aligned; a byte access uses bus_addr[0] (a byte write repeats the byte in both lanes).
 module ysd9000_cpu #(
+    parameter PREFETCH = 1'b1,      // 1: one word of the next instruction is read in the clocks in which the bus is idle (docs/PIPELINE.md, option A; needs FETCH_MERGE)
     parameter FETCH_MERGE = 1'b1    // 1: the instruction fetch is started in S_BOUND (one clock less per instruction; the 4 MHz build); 0: through S_MEM0 (the 33.75 MHz build: shorter paths)
 ) (
     input  wire        clk,
@@ -68,7 +72,7 @@ module ysd9000_cpu #(
     wire [15:0] psw = {7'b0, f_u, 3'b0, f_ie, f_n, f_z, f_v, f_c};
     assign dbg_pc = pc;
     assign dbg_psw = psw;
-    assign dbg_boundary = (state == S_BOUND) && (!waiting) && !(w_en | w2_en);
+    assign dbg_boundary = (state == S_BOUND) && (!waiting) && !(w_en | w2_en) && !pf_go;      // (registers only: the trace counts its rising edge)
 
     // ---- sequencing state ------------------------------------------------------------------------------------------
     reg [5:0]  state, ret_st;
@@ -164,11 +168,19 @@ module ysd9000_cpu #(
     endfunction
 
     // ---- MMU -------------------------------------------------------------------------------------------------------
+    // the prefetch of one word: pf_go (one clock after a state in which no more bus access is needed), pf_busy (the bus request is out), pf_v (the word is in pf_w)
+    reg         pf_go, pf_busy, pf_v;
+    reg  [15:0] pf_a, pf_w;
     wire        at_bound = FETCH_MERGE && (state == S_BOUND);                    // the instruction fetch is started in S_BOUND: the same translation, for the PC
-    wire [15:0] la_m = at_bound ? pc : m_la;
-    wire [10:0] pe   = ((m_fu & ~at_bound) | f_u) ? umap[la_m[15:12]] : kmap[la_m[15:12]];
+    wire        fetching = at_bound | pf_go;
+    wire [15:0] la_m = pf_go ? pf_a : at_bound ? pc : m_la;
+    wire [10:0] pe   = ((m_fu & ~fetching) | f_u) ? umap[la_m[15:12]] : kmap[la_m[15:12]];
     wire [19:0] pa   = mmu_en ? {pe[7:0], la_m[11:0]} : {4'hF, la_m};
     wire        x_odd = m_la[0] & ~m_byte;
+    wire        pf_ok  = !pf_a[0] && (!mmu_en || (pe[10] && pe[8])) && (pa[19:14] != 6'b111111);   // (a prefetch never reads the I/O page; a fault is left to the real fetch)
+    wire        pf_hit = (pf_a == pc);
+    wire        pf_hit_now = PREFETCH && pf_busy && bus_ack && !bus_err && pf_hit;        // the word arrives in the clock in which S_BOUND wants it
+    wire        pf_wait = PREFETCH && (pf_go || (pf_busy && !pf_hit_now));
     wire [15:0] m_rdv = m_byte ? {8'h00, (m_la[0] ? bus_rdata[15:8] : bus_rdata[7:0])} : bus_rdata;
 
     // ---- raising exceptions ----------------------------------------------------------------------------------------
@@ -349,16 +361,31 @@ module ysd9000_cpu #(
             f_c <= 1'b0; f_v <= 1'b0; f_z <= 1'b0; f_n <= 1'b0; f_ie <= 1'b0; f_u <= 1'b0;
             vbr <= 16'd0; mmu_en <= 1'b0; irqmask <= 2'd3; pc <= 16'd0; insn_pc <= 16'd0;
             faddr <= 16'd0; fcause <= 16'd0; cychi_lat <= 16'd0; sp_k <= 16'd0; sp_u <= 16'd0;
+            pf_go <= 1'b0; pf_busy <= 1'b0; pf_v <= 1'b0; pf_a <= 16'd0; pf_w <= 16'd0;
             upd_en <= 1'b0; ret_st <= S_BOUND; m_rd <= 16'd0; w_en <= 1'b0; w2_en <= 1'b0;
             for (k = 0; k < 16; k = k + 1) begin kmap[k] <= 11'd0; umap[k] <= 11'd0; end
         end else begin
+            if (PREFETCH) begin
+                if (pf_go) begin                                       // the request (the translation is that of pf_a)
+                    pf_go <= 1'b0;
+                    if (pf_ok) begin
+                        bus_req <= 1'b1; bus_we <= 1'b0; bus_byte <= 1'b0; bus_addr <= pa; bus_wdata <= 16'd0; pf_busy <= 1'b1;
+                    end
+                end
+                if (pf_busy && bus_ack) begin
+                    bus_req <= 1'b0; pf_busy <= 1'b0;
+                    if (!bus_err) begin pf_w <= bus_rdata; pf_v <= 1'b1; end
+                end
+            end
             case (state)
             // ---- reset: the PC comes from the vector at logical 0 (MMU off: physical F0000)
             S_RST0: mem_op(16'h0000, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_RST1);
             S_RST1: begin pc <= m_rd; state <= S_BOUND; end
             S_HALT: ;
             // ---- generic memory access: translate, then the bus
-            S_MEM0: begin
+            S_MEM0: if (PREFETCH && (pf_go || pf_busy)) state <= S_MEM0;     // the prefetch holds the bus
+            else begin
+                pf_v <= 1'b0;
                 if (x_odd) raise_mem(V_ADDR, m_la, m_acc);
                 else if (mmu_en && !pe[10]) raise_mem(V_PFAULT, m_la, m_acc);
                 else if (mmu_en && m_acc == 2'd1 && !pe[9]) raise_mem(V_PROT, m_la, m_acc);
@@ -375,7 +402,7 @@ module ysd9000_cpu #(
                 else begin
                     m_rd <= m_rdv;
                     case (ret_st)                                      // the work of the next state is done in this clock
-                    S_ST1:  finish();
+                    S_ST1:  begin finish(); if (PREFETCH) begin pf_a <= pcn; pf_go <= 1'b1; end end
                     default: state <= ret_st;
                     endcase
                 end
@@ -386,10 +413,14 @@ module ysd9000_cpu #(
                 if (wbusy) state <= S_BOUND;                           // let the register writes land
                 else if (halted) state <= S_HALT;
                 else if (waiting && !((irqmask[0] && irq0) || (irqmask[1] && irq1))) state <= S_BOUND;
+                else if (pf_wait) state <= S_BOUND;                    // the prefetch is under way
                 else begin
                     waiting <= 1'b0;
+                    pf_v <= 1'b0;                                      // (the buffer is used once)
                     if (f_ie && irqmask[0] && irq0) begin irq0_ack <= 1'b1; trap(V_IRQ0, pc); end
                     else if (f_ie && irqmask[1] && irq1) trap(V_IRQ1, pc);
+                    else if (pf_hit_now) begin m_rd <= bus_rdata; state <= S_DECODE; end
+                    else if (PREFETCH && pf_v && pf_hit) begin m_rd <= pf_w; state <= S_DECODE; end
                     else if (!FETCH_MERGE) mem_op(pc, 1'b0, 1'b0, 16'd0, 2'd2, 1'b0, S_DECODE);
                     else begin                                         // the instruction fetch (what S_MEM0 does, for the PC)
                         m_la <= pc; m_byte <= 1'b0; m_we <= 1'b0; m_wd <= 16'd0; m_acc <= 2'd2; m_fu <= 1'b0; ret_st <= S_DECODE;
@@ -406,13 +437,22 @@ module ysd9000_cpu #(
             S_DECODE: begin
                 iw <= m_rd; pcn <= pc + 16'd2; upd_en <= 1'b0;
                 if (m_rd[15:13] == 3'b111) begin                       // short branch
-                    if (cond(m_rd[12:9])) pc <= pc + 16'd2 + {{6{m_rd[8]}}, m_rd[8:0], 1'b0};
-                    else pc <= pc + 16'd2;
+                    if (cond(m_rd[12:9])) begin
+                        pc <= pc + 16'd2 + {{6{m_rd[8]}}, m_rd[8:0], 1'b0};
+                    end else begin
+                        pc <= pc + 16'd2;
+                    end
                     state <= S_BOUND;
                 end else if (two_words(m_rd)) mem_op(pc + 16'd2, 1'b0, 1'b0, 16'd0, 2'd2, 1'b0, S_DECODE2);
-                else begin ext <= 16'd0; opload(m_rd, 16'd0); end
+                else begin
+                    ext <= 16'd0; opload(m_rd, 16'd0);
+                    if (PREFETCH && fast_alu(m_rd)) begin pf_a <= pc + 16'd2; pf_go <= 1'b1; end
+                end
             end
-            S_DECODE2: begin ext <= m_rd; pcn <= pc + 16'd4; opload(iw, m_rd); end
+            S_DECODE2: begin
+                ext <= m_rd; pcn <= pc + 16'd4; opload(iw, m_rd);
+                if (PREFETCH && fast_alu(iw)) begin pf_a <= pc + 16'd4; pf_go <= 1'b1; end
+            end
 
             // ---- execute: operand fetch and dispatch
             S_EXEC: begin
@@ -534,8 +574,10 @@ module ysd9000_cpu #(
                 end
 
                 OP_JMP, OP_CALL: begin
-                    if (!cond(ra)) begin pc <= pcn; state <= S_BOUND; end
-                    else case (xm)
+                    if (!cond(ra)) begin
+                        pc <= pcn; state <= S_BOUND;
+                        if (PREFETCH) begin pf_a <= pcn; pf_go <= 1'b1; end
+                    end else case (xm)
                         M_REG:   begin tgt <= vb; state <= S_JMP2; end
                         M_IMM16: begin tgt <= ext; state <= S_JMP2; end
                         M_IND:   mem_op(vb, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);
@@ -582,7 +624,10 @@ module ysd9000_cpu #(
             end
 
             // ---- operand read done (ALU group): m_rd is the value
-            S_OPRD: begin opb <= m_rd; state <= S_ALU; end
+            S_OPRD: begin
+                opb <= m_rd; state <= S_ALU;
+                if (PREFETCH) begin pf_a <= pcn; pf_go <= 1'b1; end
+            end
             // ---- ALU: result and flags, then commit
             S_ALU: begin
                 if (op == OP_UNARY && illegal_op) raise(V_ILLEGAL);
@@ -634,7 +679,9 @@ module ysd9000_cpu #(
             // ---- small second halves
             S_LDU1: begin wr_reg(ra, m_rd); pc <= pcn; state <= S_BOUND; end
             S_STU1: begin pc <= pcn; state <= S_BOUND; end
-            S_RET1: begin wr_reg(4'd15, sp + 16'd2); pc <= m_rd; state <= S_BOUND; end
+            S_RET1: begin
+                wr_reg(4'd15, sp + 16'd2); pc <= m_rd; state <= S_BOUND;
+            end
             S_RETI1: begin tgt <= m_rd; mem_op(sp + 16'd2, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_RETI2); end
             S_RETI2: begin
                 sp_k <= sp + 16'd4;
