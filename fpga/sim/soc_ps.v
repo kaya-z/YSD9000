@@ -56,7 +56,7 @@ module ysd_soc_ps #(
     always @(posedge clk_ps) rs <= {rs[0], rst_n};
     wire rst_ps_n = rs[1];
     ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
-              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_PREFETCH(CPU_PREFETCH)) soc (
+              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(RAM_SEQ)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(1'b0),

@@ -1,10 +1,11 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.2.2
-// Date    : 2026-10-22
+// Version : 0.3.0
+// Date    : 2026-10-23
 // History :
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
+//   0.3.0  2026-10-23  Posted RAM write (RAM_POST): the bus FSM acknowledges a write to the RAM in the next clock; the next RAM access waits until the PSRAM has taken it.
 //   0.2.2  2026-10-22  Parameter CPU_PREFETCH (the prefetch of one word in the CPU, option A of docs/PIPELINE.md).
 //   0.2.1  2026-10-22  Parameter CPU_MERGE (passed to the CPU as FETCH_MERGE): 1 for the 4 MHz build, 0 for the 33.75 MHz build.
 //   0.1.0  2026-10-19  YSD8005 kanji: clk_ps / rst_ps, kanji_ok and two PSRAM word-read masters (x1, x2) of the HDMI screen.
@@ -25,7 +26,8 @@ module ysd_soc #(
     parameter [7:0]  SD_FAST_DIV = 8'd2,
     parameter [31:0] CLK_HZ      = 32'd33750000,   // the clock of the SoC (time-outs of the SD controller)
     parameter        CPU_MERGE   = 1'b1,           // 1: the CPU starts the instruction fetch in its boundary state (the 4 MHz build); 0: the 33.75 MHz build
-    parameter        CPU_PREFETCH = 1'b1           // 1: the CPU prefetches one word (needs CPU_MERGE)
+    parameter        CPU_PREFETCH = 1'b1,          // 1: the CPU prefetches one word (needs CPU_MERGE)
+    parameter        RAM_POST    = 1'b1            // 1: a write to the RAM is acknowledged when the bus FSM has taken it over (it goes on to the PSRAM behind the CPU)
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -109,7 +111,7 @@ module ysd_soc #(
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
 
     // the states of the bus FSM (below)
-    localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7;
+    localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_RAMW = 4'd8;
     reg [3:0]  bst;
     // ---------------------------------------------------------------- block RAMs
     reg [15:0] rom [0:(ROM_FOLD ? 4095 : 16383)];
@@ -198,19 +200,21 @@ module ysd_soc #(
     reg [19:0] ad_r;
     reg        we_r, by_r, rg_rom, hi_byte, err_r;
     reg [7:0]  lo_r;
-    assign b_ack   = (bst == B_ROM2) || (bst == B_ACK) || (bst == B_BRAMW) || (bst == B_RAM && ram_ack);
+    assign b_ack   = (bst == B_ROM2) || (bst == B_ACK) || (bst == B_BRAMW) || (bst == B_RAMW) || (bst == B_RAM && ram_ack);
     assign b_err   = (bst == B_ACK) && err_r;
     assign b_rdata = (bst == B_ROM2) ? (rg_rom ? rom_q : {bram_q_hi, bram_q_lo}) : (bst == B_RAM) ? ram_rdata : b_rdata_r;
     always @(posedge clk) begin
         dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0; reset_wr <= 1'b0;
+        if (ram_req && ram_ack && bst != B_RAM) ram_req <= 1'b0;                 // the posted write has reached the PSRAM
         if (!rst_n_i) begin
             bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata_r <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
             a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
         end else case (bst)
-            B_IDLE: if (b_req && !x_exit && !(is_ram && ram_ack)) begin
+            B_IDLE: if (b_req && !x_exit && !(is_ram && (ram_ack || ram_req))) begin
                 ad_r <= b_addr; wd_r <= b_wdata; we_r <= b_we; by_r <= b_byte; err_r <= 1'b0; hi_byte <= 1'b0; rg_rom <= is_rom;
                 if (is_ram) begin
-                    ram_req <= 1'b1; ram_we <= b_we; ram_byte <= b_byte; ram_addr <= b_addr[18:0]; ram_wdata <= b_wdata; bst <= B_RAM;
+                    ram_req <= 1'b1; ram_we <= b_we; ram_byte <= b_byte; ram_addr <= b_addr[18:0]; ram_wdata <= b_wdata;
+                    bst <= (RAM_POST && b_we) ? B_RAMW : B_RAM;                // a posted write: acknowledged in the next clock, ram_req goes down when the PSRAM has it
                 end else if (is_rom) begin
                     if (b_we) begin err_r <= 1'b1; bst <= B_ACK; end
                     else begin a_r <= b_addr[14:1]; bst <= B_ROM2; end
@@ -230,6 +234,7 @@ module ysd_soc #(
             end
             B_BRAMW: bst <= B_IDLE;                                         // (the write enables were set in IDLE: the byte is written at the end of this clock)
             B_ROM2: bst <= B_IDLE;
+            B_RAMW: bst <= B_IDLE;
             B_RAM: if (ram_ack) begin ram_req <= 1'b0; bst <= B_IDLE; end
             B_IO_S: begin
                 if (we_r) d_wr <= 1'b1; else d_rd <= 1'b1;

@@ -49,7 +49,10 @@ $(B)/sys/stamp: tools/gensys.py | $(B)
 	touch $@
 SYSSTUBS := mk_send mk_recv mk_call mk_reply mk_notify mk_tinfo mk_tkill mk_callg mk_copyfrom mk_copyto mk_tload \
 	mk_sleep mk_ticks mk_yield mk_exit mk_self mk_hook mk_xblk mk_rxget mk_tstart mk_tcreate mk_treap mk_power mk_reboot
-LIBMK_OBJS := $(patsubst %,$(B)/sys_%.o,$(SYSSTUBS)) $(patsubst lib/%.c,$(B)/%.o,$(wildcard lib/mk_*.c))
+LIBMK_OBJS := $(patsubst %,$(B)/sys_%.o,$(SYSSTUBS)) $(patsubst lib/%.c,$(B)/%.o,$(wildcard lib/mk_*.c)) $(B)/strasm.o
+# memcpy memset strlen strcpy strcat strcmp in assembler (the parent directory's lib/strasm.s, also used by the C library of the toolchain)
+$(B)/strasm.o: $(TOP)/lib/strasm.s | $(B)
+	$(YAS) -o $@ $<
 $(B)/sys_%.o: $(B)/sys/stamp $(HDRS)
 	$(YAS) $(ASFLAGS) -o $@ $(B)/sys/$*.s
 $(B)/libmk.a: $(LIBMK_OBJS)

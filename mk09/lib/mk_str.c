@@ -1,22 +1,8 @@
 /* SPDX-License-Identifier: MIT */
-/* lib/mk_str.c - the few string and memory functions that MK09 programs use (one function per object would save a little more) */
+/* lib/mk_str.c - the few string and memory functions that MK09 programs use (one function per object would save a little more).
+ * memcpy, memset, strlen, strcpy, strcat and strcmp are in assembler (../lib/strasm.s, built into libmk.a): a word at a time on even addresses. */
 #include "types.h"
 #include "mkstr.h"
-
-void *memcpy(void *dst, const void *src, u16 n)
-{
-    u8 *d = (u8 *)dst;
-    const u8 *s = (const u8 *)src;
-    if (!(((u16)d | (u16)s | n) & 1)) {
-        u16 *dw = (u16 *)d;
-        const u16 *sw = (const u16 *)s;
-        n >>= 1;
-        while (n--) *dw++ = *sw++;
-    } else {
-        while (n--) *d++ = *s++;
-    }
-    return dst;
-}
 
 void *memmove(void *dst, const void *src, u16 n)
 {
@@ -29,13 +15,6 @@ void *memmove(void *dst, const void *src, u16 n)
     return dst;
 }
 
-void *memset(void *s, int c, u16 n)
-{
-    u8 *p = (u8 *)s;
-    while (n--) *p++ = (u8)c;
-    return s;
-}
-
 int memcmp(const void *a, const void *b, u16 n)
 {
     const u8 *x = (const u8 *)a, *y = (const u8 *)b;
@@ -45,32 +24,6 @@ int memcmp(const void *a, const void *b, u16 n)
         y++;
     }
     return 0;
-}
-
-u16 strlen(const char *s)
-{
-    const char *p = s;
-    while (*p) p++;
-    return (u16)(p - s);
-}
-
-char *strcpy(char *d, const char *s)
-{
-    char *r = d;
-    while ((*d++ = *s++)) ;
-    return r;
-}
-
-char *strcat(char *d, const char *s)
-{
-    strcpy(d + strlen(d), s);
-    return d;
-}
-
-int strcmp(const char *a, const char *b)
-{
-    while (*a && *a == *b) { a++; b++; }
-    return (u8)*a - (u8)*b;
 }
 
 int strncmp(const char *a, const char *b, u16 n)

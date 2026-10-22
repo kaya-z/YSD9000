@@ -24,6 +24,10 @@ u8 bsp_timer_fired(void)
 
 void bsp_power_off(void)
 {
+    static const char msg[] = "\r\nMK09: system halted\r\n";
+    const char *p;
+    for (p = msg; *p; p++)
+        bsp_putc(*p);                   /* (the console is polled here: the TTY server is stopped) */
     EXIT_PORT = 0;
     for (;;)
         ;
