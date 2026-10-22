@@ -62,7 +62,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ## クロックと速度
 - 27 MHz → PLL → **72 MHz**(PSRAM コントローラ。81 MHz では動かない)と、その 1/18 の **4 MHz**(CPU と SoC。仕様の `docs/ISA.md` のクロック)。2 つのクロックは同じ PLL の整数比で、RAM の受け渡し(`psram_if.v`)は要求/応答のレベルのハンドシェイク(2 段の同期)なので比に依らない。
 - **33.75 MHz 版**(`make fpga-bit-fast`、`CPU_FAST=1`): PSRAM 67.5 MHz とその 1/2 の 33.75 MHz。約 8 倍速いが、仕様のクロックではない(ペリフェラルのリセット値が下の表のとおり変わる)。実時間の速度が要るときの選択肢で、通常の運用は 4 MHz 版。
-- CPU は複数サイクルの FSM(1 命令あたり平均 数十クロック)。4 MHz 版の Fmax は CPU 側 31 MHz、PSRAM 側 93 MHz で、4 MHz に対して大きな余裕がある。33.75 MHz 版の CPU 側は 34.7 MHz(余裕がほとんど無い)。
+- CPU は複数サイクルの FSM(1 命令あたり平均 数十クロック)。4 MHz 版の Fmax は CPU 側 26.5 MHz、PSRAM 側 72.8 MHz(制約 72 MHz で余裕は小さい)。33.75 MHz 版の CPU 側は 34.3 MHz(余裕がほとんど無い)。
 - ペリフェラルの時間はクロック数で決まる。`CYCLE` / `CYCLO` はクロックごとに増える自走カウンタ。4 MHz 版は `docs/ISA.md` §9 のサイクル表と実時間で一致する。
 
 | | 4 MHz 版(通常) | 33.75 MHz 版 |
@@ -127,14 +127,14 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | **合成の合計(配置配線の前)** | 6320 | 620 | 6940 | 2610 | 26 | 32 | 1 |
 
 配置配線の後(`ysd9000_tn9k.rpt.txt`、Resource Usage Summary):
-* Logic: 7213/8640(84%)
-* LUT / ALU / ROM16: 7021(6308 LUT, 713 ALU, 0 ROM16)
+* Logic: 7432/8640(87%)
+* LUT / ALU / ROM16: 7240(6526 LUT, 714 ALU, 0 ROM16)
 * SSRAM(RAM16): 32
-* レジスタ(FF): 2599/6480
-* CLS(スライス): 3964/4320(92%)
+* レジスタ(FF): 2597/6480
+* CLS(スライス): 4028/4320(94%)
 * BSRAM: 26/26(100%)
 * DSP: 0.5/10
-* Fmax(4 MHz 版): CPU 側 35.1 MHz(制約 4 MHz)、PSRAM 側 76.2 MHz(制約 72 MHz)、画素クロック 43.0 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 36.2 MHz(制約 33.75 MHz)、PSRAM 側 68.1 MHz(制約 67.5 MHz。余裕は 0.1 ns ほど)、画素クロック 38.6 MHz。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
+* Fmax(4 MHz 版): CPU 側 26.5 MHz(制約 4 MHz)、PSRAM 側 72.8 MHz(制約 72 MHz。余裕は 1% ほど)、画素クロック 40.0 MHz(制約 25.2 MHz)。33.75 MHz 版: CPU 側 34.3 MHz(制約 33.75 MHz)、PSRAM 側 67.8 MHz(制約 67.5 MHz。余裕は 0.1 ns ほど)、画素クロック 39.6 MHz。CPU の状態の併合(`docs/PIPELINE.md` の B、CPU 0.2.0)で、論理が 7213 → 7432 LUT、CPU 側の Fmax が 35.1 / 36.2 MHz から下がった(33.75 MHz 版は命令の取り出しの併合を外してある)。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
 * BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
 ### メモリ検査(ブート ROM 1.1.0)
@@ -162,7 +162,7 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 - 画像が書けたかは、シェルから YSD8005 の STATUS(物理 FFCC2)を読んで bit2 を見る。または HDMI に「漢字」を出す(UTF-8 の端末なら `echo 日本語` など)。
 - フラッシュのピン: CS 60、CLK 59、MOSI 61、MISO 62(ボードの SPI フラッシュ。構成が終わったあとは GPIO として使う。`build.sh` の `use_mspi_as_gpio`)。
 - PSRAM は CPU の RAM(0〜7FFFF)と漢字画像(200000〜)で分ける。要求元は 4 つ(CPU、復号器、グリフ読み出し器、ローダ)で、`ysd_psram_arb.v` が順に PSRAM のコントローラにつなぐ。
-- 資源: 上の表(論理 84%、BSRAM 26/26、PSRAM 側の Fmax 76 MHz)。
+- 資源: 上の表(論理 87%、BSRAM 26/26、PSRAM 側の Fmax 72.8 MHz)。
 
 ## SD カードへの書込みの実機試験
 実機(Tang Nano 9K、書込み有効のビットストリーム、スクラッチ用の SD カード)で、FUZIX と MK09 の両方が**カードから起動し、ファイル、ディレクトリ、コピー、大きいファイルをカードに書き、FPGA を書き直して(リセットして)起動し直しても読み戻せる**ことを確認した(2026-10-17、`fpga/scripts/sdtest.py`)。
@@ -197,3 +197,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.0 | 2026-10-19 | YSD8005 の漢字: 漢字画像(SPI フラッシュ 0x100000 → PSRAM 0x200000)、PSRAM の調停器、ローダ、書込み手順。資源は論理 84%、BSRAM 26/26 |
 | 0.2.1 | 2026-10-19 | 資源の表を漢字を入れた版に更新(復号器、グリフ読み出し器、調停器、ローダの行を追加) |
 | 0.2.2 | 2026-10-19 | ブート ROM 1.1.0: RAM の検査(`MEMORY CHECK >>>> OK 512K`、HDMI では `>` が緑、OK のあとに空行)。Verilator の試験用 ROM(`bootrom_sim.mem`)は検査しない |
+| 0.2.3 | 2026-10-22 | CPU の状態の併合(`ysd9000_cpu.v` 0.2.0)後の資源と Fmax(論理 87%、CLS 94%、CPU 側 26.5 / 34.3 MHz)。33.75 MHz 版は命令の取り出しの併合を外す(`CPU_MERGE`)。ループが速くなったので UART 画像の待ちのループ回数を変更(4 MHz 版 5 → 7、33.75 MHz 版 41 → 59。約 5.5 秒) |

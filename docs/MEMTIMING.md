@@ -37,12 +37,13 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | `e.popm` `e.popm_each` | `popm`(1 / 1) |
 | `e.cmp` `e.lea` `e.scc` `e.xchg` | `cmp` `tst` / `lea` / `set<cc>` / メモリとの `xchg`(`e.alu` と同じ) |
 | `e.update` | 自動増減アドレッシング(`[Rb]+` `-[Rb]`)の追加(0) |
+| `e.memop` | メモリのオペランドを読む命令(ALU、シフト、`ldb` `ldbs`)の追加の E(0)。RTL では読んだ値を取り込む状態の 1 クロック |
 | `e.trap` | 例外・割り込みのエントリ全体(20。メモリのクロックを含む) |
 | `e.wait` | `wait` で待っている間の 1 ステップ(1) |
 | `prefetch` | 1 にすると、命令の取り出しが前の命令の E に重なる(先読みの上限の見積り。分岐の成立・例外で捨てる)。0(既定) |
 
 ## 2. Tang Nano 9K のパラメータ(`fpga/timing/tn9k.tim`)
-**実装(RTL)で測った値**。CPU は先読みのない多サイクルの FSM(`fpga/rtl/ysd9000_cpu.v`)で、命令の取り出しも 1 ワードずつ、バスの 1 回ごとに応答を待つ。測り方:
+**実装(RTL)で測った値**。CPU は先読みのない多サイクルの FSM(`fpga/rtl/ysd9000_cpu.v` 0.2.0。状態を併合した版)で、命令の取り出しも 1 ワードずつ、バスの 1 回ごとに応答を待つ。測り方:
 
 1. **RAM の経路を実機と同じにした RTL のモデル**(`fpga/sim/soc_ps.v`): `ysd_soc` に、`psram_if`、アービタ(`ysd_psram_arb.v`)、PSRAM コントローラの動作モデル(`fpga/sim/psram_model.v`。読出し 12 クロック、書込み 7 クロック。ベンダの `psram_controller.v` の 1x レイテンシ。0.05% の 2x レイテンシは入れていない)をつなぎ、PSRAM のクロックを CPU の 18 倍にする。Verilator で動かす(`fpga/sim/tb_ps.cpp`)。
 2. **マイクロベンチマーク**(`tests/mem/mtime.s`。`gen_mtime.py` が作る): 40 種類の命令を 16 個並べたループを回し、`CYCLO` で全体のクロック数を測って 16 ビットの 16 進で出す。同じプログラムを RTL とシミュレータで動かす。
@@ -52,26 +53,26 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 
 | 命令(1 個あたり、クロック) | RTL | ISA モデル | `-mem tn9k.tim` |
 |---|--:|--:|--:|
-| `add r1,r2`(ROM から) | 9 | 3 | 9 |
-| `mov r1,[abs]`(ROM のデータ) | 17 | 7 | 17 |
-| `st r1,[abs]`(ブート RAM) | 15 | 7 | 15 |
-| `ldb r1,[FC84]`(I/O 読出し) | 19 | 7 | 19 |
-| `mov r1,[abs]`(RAM 読出し) | 20 | 7 | 20 |
-| `st r1,[abs]`(RAM 書込み) | 17 | 7 | 17 |
-| `add r1,r2`(RAM から実行) | 12 | 3 | 12 |
-| 短い分岐(成立 / 不成立) | 5 / 5 | 5 / 3 | 5 / 5 |
-| `call` + `ret` | 30 | 16 | 30 |
-| `mul` / `divu` | 10 / 27 | 11 / 20 | 10 / 27 |
-| `pushm {r8}` + `popm {r8}` | 123 | 38 | 123 |
+| `add r1,r2`(ROM から) | 6 | 3 | 6 |
+| `mov r1,[abs]`(ROM のデータ) | 15 | 7 | 15 |
+| `st r1,[abs]`(ブート RAM) | 12 | 7 | 12 |
+| `ldb r1,[FC84]`(I/O 読出し) | 17 | 7 | 17 |
+| `mov r1,[abs]`(RAM 読出し) | 18 | 7 | 18 |
+| `st r1,[abs]`(RAM 書込み) | 14 | 7 | 14 |
+| `add r1,r2`(RAM から実行) | 9 | 3 | 9 |
+| 短い分岐(成立 / 不成立) | 4 / 4 | 5 / 3 | 4 / 4 |
+| `call` + `ret` | 25 | 16 | 25 |
+| `mul` / `divu` | 8 / 25 | 11 / 20 | 8 / 25 |
+| `pushm {r8}` + `popm {r8}` | 77 | 38 | 77 |
 
 (40 項目すべてで、RTL との差は 2 クロック以内。テスト `tests/run_tests.sh` の「memory-cycle timing」)
 
-**Dhrystone(100 回)**: RTL(`soc_ps`)640,469 クロック(625 Dhrystones/s)、`-mem tn9k.tim` で 640,469 クロック(**完全に一致**)、ISA モデル 267,416 クロック(1,496 Dhrystones/s)。(バスの握手を速くする前の RTL は 830,760 クロック = 483 Dhrystones/s)
+**Dhrystone(100 回)**: RTL(`soc_ps`)487,213 クロック(821 Dhrystones/s)、`-mem tn9k.tim` で 487,213 クロック(**完全に一致**)、ISA モデル 267,416 クロック(1,496 Dhrystones/s)。(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
 
 ## 3. わかったこと
-- **実装の CPU は、ISA 文書の見積りサイクル表の約 2.4 倍遅い**(Dhrystone で 1,496 → 約 625 Dhrystones/s、0.36 DMIPS、0.09 DMIPS/MHz。バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みがなく、取り出し・復号・オペランド・実行・書戻しを直列に進める。`add r1,r2` が 3 クロックでなく 9 クロック。
-- 遅さのほとんどは CPU の FSM の進み方(命令ごとの E が 5)で、メモリの種類による差は小さい(ROM 4、RAM 7 クロック/バスサイクル)。実行場所による差は、RAM から実行すると 1 命令 +3 クロック。
-- したがって、**性能の改善は先読み・パイプライン化(`docs/PERFORMANCE.md` の案 C)が一番効く**。メモリの待ちを減らしても効果は小さい。
+- **実装の CPU は、ISA 文書の見積りサイクル表の約 1.8 倍遅い**(Dhrystone で 1,496 → 約 821 Dhrystones/s、0.47 DMIPS、0.12 DMIPS/MHz。状態を併合する前は約 2.4 倍、バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みがなく、取り出しのあとに復号・実行・書戻しを進める。`add r1,r2` が 3 クロックでなく 6 クロック。
+- 命令ごとの E は 2(ALU の命令)まで縮んだ。残りの時間は取り出し(ROM 4、RAM 7 クロック/バスサイクル、2 ワードの命令は 2 回)で、実行場所による差は、RAM から実行すると 1 命令 +3 クロック。
+- したがって、**次に効くのは先読み(取り出しを前の命令の E に重ねる。`docs/PIPELINE.md` の案 A)**。見積りは約 ×1.2(Dhrystone 821 → 約 994 Dhrystones/s)。
 
 ## 4. できないこと(モデルにないもの)
 - 先読み・パイプライン(実装にもない)。メモリのクロック数は命令ごとに足し算するだけ。
@@ -86,3 +87,4 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 | 0.1.0 | 2026-10-20 | 初版: `ysd-sim -mem`、パラメータのファイル、Tang Nano 9K のパラメータ(RTL で測定)、RTL のモデル(`soc_ps`)とマイクロベンチマーク |
 | 0.2.0 | 2026-10-21 | `prefetch`(先読みの見積り)。`-atrace`。研究用のパラメータ `fpga/timing/study/`(`docs/PIPELINE.md`) |
 | 0.3.0 | 2026-10-21 | バスの握手を速くした RTL(`ysd_soc.v` 0.2.0)に合わせて `tn9k.tim` を 0.2.0 に。表と Dhrystone の数字を更新 |
+| 0.4.0 | 2026-10-21 | CPU の状態を併合した RTL(`ysd9000_cpu.v` 0.2.0)に合わせて `tn9k.tim` を 0.3.0 に(E: ALU 5 → 2 ほか)。表と Dhrystone(821 D/s)を更新。`e.memop`(メモリのオペランドを読む命令の追加の E)を追加(シミュレータ) |

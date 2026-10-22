@@ -1,9 +1,12 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd9000_cpu.v
-// Version : 0.1.0
-// Date    : 2026-10-12
+// Version : 0.2.0
+// Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.2.0  2026-10-21  Merged states (docs/PIPELINE.md, option B): the operands are read in S_DECODE / S_DECODE2 (no S_OPS) and a register / immediate ALU instruction goes straight to S_ALU;
+//                      the instruction fetch is started in S_BOUND (no S_MEM0); S_MEM1 does the work of S_ST1 (S_OPRD, S_JMP1, S_RET1 and S_CALL2 stay: merging them costs LUTs and the timing of the PSRAM data path for a few % of the speed); PUSHM / POPM skip a register not in the list in one clock.
+//                      The architectural behaviour is unchanged (the instruction trace is the same); an instruction takes 3 clocks less for the usual ALU case.
 // ============================================================
 // YSD9000_poc CPU core: 16-bit data, 4 KB x 16 MMU (KMAP/UMAP) -> 20-bit physical addresses.
 // The specification is docs/ISA.md; the C simulator (src/sim/sim.c) is the golden model (the trace of every
@@ -13,7 +16,9 @@
 // Bus (one master, a request is held until `bus_ack`):
 //   bus_req / bus_we / bus_byte / bus_addr[19:0] / bus_wdata[15:0] -> bus_ack (1 clock) / bus_rdata[15:0] / bus_err
 //   Word accesses are even-aligned; a byte access uses bus_addr[0] (a byte write repeats the byte in both lanes).
-module ysd9000_cpu (
+module ysd9000_cpu #(
+    parameter FETCH_MERGE = 1'b1    // 1: the instruction fetch is started in S_BOUND (one clock less per instruction; the 4 MHz build); 0: through S_MEM0 (the 33.75 MHz build: shorter paths)
+) (
     input  wire        clk,
     input  wire        rst_n,
     output reg         bus_req,
@@ -100,7 +105,7 @@ module ysd9000_cpu (
     function [15:0] rrd(input [3:0] i);
         rrd = (i == 4'd15) ? sp : rf[i[3:0]];
     endfunction
-    reg  [15:0] ra_v, rb_v;                  // operands, read in S_OPS (keeps the register-file mux out of the execute paths)
+    reg  [15:0] ra_v, rb_v;                  // operands, read in the decode state (keeps the register-file mux out of the execute paths)
     wire [15:0] va = ra_v;
     wire [15:0] vb = rb_v;
 
@@ -159,9 +164,12 @@ module ysd9000_cpu (
     endfunction
 
     // ---- MMU -------------------------------------------------------------------------------------------------------
-    wire [10:0] pe   = (m_fu | f_u) ? umap[m_la[15:12]] : kmap[m_la[15:12]];
-    wire [19:0] pa   = mmu_en ? {pe[7:0], m_la[11:0]} : {4'hF, m_la};
+    wire        at_bound = FETCH_MERGE && (state == S_BOUND);                    // the instruction fetch is started in S_BOUND: the same translation, for the PC
+    wire [15:0] la_m = at_bound ? pc : m_la;
+    wire [10:0] pe   = ((m_fu & ~at_bound) | f_u) ? umap[la_m[15:12]] : kmap[la_m[15:12]];
+    wire [19:0] pa   = mmu_en ? {pe[7:0], la_m[11:0]} : {4'hF, la_m};
     wire        x_odd = m_la[0] & ~m_byte;
+    wire [15:0] m_rdv = m_byte ? {8'h00, (m_la[0] ? bus_rdata[15:8] : bus_rdata[7:0])} : bus_rdata;
 
     // ---- raising exceptions ----------------------------------------------------------------------------------------
     task raise(input [5:0] v);                  // illegal / privilege / divide: the PC is the instruction's
@@ -188,6 +196,56 @@ module ysd9000_cpu (
             upd_en <= 1'b0;
             pc <= pcn;
             state <= S_BOUND;
+        end
+    endtask
+    // the operand registers are read in the decode state; an ALU instruction with a register / immediate operand goes straight to S_ALU
+    wire [15:0] ow = (state == S_DECODE) ? m_rd : iw;               // the instruction word in the decode states (S_DECODE: just fetched, S_DECODE2: in iw)
+    wire [15:0] rd_a = rrd(ow[10:7]);                                 // (the register-file read ports are shared by both)
+    wire [15:0] rd_b = rrd(ow[6:3]);
+    function fast_alu(input [15:0] w);
+        reg [4:0] o; reg [2:0] x;
+        begin
+            o = w[15:11]; x = w[2:0];
+            fast_alu = (o >= OP_MOV && o <= OP_SAR && (x == M_REG || x == M_IMM16 || x == M_IMM4))
+                    || ((o == OP_LDB || o == OP_LDBS) && (x == M_REG || x == M_IMM16)) || (o == OP_UNARY);
+        end
+    endfunction
+    task opload(input [15:0] w, input [15:0] extv);
+        reg [4:0] o; reg [2:0] x;
+        begin
+            o = w[15:11]; x = w[2:0];
+            ra_v <= rd_a; rb_v <= rd_b;
+            if (fast_alu(w)) begin
+                opa <= rd_a;
+                if (o == OP_UNARY) opb <= 16'd0;
+                else if (x == M_REG) opb <= rd_b;
+                else if (x == M_IMM16) opb <= extv;
+                else opb <= (o == OP_SHL || o == OP_SHR || o == OP_SAR) ? {12'b0, w[6:3]} : {{12{w[6]}}, w[6:3]};
+                state <= S_ALU;
+            end else state <= S_EXEC;
+        end
+    endtask
+    task pm_adv;                                // PUSHM / POPM: on to the next register slot, or the end
+        begin
+            if (op == OP_PUSHM) begin
+                if (pm_i == 4'd0) begin wr_reg(4'd15, pm_sp); pc <= pcn; state <= S_BOUND; end
+                else begin pm_i <= pm_i - 4'd1; state <= S_PM; end
+            end else begin
+                if (pm_i == 4'd14) begin
+                    if (pm_pass) begin wr_reg(4'd15, pm_sp + (ext[14] ? 16'd2 : 16'd0)); pc <= pcn; state <= S_BOUND; end
+                    else begin pm_pass <= 1'b1; pm_sp <= sp; pm_i <= 4'd0; state <= S_PM; end
+                end else begin pm_i <= pm_i + 4'd1; state <= S_PM; end
+            end
+        end
+    endtask
+    task call_commit;                           // CALL: the return address is stored, commit the effects
+        begin
+            if (xm == M_POSTINC) begin
+                wr_reg(rb, vb + 16'd2); wr_reg(4'd15, (rb == 4'd15) ? vb : (sp - 16'd2));
+            end else if (xm == M_PREDEC) begin
+                wr_reg(rb, vb - 16'd2); wr_reg(4'd15, (rb == 4'd15) ? (vb - 16'd4) : (sp - 16'd2));
+            end else wr_reg(4'd15, sp - 16'd2);
+            pc <= tgt; state <= S_BOUND;
         end
     endtask
     task mem_op(input [15:0] la, input isbyte, input we, input [15:0] wd, input [1:0] acc, input fu, input [5:0] ret);
@@ -315,8 +373,11 @@ module ysd9000_cpu (
                 bus_req <= 1'b0;
                 if (bus_err) raise_mem(V_BUS, m_la, m_acc);
                 else begin
-                    m_rd <= m_byte ? {8'h00, (m_la[0] ? bus_rdata[15:8] : bus_rdata[7:0])} : bus_rdata;
-                    state <= ret_st;
+                    m_rd <= m_rdv;
+                    case (ret_st)                                      // the work of the next state is done in this clock
+                    S_ST1:  finish();
+                    default: state <= ret_st;
+                    endcase
                 end
             end
             // ---- instruction boundary: interrupts, WAIT
@@ -329,7 +390,17 @@ module ysd9000_cpu (
                     waiting <= 1'b0;
                     if (f_ie && irqmask[0] && irq0) begin irq0_ack <= 1'b1; trap(V_IRQ0, pc); end
                     else if (f_ie && irqmask[1] && irq1) trap(V_IRQ1, pc);
-                    else mem_op(pc, 1'b0, 1'b0, 16'd0, 2'd2, 1'b0, S_DECODE);
+                    else if (!FETCH_MERGE) mem_op(pc, 1'b0, 1'b0, 16'd0, 2'd2, 1'b0, S_DECODE);
+                    else begin                                         // the instruction fetch (what S_MEM0 does, for the PC)
+                        m_la <= pc; m_byte <= 1'b0; m_we <= 1'b0; m_wd <= 16'd0; m_acc <= 2'd2; m_fu <= 1'b0; ret_st <= S_DECODE;
+                        if (pc[0]) raise_mem(V_ADDR, pc, 2'd2);
+                        else if (mmu_en && !pe[10]) raise_mem(V_PFAULT, pc, 2'd2);
+                        else if (mmu_en && !pe[8]) raise_mem(V_PROT, pc, 2'd2);
+                        else begin
+                            bus_req <= 1'b1; bus_we <= 1'b0; bus_byte <= 1'b0; bus_addr <= pa; bus_wdata <= 16'd0;
+                            state <= S_MEM1;
+                        end
+                    end
                 end
             end
             S_DECODE: begin
@@ -339,10 +410,9 @@ module ysd9000_cpu (
                     else pc <= pc + 16'd2;
                     state <= S_BOUND;
                 end else if (two_words(m_rd)) mem_op(pc + 16'd2, 1'b0, 1'b0, 16'd0, 2'd2, 1'b0, S_DECODE2);
-                else begin ext <= 16'd0; state <= S_OPS; end
+                else begin ext <= 16'd0; opload(m_rd, 16'd0); end
             end
-            S_DECODE2: begin ext <= m_rd; pcn <= pc + 16'd4; state <= S_OPS; end
-            S_OPS: begin ra_v <= rrd(ra); rb_v <= rrd(rb); state <= S_EXEC; end
+            S_DECODE2: begin ext <= m_rd; pcn <= pc + 16'd4; opload(iw, m_rd); end
 
             // ---- execute: operand fetch and dispatch
             S_EXEC: begin
@@ -466,13 +536,13 @@ module ysd9000_cpu (
                 OP_JMP, OP_CALL: begin
                     if (!cond(ra)) begin pc <= pcn; state <= S_BOUND; end
                     else case (xm)
-                        M_REG:   begin tgt <= vb; state <= S_JMP1; end
-                        M_IMM16: begin tgt <= ext; state <= S_JMP1; end
+                        M_REG:   begin tgt <= vb; state <= S_JMP2; end
+                        M_IMM16: begin tgt <= ext; state <= S_JMP2; end
                         M_IND:   mem_op(vb, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);
                         M_IDX:   mem_op(vb + ext, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);
                         M_POSTINC: mem_op(vb, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);
                         M_PREDEC:  mem_op(vb - 16'd2, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);
-                        M_IMM4:  begin tgt <= pcn + ext; state <= S_JMP1; end                      // PC-relative (X=6)
+                        M_IMM4:  begin tgt <= pcn + ext; state <= S_JMP2; end                      // PC-relative (X=6)
                         default: mem_op(ext, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_JMP1);               // M_ABS
                     endcase
                 end
@@ -528,6 +598,7 @@ module ysd9000_cpu (
             end
             S_ST1: finish();
             S_FIN: finish();
+            S_CALL2: call_commit();
 
             // ---- multiply (the DSP block), divide (restoring, 16 steps)
             S_MUL: begin prod <= ma * mb; state <= S_MUL2; end
@@ -597,41 +668,24 @@ module ysd9000_cpu (
                 wr_reg(ra, tmp);
                 pc <= pcn; state <= S_BOUND;
             end
-            S_CALL2: begin                                             // the return address is stored: commit the effects
-                if (xm == M_POSTINC) begin
-                    wr_reg(rb, vb + 16'd2); wr_reg(4'd15, (rb == 4'd15) ? vb : (sp - 16'd2));
-                end else if (xm == M_PREDEC) begin
-                    wr_reg(rb, vb - 16'd2); wr_reg(4'd15, (rb == 4'd15) ? (vb - 16'd4) : (sp - 16'd2));
-                end else wr_reg(4'd15, sp - 16'd2);
-                pc <= tgt; state <= S_BOUND;
-            end
-
             // ---- PUSHM (from R14 down) / POPM (from R0 up; the reads are done twice: first only to find faults)
             S_PM: begin
                 if (op == OP_PUSHM) begin
                     if (ext[pm_i]) begin
                         pm_sp <= pm_sp - 16'd2;
                         mem_op(pm_sp - 16'd2, 1'b0, 1'b1, rf[pm_i], 2'd1, 1'b0, S_PM2);
-                    end else state <= S_PM2;
+                    end else pm_adv();
                 end else begin
                     if (ext[pm_i]) mem_op(pm_sp, 1'b0, 1'b0, 16'd0, 2'd0, 1'b0, S_PM2);
-                    else state <= S_PM2;
+                    else pm_adv();
                 end
             end
             S_PM2: begin
-                if (op == OP_POPM && ext[pm_i]) begin
+                if (op == OP_POPM) begin                                   // (only reached for a register in the list)
                     pm_sp <= pm_sp + 16'd2;
                     if (pm_pass) wr_reg(pm_i, m_rd);
                 end
-                if (op == OP_PUSHM) begin
-                    if (pm_i == 4'd0) begin wr_reg(4'd15, pm_sp); pc <= pcn; state <= S_BOUND; end
-                    else begin pm_i <= pm_i - 4'd1; state <= S_PM; end
-                end else begin
-                    if (pm_i == 4'd14) begin
-                        if (pm_pass) begin wr_reg(4'd15, pm_sp + (ext[14] ? 16'd2 : 16'd0)); pc <= pcn; state <= S_BOUND; end
-                        else begin pm_pass <= 1'b1; pm_sp <= sp; pm_i <= 4'd0; state <= S_PM; end
-                    end else begin pm_i <= pm_i + 4'd1; state <= S_PM; end
-                end
+                pm_adv();
             end
 
             // ---- exception entry

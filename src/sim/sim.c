@@ -10,6 +10,7 @@
  *   0.1.0  2026-10-04  YSD8001 16-stage RX/TX FIFOs (-fifo), level RX interrupt, TX serializer at 10*(BAUD+1).
  *   0.1.0  2026-10-20  -mem FILE: memory-cycle timing parameters (clocks of every bus cycle by region and kind, the non-memory clocks E by class): docs/MEMTIMING.md.
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
+ *   0.1.0  2026-10-22  -mem: e.memop (extra clocks for an instruction that reads a memory operand).
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -754,8 +755,8 @@ static struct {
     char name[80];
     int bus[4][3];
     int prefetch;                                       /* 1: a fetch overlaps the other clocks E of the instruction before it (an estimate of a prefetch queue) */
-    int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc;
-} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1 };
+    int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc, e_memop;
+} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1, 0 };
 static inline int mt_class(uint32_t pa)
 {
     if (pa < 0x80000) return MT_RAM;
@@ -787,7 +788,7 @@ static void mt_load(const char *path)
         { "e.alu", &mt.e_alu }, { "e.bcc_taken", &mt.e_bcc_t }, { "e.bcc_nottaken", &mt.e_bcc_n }, { "e.jmp_taken", &mt.e_jmp }, { "e.jmp_nottaken", &mt.e_jmp_n },
         { "e.call", &mt.e_call }, { "e.ret", &mt.e_ret }, { "e.mul", &mt.e_mul }, { "e.div", &mt.e_div }, { "e.pushm", &mt.e_push }, { "e.pushm_each", &mt.e_push_n }, { "e.popm", &mt.e_pop }, { "e.popm_each", &mt.e_pop_n },
         { "e.cmp", &mt.e_cmp }, { "e.lea", &mt.e_lea }, { "e.xchg", &mt.e_xchg }, { "e.scc", &mt.e_scc },
-        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.wait", &mt.e_wait }, { "prefetch", &mt.prefetch },
+        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.memop", &mt.e_memop }, { "e.wait", &mt.e_wait }, { "prefetch", &mt.prefetch },
     };
     FILE *f = fopen(path, "r");
     char line[256];
@@ -1030,6 +1031,7 @@ static uint16_t ea_read(ea_t *e, int size, int sgn)
         if (size == 1) return sgn ? (uint16_t)(int16_t)(int8_t)(e->val & 0xFF) : (e->val & 0xFF);
         return e->val;
     }
+    cycles += mt.e_memop;                                 /* (-mem: the clocks that the CPU needs to take a memory operand over) */
     if (size == 1) { uint8_t v = rd8(e->addr, 0); return sgn ? (uint16_t)(int16_t)(int8_t)v : v; }
     return rd16(e->addr, 0, 0);
 }

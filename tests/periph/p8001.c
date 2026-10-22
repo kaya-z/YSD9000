@@ -4,6 +4,7 @@
  * Date    : 2026-10-17
  * History :
  *   0.1.0  2026-10-17  Initial release.
+ *   0.1.0  2026-10-22  The TX FIFO is filled until TX_READY reads 0: "full" no longer depends on the speed of the CPU (the fixed 40 writes did).
  * ============================================================ */
 /* YSD8001 UART against ref/ysd8001_uart_design_v1_4_1.md (register map, reset state, FIFOs section 15, interrupt levels with the YSD8004).
  * Input from the testbench: 20 characters "ABCDEFGHIJKLMNOPQRST", the first one later than the start of this program. */
@@ -32,9 +33,10 @@ int main(void)
     CHECK(UART_STAT & 1);
     UART_STAT = 1;                                              /* a write to TX_READY (bit 0) is ignored */
     CHECK(UART_STAT & 1);
-    for (i = 0; i < 40; i++) UART_TX = (unsigned char)('a' + (i % 26));
-    CHECK(!(UART_STAT & 1));                                    /* full */
-    CHECK((UART_STAT & 0xFC) == 0);                             /* the reserved bits read 0 */
+    for (i = 0; i < 100 && ((v = UART_STAT) & 1); i++) UART_TX = (unsigned char)('a' + (i % 26));
+    CHECK(i >= 16 && i < 100);                                  /* about 16 writes fill it */
+    CHECK(!(v & 1));                                            /* full (the value that ended the loop) */
+    CHECK((v & 0xFC) == 0);                                     /* the reserved bits read 0 */
     IRQ_MASK = 0;                                               /* TX interrupt (TDRE, level) allowed: it follows TX_READY */
     /* ---- RX (4.2, 15.4.2): 20 characters arrive while the CPU is busy; the first 16 are kept, the rest is dropped */
     wait_clk(200000L);

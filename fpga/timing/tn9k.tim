@@ -1,10 +1,11 @@
 # ============================================================
 # YSD9000_poc  fpga/timing/tn9k.tim
-# Version : 0.2.0
+# Version : 0.3.0
 # Date    : 2026-10-21
 # History :
 #   0.1.0  2026-10-20  Initial release.
 #   0.2.0  2026-10-21  The faster bus handshake (ysd_soc.v 0.2.0): the acknowledge and the read data in the same clock; ROM / boot RAM read 6 -> 4, boot RAM write 4 -> 2, I/O 7/5 -> 6/4, RAM 8/5 -> 7/4.
+#   0.3.0  2026-10-21  The CPU FSM with merged states (ysd9000_cpu.v 0.2.0): E of an ALU instruction 5 -> 2, a taken short branch 1 -> 0, jmp 5 -> 2, call 6 -> 4, ret 6 -> 3, pushm / popm, ...; e.memop 1 (reading a memory operand takes one more state).
 # ============================================================
 # Memory-cycle parameters of the Tang Nano 9K build (CPU 4 MHz, PSRAM 72 MHz; `make fpga-bit`) for `ysd-sim -mem fpga/timing/tn9k.tim` (docs/MEMTIMING.md).
 # Measured on the RTL with the board's PSRAM path (fpga/sim, soc_ps; the micro benchmark tests/mem/mtime.s); the CPU is a multi-cycle FSM without prefetch.
@@ -26,25 +27,26 @@ ram.write   = 4
 ram.write8  = 4
 
 # The other clocks of an instruction, E (the ISA model: 1 for most, 3 for a taken branch, 9 for a multiply, 18 for a divide).
-e.alu            = 5
-e.bcc_taken      = 1
-e.bcc_nottaken   = 1
-e.jmp_taken      = 5
-e.jmp_nottaken   = 3
-e.call           = 6
-e.ret            = 6
-e.mul            = 6
-e.div            = 23
+e.alu            = 2
+e.bcc_taken      = 0
+e.bcc_nottaken   = 0
+e.jmp_taken      = 2
+e.jmp_nottaken   = 1
+e.call           = 4
+e.ret            = 3
+e.mul            = 4
+e.div            = 21
 e.update         = 1
-e.cmp            = 4
-e.lea            = 4
-e.scc            = 4
-e.xchg           = 6
+e.memop          = 1
+e.cmp            = 1
+e.lea            = 2
+e.scc            = 2
+e.xchg           = 4
 # PUSHM / POPM step through all 15 register slots (POPM twice); the register itself is one more bus cycle
-e.pushm          = 33
-e.pushm_each     = 1
-e.popm           = 65
-e.popm_each      = 2
+e.pushm          = 18
+e.pushm_each     = 2
+e.popm           = 31
+e.popm_each      = 4
 # not measured: the model's own values
 e.trap           = 20
 e.wait           = 1

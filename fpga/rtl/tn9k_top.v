@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/tn9k_top.v
-// Version : 0.1.0
-// Date    : 2026-10-12
+// Version : 0.1.1
+// Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-12  Initial release.
+//   0.1.1  2026-10-22  CPU_MERGE: the 4 MHz build merges the instruction fetch into the boundary state of the CPU, the 33.75 MHz build does not.
 //   0.1.0  2026-10-19  YSD8005 kanji: the PSRAM arbiter (CPU, HDMI decoder, HDMI glyph engine, kanji loader) and the SPI flash with the kanji image.
 // ============================================================
 // Sipeed Tang Nano 9K: the YSD9000_poc machine.  27 MHz crystal -> 72 MHz (PSRAM) and 4 MHz (CPU, SoC: the clock of the specification);
@@ -141,7 +142,7 @@ module tn9k_top (
     wire [4:0] dbg;
     wire       os_run;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ)) soc (
+                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),

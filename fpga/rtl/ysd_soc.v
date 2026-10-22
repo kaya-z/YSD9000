@@ -1,10 +1,11 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.2.0
-// Date    : 2026-10-21
+// Version : 0.2.1
+// Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
+//   0.2.1  2026-10-22  Parameter CPU_MERGE (passed to the CPU as FETCH_MERGE): 1 for the 4 MHz build, 0 for the 33.75 MHz build.
 //   0.1.0  2026-10-19  YSD8005 kanji: clk_ps / rst_ps, kanji_ok and two PSRAM word-read masters (x1, x2) of the HDMI screen.
 // ============================================================
 // The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
@@ -21,7 +22,8 @@ module ysd_soc #(
     parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
     parameter [7:0]  SD_FAST_DIV = 8'd2,
-    parameter [31:0] CLK_HZ      = 32'd33750000    // the clock of the SoC (time-outs of the SD controller)
+    parameter [31:0] CLK_HZ      = 32'd33750000,   // the clock of the SoC (time-outs of the SD controller)
+    parameter        CPU_MERGE   = 1'b1            // 1: the CPU starts the instruction fetch in its boundary state (the 4 MHz build); 0: the 33.75 MHz build
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -93,7 +95,7 @@ module ysd_soc #(
         end
     end
     always @(posedge clk) cyc <= rst_n_i ? cyc + 32'd1 : 32'd0;
-    ysd9000_cpu cpu (.clk(clk), .rst_n(rst_n_i), .bus_req(b_req), .bus_we(b_we), .bus_byte(b_byte), .bus_addr(b_addr),
+    ysd9000_cpu #(.FETCH_MERGE(CPU_MERGE)) cpu (.clk(clk), .rst_n(rst_n_i), .bus_req(b_req), .bus_we(b_we), .bus_byte(b_byte), .bus_addr(b_addr),
                      .bus_wdata(b_wdata), .bus_ack(b_ack), .bus_rdata(b_rdata), .bus_err(b_err), .irq0(t_irq), .irq1(i_irq1),
                      .irq0_ack(irq0_ack), .cyc(cyc), .halted(halted), .dfault(dfault), .dbg_pc(dbg_pc), .dbg_psw(), .dbg_boundary(dbg_boundary));
 
