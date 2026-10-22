@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8005_loader.v
-// Version : 0.1.0
-// Date    : 2026-10-19
+// Version : 0.1.1
+// Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-19  Initial release: the kanji part of the YSD8005 HDMI text display (docs/YSD8005.md).
+//   0.1.1  2026-10-22  pwz: the zero flag of the wake-up wait counter (a critical path at 72 MHz once the CPU got bigger).
 //   0.1.0  2026-10-19  Timing at 72 MHz: the magic comparison has its own state (L_CHK0) and the byte counter is split in two parts (L_WRC takes the carry).
 // ============================================================
 // Adapted from the HDMI text screen of the sbc09 / sim09 project (new-sbc09/fpga/tn9k/rtl/kanji_loader.v, SPDX-License-Identifier: MIT,
@@ -77,6 +78,7 @@ module ysd8005_loader (
     reg [31:0] cmd;
     reg [3:0]  pi;                                      // step of the flash wake-up sequence
     reg [13:0] pw;                                      // its waiting time
+    reg        pwz;                                     // pw == 0 (a flag of its own: the compare was the longest path at 72 MHz)
 
     // registers that follow the byte counter (it changes once per byte, which takes 40 clocks)
     always @(posedge clk) begin
@@ -98,13 +100,13 @@ module ysd8005_loader (
         L_PRE: case (pi)
             4'd0:  begin fl_cs <= 1'b0; stx <= 8'hff; sgo <= 1'b1; st <= L_PREW; end
             4'd1:  begin stx <= 8'hff; sgo <= 1'b1; st <= L_PREW; end
-            4'd2:  begin fl_cs <= 1'b1; pw <= 14'd4000; st <= L_PWT; end
+            4'd2:  begin fl_cs <= 1'b1; pw <= 14'd4000; pwz <= 1'b0; st <= L_PWT; end
             4'd3:  begin fl_cs <= 1'b0; stx <= 8'hab; sgo <= 1'b1; st <= L_PREW; end
-            4'd4:  begin fl_cs <= 1'b1; pw <= 14'd4000; st <= L_PWT; end
+            4'd4:  begin fl_cs <= 1'b1; pw <= 14'd4000; pwz <= 1'b0; st <= L_PWT; end
             4'd5:  begin fl_cs <= 1'b0; stx <= 8'h66; sgo <= 1'b1; st <= L_PREW; end
-            4'd6:  begin fl_cs <= 1'b1; pw <= 14'd200; st <= L_PWT; end
+            4'd6:  begin fl_cs <= 1'b1; pw <= 14'd200; pwz <= 1'b0; st <= L_PWT; end
             4'd7:  begin fl_cs <= 1'b0; stx <= 8'h99; sgo <= 1'b1; st <= L_PREW; end
-            4'd8:  begin fl_cs <= 1'b1; pw <= 14'd12000; st <= L_PWT; end
+            4'd8:  begin fl_cs <= 1'b1; pw <= 14'd12000; pwz <= 1'b0; st <= L_PWT; end
             default: begin
 `ifdef DEBUG_FLASH0
                 cmd <= {8'h03, 24'h000016};              // DEBUG=3: read the bitstream's own first bytes (offset 0x16 is 0xA5), to see if the flash can be read at all
@@ -115,7 +117,7 @@ module ysd8005_loader (
             end
         endcase
         L_PREW: if (sdone) begin pi <= pi + 1'b1; st <= L_PRE; end
-        L_PWT: if (pw == 14'd0) begin pi <= pi + 1'b1; st <= L_PRE; end else pw <= pw - 1'b1;
+        L_PWT: if (pwz) begin pi <= pi + 1'b1; st <= L_PRE; end else begin pw <= pw - 1'b1; pwz <= (pw == 14'd1); end
         L_CMD: begin                                    // 03h and the 24 bit address
             if (ci == 3'd4) st <= L_RD;
             else begin stx <= cmd[31:24]; cmd <= {cmd[23:0], 8'h00}; sgo <= 1'b1; ci <= ci + 1'b1; st <= L_CMDW; end
@@ -129,7 +131,7 @@ module ysd8005_loader (
             // the magic of the image: K J F 1
             if (bad) begin
                 if (tries == 4'd7) st <= L_END;         // give up: the kanji show as a box
-                else begin tries <= tries + 1'b1; fl_cs <= 1'b1; pw <= 14'd1000; pi <= 4'd15; st <= L_PWT; end   // try again from the start
+                else begin tries <= tries + 1'b1; fl_cs <= 1'b1; pw <= 14'd1000; pwz <= 1'b0; pi <= 4'd15; st <= L_PWT; end   // try again from the start
             end
             else begin wr_data <= srx; wr <= 1'b1; st <= L_WR; end
         end

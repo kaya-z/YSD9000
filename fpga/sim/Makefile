@@ -34,7 +34,7 @@ $(BUILD)/soc_ps/Vysd_soc: $(PS_SRC) tb_ps.cpp
 $(BUILD)/soc_ps0/Vysd_soc: $(PS_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
-	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -GCPU_PREFETCH=1\'b0 -Mdir $(BUILD)/soc_ps0 $(PS_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -GCPU_PREFETCH=1\'b0 -GRAM_SEQ=1\'b0 -Mdir $(BUILD)/soc_ps0 $(PS_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
 
 # the same SoC with the UART of the board (BAUD_RST 416 = 9600 baud at 4 MHz; tb_soc -b 417 -g 0): the receive tests at the real character rate
 soc_baud: $(BUILD)/soc_baud/Vysd_soc

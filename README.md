@@ -100,3 +100,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.7 | 2026-10-21 | CPU のバスの握手を速くした(`ysd_soc.v` 0.2.0): Dhrystone 483 → 625 D/s(×1.30、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の C) |
 | 0.4.8 | 2026-10-21 | CPU の FSM の状態を併合した(`ysd9000_cpu.v` 0.2.0): Dhrystone 625 → 821 D/s(×1.31、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の B) |
 | 0.4.9 | 2026-10-22 | CPU に 1 ワードの先読みを入れた(`ysd9000_cpu.v` 0.3.0): Dhrystone 821 → 955 D/s(×1.16、RTL の測定)。ISA の変更なし(`docs/PIPELINE.md` の A) |
+| 0.4.10 | 2026-10-23 | PSRAM の読み先(`psram_if.v` 0.2.0: RAM の応答を 1 段早く、次の 1 ワードを先に読む)。RAM から動くプログラム(MK09 など)が速くなる。ISA の変更なし |

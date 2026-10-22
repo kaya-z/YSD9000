@@ -4,6 +4,7 @@
 // Date    : 2026-10-22
 // History :
 //   0.1.0  2026-10-20  Initial release.
+//   0.1.0  2026-10-22  Parameter RAM_SEQ (psram_if SEQ).
 //   0.1.0  2026-10-22  Parameter CPU_PREFETCH (the CPU prefetch of one word; 0 gives the numbers that tn9k.tim describes exactly).
 // ============================================================
 // ysd_soc with the RAM path of the board: psram_if (CPU clock -> PSRAM clock), the arbiter (CPU, HDMI decoder, HDMI glyph engine) and a model of the PSRAM
@@ -19,7 +20,8 @@ module ysd_soc_ps #(
     parameter [7:0] SD_SLOW_DIV = 8'd4,
     parameter [7:0] SD_FAST_DIV = 8'd0,
     parameter [31:0] CLK_HZ = 32'd4000000,
-    parameter CPU_PREFETCH = 1'b1
+    parameter CPU_PREFETCH = 1'b1,
+    parameter RAM_SEQ = 1'b1
 ) (
     input  wire        clk,
     input  wire        clk_ps,
@@ -67,7 +69,7 @@ module ysd_soc_ps #(
     wire        ps_rd, ps_wr, ps_bw, ps_busy;
     wire [21:0] ps_addr;
     wire [15:0] ps_din, ps_dout;
-    psram_if ram (.clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+    psram_if #(.SEQ(RAM_SEQ)) ram (.clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                   .m0_ack(m0_ack), .m0_rdata(m0_rdata));
     ysd_psram_arb arb (
