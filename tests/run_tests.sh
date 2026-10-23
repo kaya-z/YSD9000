@@ -537,7 +537,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_full soc_baud soc_ps soc_ps0 >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
@@ -557,26 +557,26 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(rv p8005k -K fpga/data/kanji.bin -screen build/p8005k.rtl.scr -tmds build/p8005k.tmds); cmp -s build/p8005k.sim.scr build/p8005k.rtl.scr && ok "YSD8005 (RTL): the screen with kanji (decoder, wide characters) is the same as the simulator's" || bad "p8005k (RTL) screen" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005k.rtl.scr build/p8005k.tmds fpga/rtl/ysd8005_font.hex fpga/data/kanji.bin 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols show the kanji glyphs of the image (glyph engine, line buffer) in the right cells" || bad "hdmi_check kanji" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
-    out=$(timeout 600 build/fpga/soc/Vysd_soc -S build/disk.img -c 100000000 2>&1)
+    out=$(timeout 600 build/fpga/soc_nh/Vysd_soc -S build/disk.img -c 100000000 2>&1)
     echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"
     if [ -n "$FPGA_LONG" ]; then
         python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga_sim.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
-        out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
+        out=$(timeout 900 build/fpga/soc_nh/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
         echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
         # YSD8003A in the RTL (CMD24): MK09 writes files through its DISK server; the card model (-W) keeps them; a second boot reads them
         # (-P 2300: one character per 115200 baud character time; the receiver interrupt of MK09 keeps up with that, not with the 600 clocks of the plain testbench)
         B=build/fpga/mk09; mkdir -p $B; cp mk09/build/mk09.img $B/card.img
         printf 'echo hi >/w.txt\rcp /w.txt /w2.txt\rshutdown\r' > $B/in1.txt; printf 'ls /\rcat /w2.txt\rshutdown\r' > $B/in2.txt
-        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -W -P 2300 -i $B/in1.txt -R 150000000 -c 500000000 2>&1)
+        out=$(timeout 900 build/fpga/soc_nh/Vysd_soc -S $B/card.img -W -P 2300 -i $B/in1.txt -R 150000000 -c 500000000 2>&1)
         echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && ok "fpga: YSD8003A (RTL): MK09 writes files to the card (CMD24, data response, busy)" || bad "fpga: MK09 writes" "$out"
-        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 150000000 -c 500000000 2>&1)
+        out=$(timeout 900 build/fpga/soc_nh/Vysd_soc -S $B/card.img -P 2300 -i $B/in2.txt -R 150000000 -c 500000000 2>&1)
         echo "$out" | grep -q "W2.TXT" && echo "$out" | grep -q "^hi" && ok "fpga: YSD8003A (RTL): the files are on the card after a restart" || bad "fpga: MK09 read back" "$out"
         # MK09 at the real character rate (9600 baud at 4 MHz): 16 commands pasted at once.  The receiver interrupt must empty the FIFO
         # while the kernel works (page copies, program loads), and it must not enter the kernel for every character.
         python3 -c "print(('echo abcdefghijklmnopqrstuvwx\\r'*16)+'shutdown\\r',end='')" > $B/in16.txt
         cp mk09/build/mk09.img $B/card16.img
-        out=$(timeout 1500 build/fpga/soc_baud/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
+        out=$(timeout 1500 build/fpga/soc_baud_nh/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
         n=$(echo "$out" | tr -d "\r" | grep -c "abcdefghijklmnopqrstuvwx")
         [ "$n" -ge 32 ] && echo "$out" | grep -q "exit port" && ok "fpga: MK09 (RTL, 9600 baud): 16 commands pasted at once all run (the receive ring in the kernel)" || bad "fpga: MK09 paste at 9600 baud" "lines with the text: $n of 32 $(echo "$out" | tail -c 300)"
         # the memory test of the boot ROM of the board (fpga/boot/fboot.s, MEMTEST): 3 passes over the 512 KB RAM, 24 ">" and " OK 512K"; a RAM cell with a stuck bit is found (NG @address)
@@ -592,7 +592,7 @@ ok = row(1) == 'YSD9000_poc boot ROM 1.1.0' and row(2) == 'MEMORY CHECK >>>>>>>>
 ok = ok and all(at(2, c) == 2 for c in range(13, 37)) and all(at(2, c) == 7 for c in list(range(0, 13)) + list(range(37, 45)))
 sys.exit(0 if ok else 1)
 PY
-        out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
+        out=$(timeout 900 build/fpga/soc_nh/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
         echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
         # the board's PSRAM path in the RTL (fpga/sim soc_ps0: psram_if, arbiter, model of the PSRAM controller, PSRAM clock 18 x CPU clock; the CPU without its prefetch) gives the numbers that ysd-sim -mem is held to
         python3 fpga/scripts/hex2mem.py build/mem/mtime.hex build/mem/mtime.mem && python3 fpga/scripts/hex2mem.py build/mem/d100.hex build/mem/d100.mem
@@ -610,10 +610,10 @@ PY
         # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
         printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
         cp build/disk.img $B/yrtl.img
-        out=$(timeout 1500 build/fpga/soc/Vysd_soc -S $B/yrtl.img -W -P 40000 -i $B/yrtl_in.txt -R 60000000 -c 400000000 2>&1 | tr -d "\r")
+        out=$(timeout 1500 build/fpga/soc_nh/Vysd_soc -S $B/yrtl.img -W -P 40000 -i $B/yrtl_in.txt -R 60000000 -c 400000000 2>&1 | tr -d "\r")
         echo "$out" | grep -q "^hello from RTL" && echo "$out" | grep -q "writable YFS v2" && echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && python3 tests/yfs_check.py $B/yrtl.img --expect '/t/a.txt=hello from RTL\n' >$B/ycheck.txt 2>&1 && ok "fpga: YMK writes a file to the card through the RTL (mkdir, write, cat, df); the image is consistent" || bad "fpga: YMK writes (RTL)" "$out $(cat $B/ycheck.txt)"
         cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
-        out=$(timeout 900 build/fpga/soc/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
+        out=$(timeout 900 build/fpga/soc_nh/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
         echo "$out" | grep -q "error 14" && ! echo "$out" | grep -q "W.TXT" && ok "fpga: YSD8003A (RTL): a write the card rejects (CRC error response) ends in ERROR, nothing is created" || bad "fpga: MK09 rejected write" "$out"
     fi
 else

@@ -1,10 +1,11 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.3.0
-// Date    : 2026-10-23
+// Version : 0.3.1
+// Date    : 2026-10-24
 // History :
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
+//   0.3.1  2026-10-24  Parameter HDMI (0: the screen is not built: a faster model for the tests that do not look at it).
 //   0.3.0  2026-10-23  Posted RAM write (RAM_POST): the bus FSM acknowledges a write to the RAM in the next clock; the next RAM access waits until the PSRAM has taken it.
 //   0.2.2  2026-10-22  Parameter CPU_PREFETCH (the prefetch of one word in the CPU, option A of docs/PIPELINE.md).
 //   0.2.1  2026-10-22  Parameter CPU_MERGE (passed to the CPU as FETCH_MERGE): 1 for the 4 MHz build, 0 for the 33.75 MHz build.
@@ -27,6 +28,7 @@ module ysd_soc #(
     parameter [31:0] CLK_HZ      = 32'd33750000,   // the clock of the SoC (time-outs of the SD controller)
     parameter        CPU_MERGE   = 1'b1,           // 1: the CPU starts the instruction fetch in its boundary state (the 4 MHz build); 0: the 33.75 MHz build
     parameter        CPU_PREFETCH = 1'b1,          // 1: the CPU prefetches one word (needs CPU_MERGE)
+    parameter        HDMI        = 1'b1,           // 0: no HDMI screen (it is not instantiated; its outputs are 0): a faster Verilator model for the tests that do not look at the screen (fpga/sim, soc_nh)
     parameter        RAM_POST    = 1'b1            // 1: a write to the RAM is acknowledged when the bus FSM has taken it over (it goes on to the PSRAM behind the CPU)
 ) (
     input  wire        clk,
@@ -173,11 +175,23 @@ module ysd_soc #(
     ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
-    ysd8005 #(.FONT_FILE(FONT_FILE), .CHARSET(CHARSET)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
-        .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
-        .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .clk_ps(clk_ps), .rst_ps(rst_ps), .kanji_ok(kanji_ok),
-        .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
-        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
+    generate if (HDMI) begin : gh
+        ysd8005 #(.FONT_FILE(FONT_FILE), .CHARSET(CHARSET)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
+            .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
+            .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .clk_ps(clk_ps), .rst_ps(rst_ps), .kanji_ok(kanji_ok),
+            .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+            .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
+    end else begin : gn                                 // no screen: it is seen as absent (no hold, no PSRAM reads, registers read 0)
+        assign h_rd = 8'h00;
+        assign hdmi_hold = 1'b0;
+        assign x1_req = 1'b0;
+        assign x1_addr = 22'd0;
+        assign x2_req = 1'b0;
+        assign x2_addr = 22'd0;
+        assign tmds_b = 10'd0;
+        assign tmds_g = 10'd0;
+        assign tmds_r = 10'd0;
+    end endgenerate
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
     always @* begin

@@ -237,13 +237,15 @@ int main(int argc, char **argv)
             }
             if (g) fclose(g);
         }
+#ifndef NOHDMI                                  // (the models without the screen, soc_nh: no dump)
         FILE *f = fopen(screen_file, "w");
         if (f) {
-            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%04X", (unsigned)(r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFFFF)); fputc('\n', f); }
-            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)((r->ysd_soc__DOT__hdmi__DOT__vram_a[row * 80 + c] >> 16) & 0xFF)); fputc('\n', f); }
-            fprintf(f, "cursor %d %d\n", (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__row, (int)r->ysd_soc__DOT__hdmi__DOT__term__DOT__col);
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%04X", (unsigned)(r->ysd_soc__DOT__gh__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFFFF)); fputc('\n', f); }
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)((r->ysd_soc__DOT__gh__DOT__hdmi__DOT__vram_a[row * 80 + c] >> 16) & 0xFF)); fputc('\n', f); }
+            fprintf(f, "cursor %d %d\n", (int)r->ysd_soc__DOT__gh__DOT__hdmi__DOT__term__DOT__row, (int)r->ysd_soc__DOT__gh__DOT__hdmi__DOT__term__DOT__col);
             fclose(f);
         }
+#endif
     }
     fflush(stdout);
     if (!quiet) fprintf(stderr, "tb_soc: %llu clocks%s%s, exit code %u, %llu block writes, os_run %d, sd_fail %d, sd_ok %d\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code, (unsigned long long)sd.writes, (int)t->os_run, (int)((t->dbg_state >> 4) & 1), (int)((t->dbg_state >> 3) & 1));

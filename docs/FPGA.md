@@ -86,6 +86,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ## 検証
 - **命令トレースの一致**: `fpga/sim/cmp_trace.sh` が C シミュレータ(`ysd-sim -t`)と RTL(Verilator)で同じプログラムを走らせ、命令ごとに PC、R0-R15、NZVC を比べる。`isa_test`(ISA 全体の自己検査。タイマ割込みまで 674 命令)、C のテスト 11 本(`t_ctrl` 39,553 命令、`t_str` 53,116 命令、`t_long` 15,176 命令ほか)が**完全一致**。一致しなくなるのは、UART の送信待ちループやタイマ割込みの到着点がサイクルモデルの違いで変わる場所だけ。
 - **SoC 全体**: Verilator で、SD カードのモデル(SPI)と UART の線を使って YMK を SD から、FUZIX を UART から起動してシェルまで動かした(`fpga/sim/tb_soc.cpp`)。`make test` に入っている。
+- **画面なしのモデル**: `ysd_soc.v` のパラメータ `HDMI`(既定 1)を 0 にすると、HDMI の画面(`ysd8005`)を作らない(`hold` なし、レジスタは 0、PSRAM の読みなし)。Verilator のビルド `soc_nh` と `soc_baud_nh`(`fpga/sim/Makefile`)がそれで、画面を調べない試験(OS の起動、UART ブート、MK09 の貼り付けと書込み、メモリ検査の NG など)に使う。20M クロックが 16.1 秒 → 7.5 秒(約 2.2 倍)。画面の試験(`p8005`、メモリ検査の画面)は今までのビルド。FPGA の合成は `HDMI=1` のままで変わらない。
 - **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は下の「SD カードへの書込みの実機試験」で確認した。
 
 ## 制限
@@ -202,3 +203,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.5 | 2026-10-23 | `psram_if.v` 0.2.0: RAM の応答を 1 段のフリップフロップで返し、読んだ次の 1 ワードも先に読む(`docs/PIPELINE.md` の「実施: PSRAM の読み先」)。漢字ローダの待ちカウンタに零フラグ(`ysd8005_loader.v` 0.1.1)。論理 89%、CLS 95% |
 | 0.2.6 | 2026-10-23 | RAM の書込みの先渡し(`ysd_soc.v` 0.3.0、`RAM_POST`)。Fmax を更新 |
 | 0.2.7 | 2026-10-24 | `TSTZ`(ISA 0.3.0)の後の資源と Fmax(論理 90%、CLS 96%。33.75 MHz 版の CPU 側の余裕は 0.04%) |
+| 0.2.8 | 2026-10-24 | `ysd_soc.v` のパラメータ `HDMI`(0: 画面を作らない)。Verilator のモデル `soc_nh` `soc_baud_nh`(約 2.2 倍速い)。FPGA の合成は変わらない |
