@@ -23,7 +23,7 @@
 #define TID_FS      3       /* file system server                        */
 #define TID_PM      4       /* process manager / init                    */
 #define TID_USER0   5       /* first id for tasks created by PM          */
-#define NTASK       8       /* number of task slots (incl. idle)         */
+#define NTASK       10      /* number of task slots (incl. idle)         */
 
 #define TID_ANY     0xFF    /* receive: from anybody (and notifications) */
 #define TID_HW      0xFE    /* message source of a notification          */
@@ -108,6 +108,8 @@ u8  mk_hook(u16 bits);                      /* get NFY_TICK etc. every tick   */
 typedef struct tcreate {
     u16 entry, lo, hi, top, arg;
     u8  prio;                               /* 0 = most urgent .. 6 */
+    u8  fr[16];                             /* YSD9000: the frame of each page (4 KB) of [lo, hi), chosen by PM's memory manager (servers/mm.c);
+                                               the kernel checks that they are free pool frames and maps them */
 } tcreate_t;
 u8  mk_tcreate(tcreate_t *p, u8 *tid);
 u8  mk_tstart(u8 tid);

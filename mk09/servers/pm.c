@@ -5,11 +5,15 @@
  * Starts programs (MX files from the file system) and waits for them: the shell asks for
  * PM_SPAWN and gets the answer when the program has exited.  PM also
  *   - starts the shell when the system comes up and again when it has gone,
- *   - takes the shell out of memory when a big program needs its space (the shell sits at
- *     the top of the transient area, like the command processor of CP/M) and loads it again
- *     when that program is done,
- *   - closes the files of exited programs (FS_CLOSEALL) and stops the foreground program on ^C,
- *   - tells the time (PM_TIME) and powers the machine off (PM_SHUTDOWN).
+ *   - asks the memory manager (mm.c) for the frames of a program (every task has its own address space; the kernel checks the
+ *     frames and maps them), takes the shell out of memory when a program needs its frames and loads it again when the
+ *     programs are done,
+ *   - tells the console (TTY) which program owns the keyboard: the foreground program, or the shell; the other programs get
+ *     E_BUSY when they read, and ^C stops the foreground program only,
+ *   - closes the files of exited programs (FS_CLOSEALL), gives the frames back,
+ *   - starts programs in the background (PM_SPAWNBG, the shell's `prog &`), kills a program (PM_KILL), reports the memory
+ *     (PM_MEMINFO) and powers the machine off (PM_SHUTDOWN) or resets it (PM_REBOOT).
+ * Several programs can run at the same time (MK09 1.1 of sim09).  The time is asked from FS (FS_TIME).
  *
  * The program file starts with a 16 byte header (lib/crt0app.s).  It is loaded at its load
  * address, followed by the bss, the stack and the start-up block (mklib.h) with the arguments.
@@ -21,6 +25,8 @@
 #include "mklib.h"
 #include "mkstr.h"
 #include "memmap.h"
+#include "version.h"
+#include "mm.h"
 
 #define HDRSIZE     16
 #define IOBUF       256
@@ -29,6 +35,9 @@
 static u8 iobuf[IOBUF];
 static u8 sb[ARGMAX];                   /* start-up block of the program being started */
 static u8 waiter[NTASK];                /* task to answer when the program exits */
+static u8 regf[NTASK][16];              /* the frames of a program (frame i is for page first + i) */
+static u8 regn[NTASK];                  /* how many (0 = nothing to give back) */
+static u8 owner;                        /* the task that TTY lets read the console */
 static u8 shell_tid;                    /* the shell (0 = not running) */
 static u8 fg;                           /* foreground program (0 = none) */
 static u8 nproc;                        /* programs running (not counting the shell) */
@@ -72,6 +81,19 @@ static void reply(u8 tid, u8 st, u16 a)
 
 static void collect(void);
 
+/* tell TTY who may read the console: the foreground program, or else the shell */
+static void set_owner(void)
+{
+    msg_t m;
+    u8 o = fg ? fg : shell_tid;
+    if (o == owner) return;
+    owner = o;
+    m.op = TTY_IOCTL;
+    m.a = TTYC_SETFG;
+    m.b = o;
+    mk_call(TID_TTY, &m);
+}
+
 /* ------------------------------------------------------------------ */
 /* start a program; the arguments are in sb[]; 'who' answers when it exits (0: nobody) */
 static u8 start_program(u8 who, u8 is_shell, u8 *tidp)
@@ -80,7 +102,7 @@ static u8 start_program(u8 who, u8 is_shell, u8 *tidp)
     tcreate_t tc;
     u16 size, end, n, off, load;
     u16 bss, stk;
-    u8 st, h, tid = 0, created = 0;
+    u8 st, h, tid = 0, created = 0, p0, nfr, i, tmpf[16];
 
     st = fs_call(FS_OPEN, FO_READ, (u16)(sb + SB_ARGS), (u16)strlen((char *)sb + SB_ARGS) + 1, GR_READ, &m);
     if (st) return st;
@@ -98,13 +120,19 @@ static u8 start_program(u8 who, u8 is_shell, u8 *tidp)
     end = load + size + bss + stk + ARGMAX;
     if (end < load || load < TPA_BASE || end > TPA_END || size < HDRSIZE) { st = E_NOMEM; goto out; }
 
-    if (shell_tid && load < SH_END && end > SH_BASE) {          /* it needs the shell's place */
-        if (who != shell_tid) { st = E_NOMEM; goto out; }
-        mk_tkill(shell_tid, 0);
+    p0 = (u8)(load >> 12);
+    nfr = (u8)(((u16)(end - 1) >> 12) - p0 + 1);
+    memset(tc.fr, 0, sizeof(tc.fr));
+    if (nfr > 15 - p0) { st = E_NOMEM; goto out; }
+    if (mm_alloc(nfr, tmpf)) {                                  /* the frames of the program: not enough */
+        if (is_shell || !shell_tid || who != shell_tid) { st = E_NOMEM; goto out; }
+        mk_tkill(shell_tid, 0);                                 /* the shell steps aside; it comes back when the programs are done */
         collect();
         respawn = 1;
         who = 0;
+        if (mm_alloc(nfr, tmpf)) { st = E_NOMEM; goto out; }
     }
+    for (i = 0; i < nfr; i++) tc.fr[p0 + i] = tmpf[i];
     tc.entry = be16(iobuf + 6);
     tc.lo = load;
     tc.hi = end;
@@ -112,8 +140,10 @@ static u8 start_program(u8 who, u8 is_shell, u8 *tidp)
     tc.arg = end - ARGMAX;
     tc.prio = PRIO_USER;
     st = mk_tcreate(&tc, &tid);
-    if (st) goto out;
+    if (st) { mm_free(tmpf, nfr); goto out; }
     created = 1;
+    memcpy(regf[tid], tmpf, nfr);
+    regn[tid] = nfr;
     off = 0;
     while (n) {
         st = mk_tload(tid, load + off, iobuf, n);
@@ -133,12 +163,16 @@ static u8 start_program(u8 who, u8 is_shell, u8 *tidp)
 out:
     fs_call(FS_CLOSE, h, 0, 0, 0, &m);
     if (st) {
-        if (created) mk_tkill(tid, 255);
+        if (created) {
+            mk_tkill(tid, 255);
+            mm_free(regf[tid], regn[tid]);
+            regn[tid] = 0;
+        }
         return st;
     }
     waiter[tid] = who;
     if (is_shell) shell_tid = tid;
-    else { nproc++; fg = tid; }
+    else nproc++;
     *tidp = tid;
     return E_OK;
 }
@@ -172,6 +206,7 @@ static void start_shell(void)
         mk_sleep(250);
     } else {
         respawn = 0;
+        set_owner();
     }
 }
 
@@ -182,6 +217,7 @@ static void collect(void)
     u8 t, c, w;
     while (!mk_treap(&t, &c)) {
         fs_call(FS_CLOSEALL, t, 0, 0, 0, &m);
+        if (regn[t]) { mm_free(regf[t], regn[t]); regn[t] = 0; }
         w = waiter[t];
         waiter[t] = 0;
         if (t == shell_tid) {
@@ -192,6 +228,7 @@ static void collect(void)
             if (w) reply(w, E_OK, c);
         }
     }
+    set_owner();
 }
 
 static void reap(void)
@@ -200,7 +237,8 @@ static void reap(void)
     if (!shell_tid && !nproc) start_shell();
 }
 
-static void do_spawn(msg_t *m)
+/* PM_SPAWN (the answer comes when the program has exited) and PM_SPAWNBG (the answer, the task id, comes at once) */
+static void do_spawn(msg_t *m, u8 bg)
 {
     u8 tid, st, i;
     u16 n = m->c;
@@ -216,16 +254,46 @@ static void do_spawn(msg_t *m)
     for (i = SB_ARGS; i < SB_ARGS + n; i++)                     /* count the arguments */
         if (sb[i] == 0 && sb[i + 1] != 0) sb[SB_ARGC]++;
     sb[SB_ARGC]++;
-    st = start_program(m->src, 0, &tid);
-    if (st) reply(m->src, st, 0);
+    st = start_program(bg ? 0 : m->src, 0, &tid);
+    if (st) { reply(m->src, st, 0); return; }
+    if (bg) {
+        reply(m->src, E_OK, tid);
+    } else {
+        fg = tid;
+        set_owner();
+    }
+}
+
+static void do_kill(msg_t *m)
+{
+    u8 t = (u8)m->a, st = E_NOTASK;
+    if (m->a < NTASK && t >= TID_USER0 && regn[t]) {
+        st = E_PERM;
+        if (t != shell_tid) { mk_tkill(t, 143); st = E_OK; }
+    }
+    reply(m->src, st, 0);
+}
+
+static void do_meminfo(msg_t *m)
+{
+    u8 total, freep, big;
+    msg_t r;
+    mm_info(&total, &freep, &big);
+    r.op = E_OK;
+    r.a = total;
+    r.b = freep;
+    r.c = big;
+    r.d = nproc;
+    mk_reply(m->src, &r);
 }
 
 int main(void)
 {
     msg_t m;
-    u16 d, t;
+    u16 d;
 
-    say("MK09: kernel  TTY DISK FS PM started\r\n");
+    mm_init();
+    say("MK09 " MK09_VERSION "\r\nMK09: kernel  TTY DISK FS PM started\r\n");
     d = fs_call(FS_SYNC, 0, 0, 0, 0, &m);             /* the first FS call mounts the volume */
     say(d ? "MK09: no volume (FAT16) on the card\r\n" : "MK09: disk    SD card ready\r\nMK09: fs      FAT16 mounted\r\n");
     say("MK09: loading /BIN/SH.MX\r\n");
@@ -239,14 +307,16 @@ int main(void)
         }
         switch (m.op) {
         case PM_SPAWN:
-            do_spawn(&m);
+            do_spawn(&m, 0);
             break;
-        case PM_TIME:
-            bsp_now_fat(&d, &t);
-            m.op = E_OK;
-            m.a = d;
-            m.b = t;
-            mk_reply(m.src, &m);
+        case PM_SPAWNBG:
+            do_spawn(&m, 1);
+            break;
+        case PM_KILL:
+            do_kill(&m);
+            break;
+        case PM_MEMINFO:
+            do_meminfo(&m);
             break;
         case PM_SHUTDOWN:
             fs_call(FS_SYNC, 0, 0, 0, 0, &m);

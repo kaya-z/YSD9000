@@ -16,6 +16,7 @@ u16   strlen(const char *s);
 char *strcpy(char *d, const char *s);
 char *strcat(char *d, const char *s);
 int   strcmp(const char *a, const char *b);
+char *strncpy(char *d, const char *s, u16 n);
 int   strncmp(const char *a, const char *b, u16 n);
 char *strchr(const char *s, int c);
 char *strrchr(const char *s, int c);

@@ -162,6 +162,59 @@ check('alive' in s.cmd('echo alive'), 'a wild stack pointer stops that program o
 o = s.cmd('ps')
 check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the faulty program\'s task is gone (7 tasks: idle, 4 servers, the shell and ps)', o)
 
+# ---- several programs at the same time (MK09 1.1: & kill mem, the memory manager, the console owner)
+# (while a program spins the simulator keeps the blank of a prompt back until the next input, and the program's own text comes at any time:
+#  a command is done when the console has been quiet for a moment; the answer is all that came)
+def bcmd(line, quiet=1.5, timeout=90):
+    s.send(line + '\r')
+    end = time.time() + timeout
+    last = time.time()
+    n = len(s.buf)
+    while time.time() < end and time.time() - last < quiet:
+        if s._read(0.2):
+            last = time.time()
+    out = s.buf[s.mark:]
+    s.mark = len(s.buf)
+    return out
+
+
+def bg_start(cmdline):
+    """start a background program; returns its task id"""
+    o = bcmd(cmdline)
+    m_ = re.search(r'\[(\d+)\]', o)
+    return m_.group(1) if m_ else None
+
+
+MEMRE = r'(\d+) frames of 4 KB: (\d+) free \((\d+) KB\); (\d+) programs'
+o = s.cmd('mem')
+m0 = re.search(MEMRE, o)
+check(m0 is not None and m0.group(4) == '1', 'mem: the frames of the pool and the programs that run (only mem itself)', o)
+tids = [bg_start('spin &') for i in range(3)]
+check(None not in tids and len(set(tids)) == 3, '& starts programs in the background and prints their task ids', str(tids))
+check('hello' in bcmd('echo hello'), 'a foreground program runs and exits while others run in the background')
+o = bcmd('ps')
+check(all(re.search(r'\n\s*%s\s+\w+' % t, o) for t in tids if t), 'ps lists the programs that run together', o)
+m1 = re.search(MEMRE, bcmd('mem'))
+check(m1 is not None and m0 is not None and int(m1.group(4)) >= 4 and int(m1.group(2)) < int(m0.group(2)), 'mem: programs running and fewer free frames while they run', str(m1))
+check('kill: 99: ' in bcmd('kill 99'), 'kill of a task that is not a program is refused')
+for t in tids:
+    bcmd('kill ' + str(t))
+m2 = re.search(MEMRE, bcmd('mem'))
+check(m2 is not None and m2.group(4) == '1' and m0 is not None and m2.group(2) == m0.group(2), 'kill gives the frames back (all free again)', str(m2))
+bg1 = bg_start('spin &')
+s.send('spin\r')
+check(s.expect('spinning', 20) is not None, 'a second spin runs in the foreground next to the background one')
+time.sleep(0.3)
+o = bcmd('\x03', 2.0)
+check('^C' in o, '^C stops the foreground program only (the shell is back)', o)
+o = bcmd('ps')
+check(re.search(r'\n\s*%s\s+\w+' % bg1, o) is not None and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, '^C left the background program running (idle, 4 servers, the shell, the background spin and ps)', o)
+bcmd('cat &')
+check('typed' in bcmd('echo typed') and 'cat:' not in bcmd('echo x'), 'a background program cannot read the console (the shell keeps the keyboard)')
+bcmd('kill ' + str(bg1))
+o = bcmd('ps')
+check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the background program is gone after kill (7 tasks again)', o)
+
 # ---- ^C stops the foreground program
 s.send('spin\r')
 check(s.expect('spinning', 20) is not None, 'spin starts')

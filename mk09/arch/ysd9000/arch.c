@@ -100,17 +100,18 @@ void arch_xcopy(u8 dtid, u16 daddr, u8 stid, u16 saddr, u16 n)
 }
 
 /* ---- address spaces ------------------------------------------------------------------------------------------ */
-u8 arch_space_new(u8 tid, u16 lo, u16 hi)
+u8 arch_space_new(u8 tid, u16 lo, u16 hi, const u8 *fr)
 {
     u8 p0 = (u8)(lo >> 12), p1 = (u8)((u16)(hi - 1) >> 12), p, q;
     if (p1 > 14) return 1;
     for (p = p0; p <= p1; p++) {
-        u8 fr = pool_alloc();
-        if (!fr) {
+        u8 f = fr[p];
+        if (f < POOL_BASE || f >= POOL_BASE + POOL_N || pool[f - POOL_BASE]) {      /* not a pool frame, or in use */
             for (q = p0; q < p; q++) { pool[space[tid][q] - POOL_BASE] = 0; space[tid][q] = 0; owned[tid][q] = 0; }
             return 1;
         }
-        space[tid][p] = fr;
+        pool[f - POOL_BASE] = 1;
+        space[tid][p] = f;
         owned[tid][p] = 1;
     }
     io_ok[tid] = 0;

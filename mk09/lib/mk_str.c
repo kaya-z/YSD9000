@@ -26,6 +26,14 @@ int memcmp(const void *a, const void *b, u16 n)
     return 0;
 }
 
+char *strncpy(char *d, const char *s, u16 n)
+{
+    char *r = d;
+    while (n && (*d = *s)) { d++; s++; n--; }
+    while (n--) *d++ = 0;                    /* (padded with NULs like the C library) */
+    return r;
+}
+
 int strncmp(const char *a, const char *b, u16 n)
 {
     while (n && *a && *a == *b) { a++; b++; n--; }

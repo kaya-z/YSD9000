@@ -21,7 +21,7 @@ INCS    := -Iinclude -Iarch/ysd9000 -Ibsp/ysd9000 -I$(B)
 CFLAGS  := $(OPT) -Dmain=mk_main $(INCS)
 ASFLAGS := -I $(B) -I include
 
-vpath %.c kernel arch/ysd9000 bsp/ysd9000 servers lib apps
+vpath %.c kernel arch/ysd9000 bsp/ysd9000 servers lib apps apps/jwp
 vpath %.s arch/ysd9000 lib
 
 -include $(B)/memmap.gen.mk
@@ -63,7 +63,7 @@ KERNEL_OBJS := $(B)/entry.o $(B)/arch.o $(B)/kernel.o $(B)/bsp.o
 TTY_OBJS    := $(B)/crt0.o $(B)/tty.o
 DISK_OBJS   := $(B)/crt0.o $(B)/disk.o
 FS_OBJS     := $(B)/crt0.o $(B)/fs.o $(B)/fs_core.o $(B)/rtc.o
-PM_OBJS     := $(B)/crt0.o $(B)/pm.o $(B)/rtc.o
+PM_OBJS     := $(B)/crt0.o $(B)/pm.o $(B)/mm.o
 MINSTACK_tty = 180
 MINSTACK_disk = 130
 MINSTACK_fs = 320
@@ -87,8 +87,13 @@ $(B)/boot.img: $(foreach m,$(SYSMODS),$(B)/$(m).bin) $(B)/memmap.gen.mk tools/mk
 	$(PYTHON) tools/mkimage.py -o $@ --map $(B)/memmap.gen.mk $(foreach m,$(SYSMODS),$(B)/$(m).bin)
 
 # ---- programs (MX executables): apps/NAME.c -> build/NAME.mx ----
-APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry more grep life
+APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry more grep life kill mem jwp
 STACK_sh  := 640
+STACK_jwp := 1200
+
+# jwp: the character set of the console and of the dictionary (utf8, euc or sjis) and the size of the text buffer (a program has up to 56 KB)
+CHARSET   ?= utf8
+JWP_BUF   ?= 25000
 APPSTACK   = $(or $(STACK_$(1)),512)
 define APP
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
@@ -98,13 +103,27 @@ $(B)/$(1).mx: $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 endef
 $(foreach a,$(APPS),$(eval $(call APP,$(a))))
 
+$(B)/msgs_$(CHARSET).h: apps/jwp/genmsgs.py | $(B)
+	$(PYTHON) apps/jwp/genmsgs.py $(CHARSET) > $@
+$(B)/msgs.h: $(B)/msgs_$(CHARSET).h
+	cp $< $@
+$(B)/jwp.o: jwp.c skk.c $(B)/msgs.h $(HDRS) Makefile
+	$(YCC) -c $(CFLAGS) -DBUFSZ=$(JWP_BUF) -Iapps/jwp $< -o $@
+
 # ---- the file tree of the disk ----
+# SKK dictionary for jwp (tools/mkskkdic.py, from the Debian package skkdic: SKK-JISYO.L, GPL v2 or later); SKK_KB limits its size (0 = everything, about 4.5MB)
+SKKJISYO ?= /usr/share/skk/SKK-JISYO.L
+SKK_KB   ?= 0
+HAVE_SKK := $(wildcard $(SKKJISYO))
+$(B)/skk_$(CHARSET).dic: tools/mkskkdic.py $(SKKJISYO)
+	$(PYTHON) tools/mkskkdic.py -e $(CHARSET) -b $(SKK_KB) -o $@ $(SKKJISYO)
 TREE := $(B)/tree
-$(B)/tree.stamp: $(foreach a,$(APPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/*) Makefile
-	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc
+$(B)/tree.stamp: $(foreach a,$(APPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/*) $(if $(HAVE_SKK),$(B)/skk_$(CHARSET).dic) Makefile
+	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc $(TREE)/skk
 	for a in $(APPS); do cp $(B)/$$a.mx $(TREE)/bin/$$a.mx; done
 	for d in etc doc; do if [ -d disk/$$d ] && [ -n "$$(ls disk/$$d)" ]; then cp disk/$$d/* $(TREE)/$$d/; fi; done
-	printf '# /ETC/RC.SH - run by the shell when the system starts\nstty utf8\n' > $(TREE)/etc/rc.sh
+	printf '# /ETC/RC.SH - run by the shell when the system starts\nstty $(CHARSET)\n' > $(TREE)/etc/rc.sh
+	if [ -n "$(HAVE_SKK)" ]; then cp $(B)/skk_$(CHARSET).dic $(TREE)/skk/skk.dic; fi
 	touch $@
 
 DISK_MB ?= 16

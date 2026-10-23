@@ -52,6 +52,9 @@ int  tty_flush(void);
 
 /* processes */
 int  spawn(const char *block, u16 len, u16 in_h, u16 out_h);  /* "prog\0arg\0...\0\0"; returns the exit code */
+int  spawn_bg(const char *block, u16 len, u16 in_h, u16 out_h);  /* the same, but returns the task id at once */
+int  kill(u8 tid);                                            /* stop a program started by PM (not the shell) */
+int  meminfo(u16 *total, u16 *freep, u16 *largest, u16 *procs);  /* frames of 4 KB (the pool for programs); programs running */
 int  gettime(u16 *date, u16 *time);                           /* FAT format */
 void shutdown(void);
 void reboot(void);                  /* reset the system (YSD8F00 RESET): it boots again from the card */

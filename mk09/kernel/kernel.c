@@ -253,7 +253,7 @@ static u8 task_create(tcreate_t *p, u16 *tid)
     for (i = TID_USER0; i < NTASK; i++)
         if (tasks[i].state == TS_FREE) { n = &tasks[i]; break; }
     if (!n) return E_NOSLOT;
-    if (arch_space_new(i, p->lo, p->hi)) return E_NOMEM;       /* a new address space: frames for the region */
+    if (arch_space_new(i, p->lo, p->hi, p->fr)) return E_NOMEM;   /* a new address space: the frames that PM's memory manager chose */
     n->state = TS_NEW;
     n->prio = p->prio;
     n->peer = 0;
@@ -284,19 +284,25 @@ static void boot_task(u8 tid, u16 entry, u16 lo, u16 hi, u8 prio, u8 priv, u8 io
 /* ------------------------------------------------------------------ */
 /* scheduler                                                           */
 /* ------------------------------------------------------------------ */
+static u8 rrlast[8];            /* the task that ran last, for each priority (round robin) */
+
+/* the best priority among the READY tasks; among the tasks of that priority round robin from the one that ran last at this
+ * priority (a server that wakes at every tick must not restart the rotation); the current task stays while its slice lasts
+ * and nothing more urgent waits (as in MK09 1.1 of sim09) */
 static u8 pick(void)
 {
-    u8 best = NTASK, bp = 255, i;
-    task_t *t;
+    u8 bp = 255, i, n;
     task_t *c = &tasks[cur];
 
-    /* round robin: the tasks after the current one first, then the ones before it and it */
-    for (i = cur + 1, t = c + 1; i < NTASK; i++, t++)
-        if (t->state == TS_READY && t->prio < bp) { best = i; bp = t->prio; }
-    for (i = 0, t = tasks; i <= cur; i++, t++)
-        if (t->state == TS_READY && t->prio < bp) { best = i; bp = t->prio; }
+    for (i = 0; i < NTASK; i++)
+        if (tasks[i].state == TS_READY && tasks[i].prio < bp) bp = tasks[i].prio;
     if (c->state == TS_READY && slice && c->prio <= bp) return cur;
-    return best;
+    n = rrlast[bp & 7];
+    for (i = 0; i < NTASK; i++) {
+        if (++n >= NTASK) n = 0;
+        if (tasks[n].state == TS_READY && tasks[n].prio == bp) { rrlast[bp & 7] = n; return n; }
+    }
+    return cur;
 }
 
 u16 k_schedule(void)

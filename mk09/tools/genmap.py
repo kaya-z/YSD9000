@@ -39,6 +39,8 @@ res.append(('IMG_FRAMES', f))
 for k in ('POOL_BASE', 'POOL_N', 'XBLK_BASE'):
     res.append((k, v[k]))
 res.append(('XBLK_COUNT', v['XBLK_N'] * 8))
+# the pool frames that the kernel takes when it starts the servers (their bss and stacks) and the idle task: the memory manager of PM starts with these in use
+res.append(('POOL_BOOT', sum(v[m + '_REGN'] - v[m + '_IMGN'] for m in ('TTY', 'DISK', 'FS', 'PM')) + 1))
 if v['POOL_BASE'] + v['POOL_N'] > v['XBLK_BASE'] or v['XBLK_BASE'] + v['XBLK_N'] > 0x80:
     sys.exit('genmap: the frame pool and the block store overlap or leave the RAM')
 

@@ -50,7 +50,7 @@ void arch_to_user(u8 tid, u16 uaddr, const void *ksrc, u16 n);
 void arch_xcopy(u8 dtid, u16 daddr, u8 stid, u16 saddr, u16 n);
 
 /* address spaces */
-u8   arch_space_new(u8 tid, u16 lo, u16 hi);    /* frames for the pages of [lo, hi); 0 = ok */
+u8   arch_space_new(u8 tid, u16 lo, u16 hi, const u8 *fr);    /* map the frames fr[page] (chosen by PM) for the pages of [lo, hi); 0 = ok */
 void arch_space_free(u8 tid);
 void arch_space_boot(u8 tid, u8 io);            /* a system server: its pages are in the boot image */
 void arch_space_idle(void);                     /* the idle task */
