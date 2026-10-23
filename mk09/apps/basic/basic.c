@@ -138,7 +138,7 @@ static char *newtmp(void)
     return tmp[tmpi];
 }
 
-static void setn(f32 f) { vt = 0; vf = f; vs = 0; }
+#define setn(f) do { vf = (f); vt = 0; vs = 0; } while (0)           /* (a macro: the argument is evaluated once) */
 
 static void sets(char *s) { vt = 1; vf = 0; vs = s; }
 
@@ -163,11 +163,8 @@ static int nameidx(void)                   /* reads a name at tp: returns the in
     return (int)((u16)c1 * 37 + c2);
 }
 
-static f32 vnum(void)                      /* the result as a number */
-{
-    if (vt) { fail("Type mismatch"); return 0; }
-    return vf;
-}
+static f32 vnum_bad(void) { fail("Type mismatch"); return 0; }
+#define vnum() (vt ? vnum_bad() : vf)                  /* the result as a number */
 
 static f32 getnum(void)
 {
@@ -453,38 +450,64 @@ static void power(void)
     }
 }
 
+/* A function that calls others and keeps values across the calls is entered with a PUSHM of up to 7 registers and left with a POPM: about 100 clocks.
+ * The levels of the expression below are therefore split: a small front part that does the usual case without keeping anything across a call,
+ * and the _rest / _slow part (with the loops and the locals) that is entered only when there is an operator. */
+static void unary_slow(void);
+/* (the _rest functions are called through a pointer: ysd-cc would put a function that has one call site into its caller, with its PUSHM) */
+static void term_rest(void);
+static void (*term_rest_p)(void);
+static void sum_rest(void);
+static void (*sum_rest_p)(void);
+static void compare_rest(void);
+static void (*compare_rest_p)(void);
+static void expr_rest(void);
+static void (*expr_rest_p)(void);
+static void stmt_kw(void);
+static void (*stmt_kw_p)(void);
+
+/* byte offset in numv[] of the one letter variable A..Z (letter * 37 * 4: nameidx() leaves room for the names of two characters) */
+static const u16 voff[26] = {
+    0, 148, 296, 444, 592, 740, 888, 1036, 1184, 1332, 1480, 1628, 1776, 1924, 2072, 2220, 2368, 2516, 2664, 2812, 2960, 3108, 3256, 3404, 3552, 3700 };
+
 static void unary(void)
 {
+    const char *p = tp;                             /* (the pointer is kept in a register here; tp is written once) */
     char c;
-    skipsp();
-    c = *tp;
-    if (c == '-') { tp++; unary(); setn(f_neg(vnum())); return; }
-    if (c == '+') { tp++; unary(); return; }
+    while (*p == ' ') p++;
+    c = *p;
     if (!errmsg) {
         if (isalpha_(c)) {                          /* fast path: a plain one letter variable (not before $ ( ^) */
-            char c2 = tp[1];
+            char c2 = p[1];
             if (!isalnum_(c2) && c2 != '$') {
-                const char *q = tp + 1;
+                const char *q = p + 1;
                 while (*q == ' ') q++;
-                if (*q != '(' && *q != '^') { vt = 0; vf = numv[(u8)(c - 'A') * 37]; vs = 0; tp++; return; }
+                if (*q != '(' && *q != '^') { vf = *(f32 *)((u8 *)numv + voff[(u8)(c - 'A')]); vt = 0; vs = 0; tp = (char *)(p + 1); return; }
             }
         } else if ((c >= '0' && c <= '9') || c == '.') {   /* a number that was read before, not before ^ */
-            litent_t *le = &lit[((u16)tp >> 1) & (NLIT - 1)];
-            if (INPOOL(tp) && le->p == tp && le->gen == litgen) {
+            litent_t *le = &lit[((u16)p >> 1) & (NLIT - 1)];
+            if (INPOOL(p) && le->p == p && le->gen == litgen) {
                 const char *q = le->end;
                 while (*q == ' ') q++;
-                if (*q != '^') { tp = le->end; vt = 0; vf = le->v; vs = 0; return; }
+                if (*q != '^') { tp = le->end; vf = le->v; vt = 0; vs = 0; return; }
             }
         }
     }
+    unary_slow();
+}
+
+static void unary_slow(void)
+{
+    skipsp();
+    if (*tp == '-') { tp++; unary(); setn(f_neg(vnum())); return; }
+    if (*tp == '+') { tp++; unary(); return; }
     power();
 }
 
-static void term(void)
+static void term_rest(void)
 {
     f32 a;
     char op;
-    unary();
     for (;;) {
         skipsp();
         op = *tp;
@@ -497,12 +520,19 @@ static void term(void)
     }
 }
 
-static void sum(void)
+static void term(void)
+{
+    unary();
+    skipsp();
+    if (errmsg || (*tp != '*' && *tp != '/')) return;
+    term_rest_p();
+}
+
+static void sum_rest(void)
 {
     f32 a;
     char *as;
     char op;
-    term();
     for (;;) {
         skipsp();
         op = *tp;
@@ -532,14 +562,28 @@ static void sum(void)
     }
 }
 
+static void sum(void)
+{
+    term();
+    skipsp();
+    if (errmsg || (*tp != '+' && *tp != '-')) return;
+    sum_rest_p();
+}
+
 static void compare(void)
+{
+    sum();
+    skipsp();
+    if (errmsg || (*tp != '=' && *tp != '<' && *tp != '>')) return;
+    compare_rest_p();
+}
+
+static void compare_rest(void)
 {
     u8 at, op = 0;
     f32 af;
     char *as;
     int c, r;
-    sum();
-    skipsp();
     for (;;) {
         char ch = *tp;
         if (ch == '=') { op |= 2; tp++; }
@@ -580,9 +624,21 @@ static void andv(void)
 
 static void expr(void)
 {
-    s32 a;
-    andv();
+    notv();                                    /* the usual expression has no AND and no OR */
     skipsp();
+    if (errmsg || (*tp != 'A' && *tp != 'O')) return;
+    expr_rest_p();
+}
+
+static void expr_rest(void)
+{
+    s32 a;
+    while (!errmsg && *tp == 'A' && kw("AND")) {
+        a = f_to_long(vnum());
+        notv();
+        setn(f_from_long(a & f_to_long(vnum())));
+        skipsp();
+    }
     while (!errmsg && *tp == 'O' && kw("OR")) {
         a = f_to_long(vnum());
         andv();
@@ -720,7 +776,8 @@ static void st_input(void)
 static void st_let(void)
 {
     const char *start = tp;
-    int ix = nameidx();
+    int ix;
+    if (!isalnum_(tp[1])) { ix = (int)((u8)(*tp - 'A') * 37); tp++; } else ix = nameidx();          /* (a one letter name: no call) */
     f32 *dst = &numv[ix];
     char *sdst = 0;
     skipsp();
@@ -803,7 +860,7 @@ static void st_next(void)
         f32 v;
         int c;
         skipsp();
-        if (isalpha_(*tp)) ix = nameidx();
+        if (isalpha_(*tp)) { if (!isalnum_(tp[1])) { ix = (int)((u8)(*tp - 'A') * 37); tp++; } else ix = nameidx(); }
         if (!nfor) { fail("NEXT without FOR"); return; }
         if (ix >= 0) {
             while (nfor && fors[nfor - 1].vi != (u16)ix) nfor--;
@@ -1059,8 +1116,14 @@ static void st_run(void)
 
 static void stmt(void)
 {
-    char name[STRL];
     skipsp();
+    if (isalpha_(*tp) && (tp[1] == ' ' || tp[1] == '=' || tp[1] == '(' || tp[1] == '$')) { st_let(); return; }      /* A = ... : not a keyword */
+    stmt_kw_p();
+}
+
+static void stmt_kw(void)
+{
+    char name[STRL];
     switch (*tp) {
     case '\'': skiprest(); return;
     case '?': tp++; st_print(); return;
@@ -1178,6 +1241,7 @@ static void direct(char *line)
 int main(int argc, char **argv)
 {
     char line[LINEMAX];
+    term_rest_p = term_rest; sum_rest_p = sum_rest; compare_rest_p = compare_rest; expr_rest_p = expr_rest; stmt_kw_p = stmt_kw;     /* (see unary_slow) */
     pend = pool;
     clear_vars();
     if (argc > 1) {
