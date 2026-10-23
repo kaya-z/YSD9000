@@ -229,6 +229,37 @@ _start: mov   sp, #0xC000
         mov   r0, #0x1234
         swab  r0
         EXPECT r0, 0x3412
+        ; TSTZ: Z = a byte of the register is zero; the register and N C V stay
+        mov   r0, #0x1200
+        sec
+        clv
+        tstz  r0
+        GETF
+        EXPECT r0, 0x1200
+        EXPECTF (PSW_Z | PSW_C | PSW_V), (PSW_Z | PSW_C)
+        mov   r0, #0x0034
+        clc
+        tstz  r0
+        GETF
+        EXPECTF PSW_Z, PSW_Z
+        mov   r0, #0x1234
+        sec
+        tstz  r0
+        GETF
+        EXPECTF (PSW_Z | PSW_C), PSW_C
+        mov   r0, #0
+        tstz  r0
+        GETF
+        EXPECTF PSW_Z, PSW_Z
+        mov   r0, #0x8001
+        sec
+        clv
+        tstz  r0
+        GETF
+        EXPECTF (PSW_Z | PSW_C | PSW_V), PSW_C
+        mov   r0, #0x1234
+        swab  r0
+        EXPECT r0, 0x3412
         mov   r0, #0x80
         sxt   r0
         EXPECT r0, 0xFF80

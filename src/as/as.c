@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-24  tstz.
  * ============================================================ */
 /* ysd-as : YSD9000_poc assembler.
  *
@@ -480,7 +481,7 @@ static const mn_t mntab[] = {
     {"div", K_MULDIV, 0, MD_DIV}, {"divu", K_MULDIV, 0, MD_DIVU}, {"mod", K_MULDIV, 0, MD_MOD}, {"modu", K_MULDIV, 0, MD_MODU},
     {"not", K_UNARY, 0, U_NOT}, {"neg", K_UNARY, 0, U_NEG}, {"sxt", K_UNARY, 0, U_SXT}, {"zxt", K_UNARY, 0, U_ZXT},
     {"swab", K_UNARY, 0, U_SWAB}, {"rol", K_UNARY, 0, U_ROL}, {"ror", K_UNARY, 0, U_ROR}, {"rcl", K_UNARY, 0, U_RCL},
-    {"rcr", K_UNARY, 0, U_RCR}, {"inc", K_UNARY, 0, U_INC}, {"dec", K_UNARY, 0, U_DEC},
+    {"rcr", K_UNARY, 0, U_RCR}, {"inc", K_UNARY, 0, U_INC}, {"dec", K_UNARY, 0, U_DEC}, {"tstz", K_UNARY, 0, U_TSTZ},
     {"jmp", K_JMP, OP_JMP, 0}, {"call", K_JMP, OP_CALL, 0},
     {"jmpr", K_JMP, OP_JMP, 1}, {"callr", K_JMP, OP_CALL, 1},
     {"lea", K_LEA, 0, 0}, {"xchg", K_XCHG, 0, 0},

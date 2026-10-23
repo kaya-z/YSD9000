@@ -10,6 +10,7 @@
  *   0.1.0  2026-10-04  YSD8001 16-stage RX/TX FIFOs (-fifo), level RX interrupt, TX serializer at 10*(BAUD+1).
  *   0.1.0  2026-10-20  -mem FILE: memory-cycle timing parameters (clocks of every bus cycle by region and kind, the non-memory clocks E by class): docs/MEMTIMING.md.
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
+ *   0.1.0  2026-10-24  TSTZ (UNARY 11; its E is e.cmp: it writes no register).
  *   0.1.0  2026-10-22  -mem: e.memop (extra clocks for an instruction that reads a memory operand).
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
@@ -1199,6 +1200,7 @@ static void step(void)
         case U_RCR: t = v & 1; v = (v >> 1) | ((psw & PSW_C) ? 0x8000 : 0); psw = (psw & ~PSW_C) | (t ? PSW_C : 0); setnz(v); break;
         case U_INC: v = addc(v, 1, 0); break;
         case U_DEC: v = subc(v, 1, 1); break;
+        case U_TSTZ: psw = (psw & ~PSW_Z) | ((!(v & 0xFF) || !(v >> 8)) ? PSW_Z : 0); E = mt.e_cmp; break;     /* Z = a byte of the register is zero; nothing else changes */
         default: illegal();
         }
         r[a] = v;

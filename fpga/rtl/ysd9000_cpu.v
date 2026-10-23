@@ -1,12 +1,13 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd9000_cpu.v
-// Version : 0.3.0
-// Date    : 2026-10-22
+// Version : 0.3.1
+// Date    : 2026-10-24
 // History :
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Merged states (docs/PIPELINE.md, option B): the operands are read in S_DECODE / S_DECODE2 (no S_OPS) and a register / immediate ALU instruction goes straight to S_ALU;
 //                      the instruction fetch is started in S_BOUND (no S_MEM0); S_MEM1 does the work of S_ST1 (S_OPRD, S_JMP1, S_RET1 and S_CALL2 stay: merging them costs LUTs and the timing of the PSRAM data path for a few % of the speed); PUSHM / POPM skip a register not in the list in one clock.
 //                      The architectural behaviour is unchanged (the instruction trace is the same); an instruction takes 3 clocks less for the usual ALU case.
+//   0.3.1  2026-10-24  TSTZ (UNARY B=11, docs/ISA.md 0.3.0): Z = a byte of rd is zero.
 //   0.3.0  2026-10-22  Prefetch of one word (docs/PIPELINE.md, option A; parameter PREFETCH): after an ALU instruction with register / immediate operands, after one with a memory operand and after a store the
 //                      bus is idle for the last clocks of the instruction, and the next sequential word is read into pf_w; S_BOUND takes it (or the word that arrives in that clock) instead of fetching.
 //                      A prefetch that would fault, or that falls in the I/O page, is dropped (the real fetch faults); any bus access of the instruction flow waits for a prefetch under way and clears the word.
@@ -269,13 +270,13 @@ module ysd9000_cpu #(
 
     // ---- ALU (operands are registered in opa / opb) ----------------------------------------------------------------
     reg  [15:0] a_in, b_in, res;
-    reg         ci, upd_c, upd_v, upd_nz, wb, fc_new, use_add, illegal_op;
+    reg         ci, upd_c, upd_v, upd_nz, upd_zb, wb, fc_new, use_add, illegal_op;
     reg  [16:0] sum;
     reg  [16:0] shv;
     reg  [4:0]  cnt;
     always @* begin
         a_in = opa; b_in = opb; ci = 1'b0; use_add = 1'b0;
-        upd_c = 1'b0; upd_v = 1'b0; upd_nz = 1'b1; wb = 1'b1; fc_new = 1'b0; illegal_op = 1'b0;
+        upd_c = 1'b0; upd_v = 1'b0; upd_nz = 1'b1; upd_zb = 1'b0; wb = 1'b1; fc_new = 1'b0; illegal_op = 1'b0;
         res = 16'h0000; shv = 17'd0; cnt = opb[4:0];
         case (op)
             OP_MOV: begin res = opb; upd_nz = 1'b0; end
@@ -320,6 +321,7 @@ module ysd9000_cpu #(
                     4'd8: begin res = {f_c, opa[15:1]}; upd_c = 1'b1; fc_new = opa[0]; end
                     4'd9: begin a_in = opa; b_in = 16'h0001; ci = 1'b0; use_add = 1'b1; upd_c = 1'b1; upd_v = 1'b1; end
                     4'd10: begin a_in = opa; b_in = 16'hFFFE; ci = 1'b1; use_add = 1'b1; upd_c = 1'b1; upd_v = 1'b1; end
+                    4'd11: begin res = opa; wb = 1'b0; upd_nz = 1'b0; upd_zb = 1'b1; end      // TSTZ: Z = a byte of rd is zero
                     default: illegal_op = 1'b1;
                 endcase
             end
@@ -638,6 +640,7 @@ module ysd9000_cpu #(
                     if (upd_c) f_c <= fc_new;
                     if (upd_v) f_v <= fl_v_new;
                     if (upd_nz) begin f_n <= res[15]; f_z <= (res == 16'd0); end
+                    if (upd_zb) f_z <= (opa[7:0] == 8'd0) || (opa[15:8] == 8'd0);
                     pc <= pcn; state <= S_BOUND;
                 end
             end

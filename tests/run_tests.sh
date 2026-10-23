@@ -298,7 +298,7 @@ PY
 out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn9k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
 echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
 out=$(bin/ysd-sim -B 59 build/mem/d100.hex 2>&1 | grep "^Measured")
-echo "$out" | grep -q "^Measured: 267416 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 267416 clocks)" || bad "memory timing: ISA model" "$out"
+echo "$out" | grep -q "^Measured: 252316 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 252316 clocks; 267416 before TSTZ)" || bad "memory timing: ISA model" "$out"
 printf 'rom.read = 3\nbogus.key = 1\n' > build/mem/bad.tim
 bin/ysd-sim -q -mem build/mem/bad.tim build/mem/mtime.hex >build/mem/bad.out 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "unknown parameter 'bogus.key'" build/mem/bad.out && ok "ysd-sim -mem: an unknown parameter is refused" || bad "memory timing: bad file" "rc=$rc $(cat build/mem/bad.out)"

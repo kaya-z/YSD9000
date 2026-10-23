@@ -79,5 +79,6 @@ l1:     beq   l1
         mapw  r1, r2
         ldu   r1, [r2]
         stu   r1, [r2]
+        tstz  r1
 l2:     .word 0x1234, l1
         .byte 1, 2, 3

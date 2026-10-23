@@ -127,14 +127,14 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | **合成の合計(配置配線の前)** | 6320 | 620 | 6940 | 2610 | 26 | 32 | 1 |
 
 配置配線の後(`ysd9000_tn9k.rpt.txt`、Resource Usage Summary):
-* Logic: 7672/8640(89%)
+* Logic: 7775/8640(90%)
 * LUT / ALU / ROM16: 7480(6729 LUT, 751 ALU, 0 ROM16)
 * SSRAM(RAM16): 32
 * レジスタ(FF): 2688/6480
-* CLS(スライス): 4081/4320(95%)
+* CLS(スライス): 4120/4320(96%)
 * BSRAM: 26/26(100%)
 * DSP: 0.5/10
-* Fmax(4 MHz 版): CPU 側 28.5 MHz(制約 4 MHz)、PSRAM 側 74.1 MHz(制約 72 MHz)、画素クロック 46.1 MHz(制約 25.2 MHz)。33.75 MHz 版(論理 88%、CLS 93%): CPU 側 33.8 MHz(制約 33.75 MHz。余裕は 0.2% しかない)、PSRAM 側 75.7 MHz(制約 67.5 MHz)、画素クロック 43.9 MHz。配置は `place_option 1`(`fpga/scripts/build.sh`。既定の 0 では 4 MHz 版の PSRAM 側が 68 MHz で制約を割った)。CPU の状態の併合と 1 ワードの先読み(`docs/PIPELINE.md` の A・B、CPU 0.3.0)で、論理が 7213 → 7683 LUT、4 MHz 版の CPU 側の Fmax が 35.1 MHz から下がった(33.75 MHz 版は命令の取り出しの併合と先読みを外してある)。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
+* Fmax(4 MHz 版): CPU 側 23.5 MHz(制約 4 MHz)、PSRAM 側 72.4 MHz(制約 72 MHz。余裕は 0.5%)、画素クロック 49.9 MHz(制約 25.2 MHz)。33.75 MHz 版(論理 87%、CLS 93%): CPU 側 33.76 MHz(制約 33.75 MHz。余裕は 0.04% しかない)、PSRAM 側 68.2 MHz(制約 67.5 MHz)、画素クロック 43.7 MHz。配置は `place_option 1`(`fpga/scripts/build.sh`。既定の 0 では 4 MHz 版の PSRAM 側が 68 MHz で制約を割った)。CPU の状態の併合と 1 ワードの先読み(`docs/PIPELINE.md` の A・B、CPU 0.3.0)で、論理が 7213 → 7683 LUT、4 MHz 版の CPU 側の Fmax が 35.1 MHz から下がった(33.75 MHz 版は命令の取り出しの併合と先読みを外してある)。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
 * BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
 ### メモリ検査(ブート ROM 1.1.0)
@@ -201,3 +201,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.4 | 2026-10-22 | CPU に 1 ワードの先読み(`docs/PIPELINE.md` の A)。論理 89%、CLS 95%、配置を `place_option 1` に。UART 画像の待ちのループ回数を 8(4 MHz 版)、50(33.75 MHz 版)に |
 | 0.2.5 | 2026-10-23 | `psram_if.v` 0.2.0: RAM の応答を 1 段のフリップフロップで返し、読んだ次の 1 ワードも先に読む(`docs/PIPELINE.md` の「実施: PSRAM の読み先」)。漢字ローダの待ちカウンタに零フラグ(`ysd8005_loader.v` 0.1.1)。論理 89%、CLS 95% |
 | 0.2.6 | 2026-10-23 | RAM の書込みの先渡し(`ysd_soc.v` 0.3.0、`RAM_POST`)。Fmax を更新 |
+| 0.2.7 | 2026-10-24 | `TSTZ`(ISA 0.3.0)の後の資源と Fmax(論理 90%、CLS 96%。33.75 MHz 版の CPU 側の余裕は 0.04%) |

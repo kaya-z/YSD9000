@@ -67,14 +67,14 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 
 (40 項目すべてで、RTL との差は 2 クロック以内。テスト `tests/run_tests.sh` の「memory-cycle timing」)
 
-**Dhrystone(100 回)**: 先読みなしの RTL(`soc_ps0`)487,213 クロック(821 Dhrystones/s)、`-mem tn9k.tim` で 487,213 クロック(**完全に一致**)、ISA モデル 267,416 クロック(1,496 Dhrystones/s)。(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
+**Dhrystone(100 回)**: 先読みなしの RTL(`soc_ps0`)463,913 クロック(862 Dhrystones/s)、`-mem tn9k.tim` で 463,913 クロック(**完全に一致**)、ISA モデル 252,316 クロック(1,585 Dhrystones/s)。(`TSTZ` を入れる前は 487,213 / 267,416 クロック。`TSTZ` は比較命令と同じに数える: `e.cmp`)(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
 
 ### 先読みのある CPU(ボードの CPU。`soc_ps`)
 CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワードを先に読む(`docs/PIPELINE.md` の「実施: A」)。`tn9k.tim` では書き表せない(取り出しが隠れる量が命令ごとに違う)ので、値は RTL の測定を固定してある(`tests/mem/mtime_rtl_pf.expected` `dhry100_rtl_pf.expected`)。シミュレータの見積りは `fpga/timing/study/prefetch.tim`(`prefetch = 1`)。
 
 | | RTL(先読みあり) | 先読みなし | `study/prefetch.tim` の見積り |
 |---|--:|--:|--:|
-| Dhrystone(100 回) | 418,698 クロック(955 D/s) | 487,213 | 402,374(RTL より 4% 少ない) |
+| Dhrystone(100 回) | 398,298 クロック(1,004 D/s) | 463,913 | 381,974(RTL より 4% 少ない) |
 | `add r1,r2`(ROM から) | 4 | 6 | |
 | `mov r1,[abs]`(ROM のデータ) | 13 | 15 | |
 | `st r1,[abs]` | 12 | 12 | |
@@ -82,7 +82,7 @@ CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワ�
 `psram_if` 0.2.0(`SEQ=1`。ボードの 4 MHz 版)は、RAM の応答を 1 段早くし、読んだ次の 1 ワードを先に読む(`docs/PIPELINE.md` の「実施: PSRAM の読み先」)。RAM のコードの `add` 7.4 → 5.2 クロック、RAM のデータの読出し 16 → 15、RAM のコードの `mov r1,[RAM]` 22.4 → 18.2。値は `tests/mem/mtime_rtl_pf.expected` に固定してある(先読みあり、`soc_ps`)。
 
 ## 3. わかったこと
-- **実装の CPU は、ISA 文書の見積りサイクル表の約 1.6 倍遅い**(Dhrystone で 1,496 → 約 955 Dhrystones/s、0.54 DMIPS、0.14 DMIPS/MHz。先読みの前は約 1.8 倍、状態を併合する前は約 2.4 倍、バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みが 1 ワードだけで、取り出しのあとに復号・実行・書戻しを進める。`add r1,r2` が 3 クロックでなく 4〜6 クロック。
+- **実装の CPU は、ISA 文書の見積りサイクル表の約 1.6 倍遅い**(Dhrystone で 1,585 → 約 1,004 Dhrystones/s、0.57 DMIPS、0.14 DMIPS/MHz。先読みの前は約 1.8 倍、状態を併合する前は約 2.4 倍、バスの握手を速くする前は約 3 倍)。ISA の表は「命令の取り出しと実行が重なる、1 バスサイクル 2 クロック」の計算だが、RTL は先読みが 1 ワードだけで、取り出しのあとに復号・実行・書戻しを進める。`add r1,r2` が 3 クロックでなく 4〜6 クロック。
 - 命令ごとの E は 2(ALU の命令)まで縮んだ。残りの時間は取り出し(ROM 4、RAM 7 クロック/バスサイクル、2 ワードの命令は 2 回)で、実行場所による差は、RAM から実行すると 1 命令 +3 クロック。
 - 1 ワードの先読み(`docs/PIPELINE.md` の案 A)で 821 → 955 Dhrystones/s(×1.16)。次は、取り出しの幅を広げる(PSRAM から 2 ワード以上まとめて読む)、本格的なパイプライン。
 
@@ -102,3 +102,4 @@ CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワ�
 | 0.4.0 | 2026-10-21 | CPU の状態を併合した RTL(`ysd9000_cpu.v` 0.2.0)に合わせて `tn9k.tim` を 0.3.0 に(E: ALU 5 → 2 ほか)。表と Dhrystone(821 D/s)を更新。`e.memop`(メモリのオペランドを読む命令の追加の E)を追加(シミュレータ) |
 | 0.5.0 | 2026-10-22 | 先読みのある CPU(RTL 0.3.0)。`tn9k.tim` は先読みなしの RTL(`soc_ps0`)の値、先読みあり(`soc_ps`)は値を固定して `study/prefetch.tim` の見積りと 5% 以内を確認 |
 | 0.6.0 | 2026-10-23 | `psram_if` の読み先(`SEQ`)。`soc_ps0` はそれも外す。`mtime_rtl_pf.expected` を更新 |
+| 0.7.0 | 2026-10-24 | `TSTZ`(ISA 0.3.0)で `strcpy` `strcmp` が軽くなった: Dhrystone(RTL)先読みなし 487,213 → 463,913、先読みあり 418,698 → 398,298 クロック。ISA モデル 267,416 → 252,316 |

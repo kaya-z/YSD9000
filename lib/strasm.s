@@ -1,10 +1,11 @@
 ; ============================================================
 ; YSD9000_poc  lib/strasm.s
 ; Version : 0.1.0
-; Date    : 2026-10-20
+; Date    : 2026-10-23
 ; History :
 ;   0.1.0  2026-10-20  Initial release: strcpy and strcmp by hand (docs/PERFORMANCE.md).
 ;   0.2.0  2026-10-20  memcpy, memset, strlen, strcat.
+;   0.3.0  2026-10-23  strcpy, strcmp, strlen look for the zero byte with TSTZ (one instruction for both bytes of a word; ISA 0.3.0).
 ; ============================================================
 ; strcpy, strcmp, memcpy, memset, strlen and strcat in assembler (C ABI: arguments on the stack, result in r0; r0-r7 are free).
 ; Both pointers on an even address: one word at a time (the zero byte is looked for in the low and in the high byte of the word; a word access never
@@ -27,22 +28,18 @@ _strcpy:
         or    r5,r3
         and   r5,#1
         bne   7f                        ; an odd address: bytes
-        mov   r6,#0x00FF
-        mov   r7,#0xFF00
 1:      mov   r5,[r2]+
-        tst   r5,r6
-        beq   3f                        ; the low byte is the terminator
-        tst   r5,r7
-        beq   4f                        ; the high byte is
+        tstz  r5
+        beq   3f                        ; a byte of this word is the terminator
         st    r5,[r3]+
         mov   r5,[r2]+
-        tst   r5,r6
+        tstz  r5
         beq   3f
-        tst   r5,r7
-        beq   4f
         st    r5,[r3]+
         bra   1b
-3:      stb   r5,[r3]                   ; (r5 low byte = 0)
+3:      tst   r5,#0x00FF
+        bne   4f                        ; the low byte is not zero: the high byte is the terminator
+        stb   r5,[r3]                   ; the low byte is the terminator
         mov   r0,r4
         ret
 4:      st    r5,[r3]                   ; the last character and the terminator
@@ -68,20 +65,15 @@ _strcmp:
         and   r4,#1
         bne   7f
         mov   r6,#0x00FF
-        mov   r7,#0xFF00
 1:      mov   r4,[r3]+                  ; a word of a, compared with the word of b
         cmp   r4,[r2]+
         bne   5f
-        tst   r4,r6                     ; equal words: a zero byte ends both strings
-        beq   6f
-        tst   r4,r7
+        tstz  r4                        ; equal words: a zero byte ends both strings
         beq   6f
         mov   r4,[r3]+
         cmp   r4,[r2]+
         bne   5f
-        tst   r4,r6
-        beq   6f
-        tst   r4,r7
+        tstz  r4
         bne   1b
 6:      clr   r0
         ret
@@ -224,18 +216,14 @@ _strlen:
         bne   2f
         clr   r0
         ret
-2:      mov   r6,#0x00FF
-        mov   r7,#0xFF00
-1:      mov   r4,[r2]+
-        tst   r4,r6
-        beq   3f
-        tst   r4,r7
-        beq   4f
+2:      mov   r4,[r2]+
+        tstz  r4
+        beq   8f
         mov   r4,[r2]+
-        tst   r4,r6
+        tstz  r4
+        bne   2b
+8:      tst   r4,#0x00FF
         beq   3f
-        tst   r4,r7
-        bne   1b
 4:      sub   r2,#1                     ; the high byte is the terminator
         sub   r2,r1
         mov   r0,r2

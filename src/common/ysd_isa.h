@@ -4,6 +4,7 @@
  * Date    : 2026-10-03
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.1.0  2026-10-24  UNARY 11 = TSTZ (docs/ISA.md 0.3.0).
  * ============================================================ */
 /* YSD9000_poc ISA definitions — shared by assembler, simulator, disassembler.
  * Authoritative description: docs/ISA.md */
@@ -45,7 +46,7 @@ enum { CTL_NOP = 0, CTL_HALT, CTL_RET, CTL_RETI, CTL_EI, CTL_DI, CTL_BRK, CTL_WA
 /* MULDIV X */
 enum { MD_MUL = 0, MD_MULH, MD_MULHU, MD_DIV, MD_DIVU, MD_MOD, MD_MODU };
 /* UNARY B */
-enum { U_NOT = 0, U_NEG, U_SXT, U_ZXT, U_SWAB, U_ROL, U_ROR, U_RCL, U_RCR, U_INC, U_DEC };
+enum { U_NOT = 0, U_NEG, U_SXT, U_ZXT, U_SWAB, U_ROL, U_ROR, U_RCL, U_RCR, U_INC, U_DEC, U_TSTZ };
 
 /* condition codes */
 enum { CC_AL = 0, CC_EQ, CC_NE, CC_CS, CC_CC, CC_MI, CC_PL, CC_VS, CC_VC,
@@ -101,8 +102,8 @@ static const char *const ysd_alu_names[16] = {
     "shl", "shr", "sar", "muldiv", "unary" };
 static const char *const ysd_md_names[8] = { "mul", "mulh", "mulhu", "div", "divu", "mod", "modu", "md7" };
 static const char *const ysd_un_names[16] = {
-    "not", "neg", "sxt", "zxt", "swab", "rol", "ror", "rcl", "rcr", "inc", "dec",
-    "un11", "un12", "un13", "un14", "un15" };
+    "not", "neg", "sxt", "zxt", "swab", "rol", "ror", "rcl", "rcr", "inc", "dec", "tstz",
+    "un12", "un13", "un14", "un15" };
 static const char *const ysd_ctl_names[16] = {
     "nop", "halt", "ret", "reti", "ei", "di", "brk", "wait", "clc", "sec", "clv",
     "ctl11", "ctl12", "ctl13", "ctl14", "ctl15" };

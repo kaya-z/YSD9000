@@ -1,4 +1,4 @@
-section 0 .text      size=189   align=2 X
+section 0 .text      size=191   align=2 X
   0000: 0808       mov r0,r1
   0002: 092E       mov r2,#5
   0004: 0946       mov r2,#-8
@@ -51,7 +51,7 @@ section 0 .text      size=189   align=2 X
   0082: B0FB 0004  lea r1,[sp+4]
   0086: E3FF       beq 0x0086
   0088: E1FE       bra 0x0086
-  008A: E615       bcs 0x00B6
+  008A: E616       bcs 0x00B8
   008C: C110       setne r2
   008E: C1A0       setcc r3
   0090: B890       xchg r1,r2
@@ -71,7 +71,8 @@ section 0 .text      size=189   align=2 X
   00B0: 0094       mapw r1,r2
   00B2: 0096       ldu r1,[r2]
   00B4: 0097       stu r1,[r2]
-  00B6: 1234       add r4,[r6]+
-  00B8: 0000       nop
-  00BA: 0201       trap #4
+  00B6: 78D8       tstz r1
+  00B8: 1234       add r4,[r6]+
+  00BA: 0000       nop
+  00BC: 0201       trap #4
 section 1 .data      size=0     align=2 W
