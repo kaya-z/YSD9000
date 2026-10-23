@@ -130,9 +130,9 @@ void arch_space_free(u8 tid)
 }
 
 /* the system servers sit in the boot image: IMGN pages from frame IMGF, the rest of the region (bss, stack) from the pool */
-static const u8 mod_imgf[4] = { TTY_IMGF, DISK_IMGF, FS_IMGF, PM_IMGF };
-static const u8 mod_imgn[4] = { TTY_IMGN, DISK_IMGN, FS_IMGN, PM_IMGN };
-static const u8 mod_regn[4] = { TTY_REGN, DISK_REGN, FS_REGN, PM_REGN };
+static const u8 mod_imgf[5] = { TTY_IMGF, DISK_IMGF, FS_IMGF, PM_IMGF, MM_IMGF };
+static const u8 mod_imgn[5] = { TTY_IMGN, DISK_IMGN, FS_IMGN, PM_IMGN, MM_IMGN };
+static const u8 mod_regn[5] = { TTY_REGN, DISK_REGN, FS_REGN, PM_REGN, MM_REGN };
 
 void arch_space_boot(u8 tid, u8 io)
 {

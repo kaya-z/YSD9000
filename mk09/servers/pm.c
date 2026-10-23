@@ -26,7 +26,6 @@
 #include "mkstr.h"
 #include "memmap.h"
 #include "version.h"
-#include "mm.h"
 
 #define HDRSIZE     16
 #define IOBUF       256
@@ -42,6 +41,28 @@ static u8 shell_tid;                    /* the shell (0 = not running) */
 static u8 fg;                           /* foreground program (0 = none) */
 static u8 nproc;                        /* programs running (not counting the shell) */
 static u8 respawn;                      /* start the shell again when everything is done */
+
+/* the memory manager is a task of its own (mm.c): the frames of a program come from it, in a buffer that PM grants */
+static int mm_alloc(u8 n, u8 *fr)                   /* 0 = ok; fr[0..n-1] are the frames */
+{
+    msg_t m;
+    m.op = MM_ALLOC;
+    m.a = n;
+    m.b = (u16)fr;
+    m.c = n;
+    if (mk_callg(TID_MM, &m, GR_WRITE)) return -1;
+    return m.op ? -1 : 0;
+}
+
+static void mm_free(const u8 *fr, u8 n)
+{
+    msg_t m;
+    m.op = MM_FREE;
+    m.a = n;
+    m.b = (u16)fr;
+    m.c = n;
+    mk_callg(TID_MM, &m, GR_READ);
+}
 
 static u8 fs_call(u8 op, u16 a, u16 b, u16 c, u8 gfl, msg_t *m)
 {
@@ -276,14 +297,12 @@ static void do_kill(msg_t *m)
 
 static void do_meminfo(msg_t *m)
 {
-    u8 total, freep, big;
     msg_t r;
-    mm_info(&total, &freep, &big);
-    r.op = E_OK;
-    r.a = total;
-    r.b = freep;
-    r.c = big;
+    r.op = MM_INFO;
+    if (mk_call(TID_MM, &r)) r.op = E_NOTASK;            /* (the answer of MM, plus the programs that run) */
+    if (r.op) { reply(m->src, r.op, 0); return; }
     r.d = nproc;
+    r.op = E_OK;
     mk_reply(m->src, &r);
 }
 
@@ -292,7 +311,6 @@ int main(void)
     msg_t m;
     u16 d;
 
-    mm_init();
     say("MK09 " MK09_VERSION "\r\nMK09: kernel  TTY DISK FS PM started\r\n");
     d = fs_call(FS_SYNC, 0, 0, 0, 0, &m);             /* the first FS call mounts the volume */
     say(d ? "MK09: no volume (FAT16) on the card\r\n" : "MK09: disk    SD card ready\r\nMK09: fs      FAT16 mounted\r\n");

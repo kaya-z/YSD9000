@@ -539,6 +539,7 @@ u16 kmain(void)
     boot_task(TID_DISK, MOD_BASE, MOD_BASE, MOD_BASE + DISK_REGN * 4096u, PRIO_SERVER, 0, 1);
     boot_task(TID_FS,   MOD_BASE, MOD_BASE, MOD_BASE + FS_REGN   * 4096u, PRIO_SERVER, 0, 0);
     boot_task(TID_PM,   MOD_BASE, MOD_BASE, MOD_BASE + PM_REGN   * 4096u, PRIO_SERVER, 1, 0);
+    boot_task(TID_MM,   MOD_BASE, MOD_BASE, MOD_BASE + MM_REGN   * 4096u, PRIO_SERVER, 0, 0);
 
     bsp_timer_start();
     cur = 0;

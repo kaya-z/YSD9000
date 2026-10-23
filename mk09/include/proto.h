@@ -101,6 +101,11 @@ typedef struct dirent {
 #define PM_MEMINFO  7       /* -> a = frames of the pool for programs (4 KB each), b = free frames,
                                c = the biggest piece of free frames (= b: the frames need not touch), d = programs running */
 
+/* ---- MM: memory manager (a task of its own, TID_MM) -------------------- */
+#define MM_ALLOC    1       /* a = n frames, b = buffer for the frame numbers (GR_WRITE, c = n bytes); PM only.  -> the n frames, any free ones of the pool */
+#define MM_FREE     2       /* a = n, b = buffer with n frame numbers (GR_READ, c = n bytes); PM only */
+#define MM_INFO     3       /* -> a = frames of the pool for programs (4 KB each), b = free, c = the biggest piece of free frames (= b), anybody may ask */
+
 #define ARGMAX      128     /* bytes of the argument block */
 
 #endif

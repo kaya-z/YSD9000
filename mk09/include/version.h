@@ -5,14 +5,16 @@
  *
  *   1.0  2026-10-15  first version (kernel, TTY / DISK / FS / PM, shell)
  *   1.1  2026-10-23  as MK09 1.1 of sim09: several programs at the same time (`prog &`, kill, mem), console owner
- *                    (TTYC_SETFG), round robin per priority, FS_TIME, the memory manager (servers/mm.c: PM chooses the
+ *                    (TTYC_SETFG), round robin per priority, FS_TIME, the memory manager (servers/mm.c, a task of its own: MM chooses the
  *                    frames of a program, the kernel checks and maps them).  No relocation (MX stays version 1):
  *                    every program has its own address space and sits at 0x1000.
+ *   1.2  2026-10-24  the memory manager is a task of its own (servers/mm.c, TID_MM = 5, protocol MM_ALLOC / MM_FREE / MM_INFO); the tasks of the
+ *                    programs start at 6.  (The version is the one of the whole system, not of a server.)
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.1"
+#define MK09_VERSION    "1.2"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

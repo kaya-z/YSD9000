@@ -156,11 +156,11 @@ check('/g1.txt:apple pie' in o and 'grep: /nofile: not found' in o, 'grep with s
 o = s.cmd('faults')
 want = ['send to task 99: 2', 'send to a task that is not there: 2', 'send to myself: 2', 'message outside my memory: 4',
         'grant outside my memory: 4', 'copyto without a client: 1', 'create a task: 1', 'kill a task: 1', 'hook the tick: 1',
-        'receive from task 99: 2']
+        'receive from task 99: 2', 'frames from MM (not PM): 1', 'memory info from MM: 0']
 check(all(w in o for w in want), 'the kernel returns the right errors for wrong system calls (bad task, bad address, no right)', o)
 check('alive' in s.cmd('echo alive'), 'a wild stack pointer stops that program only: the system goes on')
 o = s.cmd('ps')
-check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the faulty program\'s task is gone (7 tasks: idle, 4 servers, the shell and ps)', o)
+check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, 'the faulty program\'s task is gone (8 tasks: idle, 5 servers, the shell and ps)', o)
 
 # ---- several programs at the same time (MK09 1.1: & kill mem, the memory manager, the console owner)
 # (while a program spins the simulator keeps the blank of a prompt back until the next input, and the program's own text comes at any time:
@@ -208,12 +208,12 @@ time.sleep(0.3)
 o = bcmd('\x03', 2.0)
 check('^C' in o, '^C stops the foreground program only (the shell is back)', o)
 o = bcmd('ps')
-check(re.search(r'\n\s*%s\s+\w+' % bg1, o) is not None and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, '^C left the background program running (idle, 4 servers, the shell, the background spin and ps)', o)
+check(re.search(r'\n\s*%s\s+\w+' % bg1, o) is not None and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 9, '^C left the background program running (idle, 5 servers, the shell, the background spin and ps)', o)
 bcmd('cat &')
 check('typed' in bcmd('echo typed') and 'cat:' not in bcmd('echo x'), 'a background program cannot read the console (the shell keeps the keyboard)')
 bcmd('kill ' + str(bg1))
 o = bcmd('ps')
-check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the background program is gone after kill (7 tasks again)', o)
+check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, 'the background program is gone after kill (8 tasks again)', o)
 
 # ---- ^C stops the foreground program
 s.send('spin\r')
@@ -222,7 +222,7 @@ time.sleep(0.2)
 s.send('\x03')
 check(s.expect(PROMPT, 20) is not None, '^C stops a running program: the shell is back')
 o = s.cmd('ps')
-check('spin' not in o and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 7, 'the stopped program is gone from the task list', o)
+check('spin' not in o and len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, 'the stopped program is gone from the task list', o)
 
 # ---- the file system server as compiled for the YSD9000, with random operations (apps/fstest.c); a big file through the overlay
 o = s.cmd('fstest 7 70', 300)

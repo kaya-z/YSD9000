@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""mkimage.py - the boot image: the kernel (K_PAGES pages) followed by the images of TTY, DISK, FS, PM (<name>_IMGN pages each).
+"""mkimage.py - the boot image: the kernel (K_PAGES pages) followed by the images of TTY, DISK, FS, PM, MM (<name>_IMGN pages each).
 
     mkimage.py -o boot.img --map build/memmap.gen.mk kernel.bin tty.bin disk.bin fs.bin pm.bin"""
 import re, sys
@@ -14,8 +14,8 @@ for line in open(mk):
     m = re.match(r'(\w+) = (\d+)', line)
     if m:
         v[m.group(1)] = int(m.group(2))
-sizes = [v['K_PAGES'], v['TTY_IMGN'], v['DISK_IMGN'], v['FS_IMGN'], v['PM_IMGN']]
-names = ['kernel', 'tty', 'disk', 'fs', 'pm']
+sizes = [v['K_PAGES'], v['TTY_IMGN'], v['DISK_IMGN'], v['FS_IMGN'], v['PM_IMGN'], v['MM_IMGN']]
+names = ['kernel', 'tty', 'disk', 'fs', 'pm', 'mm']
 img = bytearray()
 for f, n, nm in zip(files, sizes, names):
     d = open(f, 'rb').read()

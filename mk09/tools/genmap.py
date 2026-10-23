@@ -26,7 +26,7 @@ res.append(('SH_END', 0xF000))
 res.append(('IDLE_BASE', 0x1000))
 res.append(('IDLE_SIZE', 0x100))
 f = v['K_PAGES']
-for m in ('TTY', 'DISK', 'FS', 'PM'):
+for m in ('TTY', 'DISK', 'FS', 'PM', 'MM'):
     res.append((m + '_IMGF', f))
     res.append((m + '_IMGN', v[m + '_IMGN']))
     res.append((m + '_REGN', v[m + '_REGN']))
@@ -40,7 +40,7 @@ for k in ('POOL_BASE', 'POOL_N', 'XBLK_BASE'):
     res.append((k, v[k]))
 res.append(('XBLK_COUNT', v['XBLK_N'] * 8))
 # the pool frames that the kernel takes when it starts the servers (their bss and stacks) and the idle task: the memory manager of PM starts with these in use
-res.append(('POOL_BOOT', sum(v[m + '_REGN'] - v[m + '_IMGN'] for m in ('TTY', 'DISK', 'FS', 'PM')) + 1))
+res.append(('POOL_BOOT', sum(v[m + '_REGN'] - v[m + '_IMGN'] for m in ('TTY', 'DISK', 'FS', 'PM', 'MM')) + 1))
 if v['POOL_BASE'] + v['POOL_N'] > v['XBLK_BASE'] or v['XBLK_BASE'] + v['XBLK_N'] > 0x80:
     sys.exit('genmap: the frame pool and the block store overlap or leave the RAM')
 

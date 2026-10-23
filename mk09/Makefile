@@ -63,11 +63,13 @@ KERNEL_OBJS := $(B)/entry.o $(B)/arch.o $(B)/kernel.o $(B)/bsp.o
 TTY_OBJS    := $(B)/crt0.o $(B)/tty.o
 DISK_OBJS   := $(B)/crt0.o $(B)/disk.o
 FS_OBJS     := $(B)/crt0.o $(B)/fs.o $(B)/fs_core.o $(B)/rtc.o
-PM_OBJS     := $(B)/crt0.o $(B)/pm.o $(B)/mm.o
+PM_OBJS     := $(B)/crt0.o $(B)/pm.o
+MM_OBJS     := $(B)/crt0.o $(B)/mm.o
 MINSTACK_tty = 180
 MINSTACK_disk = 130
 MINSTACK_fs = 320
 MINSTACK_pm = 200
+MINSTACK_mm = 150
 
 define SYSMOD
 $(B)/$(1).bin: $$($(2)_OBJS) $(B)/libmk.a $(B)/mod.ld $(YLD) tools/chkmap.py
@@ -75,14 +77,14 @@ $(B)/$(1).bin: $$($(2)_OBJS) $(B)/libmk.a $(B)/mod.ld $(YLD) tools/chkmap.py
 	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $$($(2)_OBJS) $(B)/libmk.a $(RT) >/dev/null
 	$(PYTHON) tools/chkmap.py $(1) $(B)/$(1).map $$($(2)_IMGN) $$($(2)_REGN) $$(MINSTACK_$(1))
 endef
-$(foreach m,TTY DISK FS PM,$(eval $(call SYSMOD,$(shell echo $(m) | tr A-Z a-z),$(m))))
+$(foreach m,TTY DISK FS PM MM,$(eval $(call SYSMOD,$(shell echo $(m) | tr A-Z a-z),$(m))))
 
 $(B)/kernel.bin: $(KERNEL_OBJS) $(B)/kernel.ld $(B)/libmk.a $(YLD) tools/chkmap.py
 	$(YLD) -T $(B)/kernel.ld -f bin -o $(B)/kernel -m $(B)/kernel.map $(KERNEL_OBJS) $(B)/libmk.a $(RT)
 	$(YLD) -T $(B)/kernel.ld -o $(B)/kernel -m $(B)/kernel.map $(KERNEL_OBJS) $(B)/libmk.a $(RT) >/dev/null
 	$(PYTHON) tools/chkmap.py kernel $(B)/kernel.map $(K_PAGES) $(K_PAGES) 600
 
-SYSMODS := kernel tty disk fs pm
+SYSMODS := kernel tty disk fs pm mm
 $(B)/boot.img: $(foreach m,$(SYSMODS),$(B)/$(m).bin) $(B)/memmap.gen.mk tools/mkimage.py
 	$(PYTHON) tools/mkimage.py -o $@ --map $(B)/memmap.gen.mk $(foreach m,$(SYSMODS),$(B)/$(m).bin)
 
