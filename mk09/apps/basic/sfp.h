@@ -29,13 +29,11 @@ typedef u32 f32;
 #define F_ONE   0x3F800000UL
 #define F_MAX   0x7F7FFFFFUL
 
-#ifdef SFP_ASM
-/* f_add f_mul f_div f_from_long are in assembler (sfpa.s); the C versions below are the reference */
+#ifdef SFP_ASM_AM
+/* f_add and f_mul are in assembler (sfpa.s: YSD9000); the C versions below are the reference.  (sim09 has f_div and f_from_long in 6809 assembler too.) */
 extern u8 sfp_err;
 f32 f_add(f32 a, f32 b);
 f32 f_mul(f32 a, f32 b);
-f32 f_div(f32 a, f32 b);
-f32 f_from_long(s32 n);
 #else
 static u8 sfp_err;          /* 1 after an overflow, 2 after a division by zero (set by the caller to 0) */
 #endif
@@ -65,7 +63,6 @@ static f32 f_neg(f32 a)
 }
 static f32 f_abs(f32 a) { return a & ~F_SIGN; }
 
-#ifndef SFP_ASM
 /* round and pack: m has the hidden bit at bit 26 (24 bits + 3 guard bits, the lowest being sticky) */
 static f32 f_round(u8 sign, int e, u32 m)
 {
@@ -84,6 +81,7 @@ static f32 f_round(u8 sign, int e, u32 m)
     return ((u32)sign << 31) | ((u32)e << 23) | (m & 0x7FFFFFUL);
 }
 
+#ifndef SFP_ASM_AM
 static f32 f_add(f32 a, f32 b)
 {
     int ea = F_EXP(a), eb = F_EXP(b), d;
@@ -145,6 +143,8 @@ static f32 f_mul(f32 a, f32 b)
     return f_round(sign, e, (m << 3) | ((u32)g << 2) | st);
 }
 
+#endif   /* SFP_ASM_AM */
+
 static f32 f_div(f32 a, f32 b)
 {
     int ea = F_EXP(a), eb = F_EXP(b), e, i;
@@ -168,7 +168,6 @@ static f32 f_div(f32 a, f32 b)
     return f_round(sign, e, q);
 }
 
-#endif   /* SFP_ASM */
 
 static f32 f_sub(f32 a, f32 b) { return f_add(a, f_neg(b)); }
 
@@ -188,7 +187,6 @@ static int f_cmp(f32 a, f32 b)
     return a > b ? 1 : -1;
 }
 
-#ifndef SFP_ASM
 static f32 f_from_long(s32 n)
 {
     u32 m;
@@ -211,7 +209,6 @@ static f32 f_from_long(s32 n)
     return f_round(sign, e, m << 3);
 }
 
-#endif   /* SFP_ASM */
 
 /* truncate towards zero; saturates */
 static s32 f_to_long(f32 a)

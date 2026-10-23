@@ -91,18 +91,23 @@ APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest
 STACK_sh  := 640
 STACK_jwp := 1200
 STACK_basic := 2300
+OBJS_basic := $(B)/sfpa.o
+OBJS_sfptest := $(B)/sfpa.o
 
 # jwp: the character set of the console and of the dictionary (utf8, euc or sjis) and the size of the text buffer (a program has up to 56 KB)
 CHARSET   ?= utf8
 JWP_BUF   ?= 25000
 APPSTACK   = $(or $(STACK_$(1)),512)
 define APP
-$(B)/$(1).mx: $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
-	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(RT)
-	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(B)/libmk.a $(RT) >/dev/null
+$(B)/$(1).mx: $(B)/crt0app.o $(B)/$(1).o $(OBJS_$(1)) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
+	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(OBJS_$(1)) $(B)/libmk.a $(RT)
+	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/$(1).o $(OBJS_$(1)) $(B)/libmk.a $(RT) >/dev/null
 	$(PYTHON) tools/mkmx.py $(B)/$(1).bin $(B)/$(1).map $$@ --stack $(call APPSTACK,$(1))
 endef
 $(foreach a,$(APPS),$(eval $(call APP,$(a))))
+
+$(B)/sfpa.o: apps/basic/sfpa.s | $(B)
+	$(YAS) -o $@ $<
 
 $(B)/msgs_$(CHARSET).h: apps/jwp/genmsgs.py | $(B)
 	$(PYTHON) apps/jwp/genmsgs.py $(CHARSET) > $@

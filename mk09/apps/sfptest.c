@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 YUKARI Semiconductor Devices */
 /* sfptest - checks the soft floating point of the BASIC on the target against results made on the PC
- * (apps/sfp_vectors.h: the C float of the PC; see tests/mk09_test.py).  Here the C version of sfp.h is the one that runs (the 6809 version in assembler of sim09 is not used) */
+ * (apps/sfp_vectors.h: the C float of the PC; see tests/mk09_test.py).  f_add and f_mul are the assembler versions (sfpa.s); the others are the C versions of sfp.h */
 #include "types.h"
 #include "mklib.h"
+#define SFP_ASM_AM              /* (f_add and f_mul from sfpa.s) */
 #include "sfpm.h"
 #include "sfp_vectors.h"
 

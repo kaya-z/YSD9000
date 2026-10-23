@@ -18,7 +18,7 @@
 #include "types.h"
 #include "mklib.h"
 #include "mkstr.h"
-/* (sim09 uses the 6809 assembler version of f_add f_mul f_div f_from_long here (#define SFP_ASM); on the YSD9000 the C version of sfp.h runs) */
+#define SFP_ASM_AM              /* f_add and f_mul are in assembler (sfpa.s) */
 #include "sfpm.h"
 
 #define PGM     14000          /* (5300 in sim09: 64 KB for everything; a MK09 program on the YSD9000 has up to 56 KB: the variable pool is 4 bytes per number) */
@@ -105,7 +105,7 @@ static void clear_vars(void)
 }
 
 /* ---- text scanning */
-static void skipsp(void) { while (*tp == ' ') tp++; }
+#define skipsp() do { while (*tp == ' ') tp++; } while (0)       /* (macros: this is the hottest code of the interpreter) */
 
 static int kw(const char *k)               /* consume the keyword k if it is next */
 {
@@ -120,8 +120,8 @@ static int kw(const char *k)               /* consume the keyword k if it is nex
     return 1;
 }
 
-static int isalpha_(int c) { return c >= 'A' && c <= 'Z'; }
-static int isalnum_(int c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+#define isalpha_(c) ((u8)((c) - 'A') <= 'Z' - 'A')
+#define isalnum_(c) (isalpha_(c) || (u8)((c) - '0') <= 9)
 
 /* ---- values: the result of an expression is left in vt (0 number, 1 string), vf and vs
  * (CMOC passes structures by value in a very expensive way, so no structure is returned) */
@@ -143,6 +143,13 @@ static void setn(f32 f) { vt = 0; vf = f; vs = 0; }
 static void sets(char *s) { vt = 1; vf = 0; vs = s; }
 
 static void expr(void);
+
+/* numbers in program lines: a small cache (direct mapped by the address), flushed when the program text changes (setline, NEW, LOAD) */
+#define NLIT 16
+typedef struct litent { char *p; char *end; f32 v; u16 gen; } litent_t;
+static litent_t lit[NLIT];
+static u16 litgen = 1;
+#define INPOOL(p) ((u16)((p) - (char *)pool) < PGM)         /* (only the program text is cached; the line typed in direct mode is at the same address every time) */
 
 static int nameidx(void)                   /* reads a name at tp: returns the index (0..NVARS-1) */
 {
@@ -373,7 +380,13 @@ static void primary(void)
     }
     if ((c >= '0' && c <= '9') || c == '.') {
         f32 f;
-        tp = (char *)f_parse(tp, &f);
+        if (INPOOL(tp)) {                                           /* a number in the program text is read once (until the program changes) */
+            litent_t *le = &lit[((u16)tp >> 1) & (NLIT - 1)];
+            if (le->p == tp && le->gen == litgen) { tp = le->end; setn(le->v); return; }
+            le->p = tp;
+            tp = (char *)f_parse(tp, &f);
+            le->gen = litgen; le->end = tp; le->v = f;
+        } else tp = (char *)f_parse(tp, &f);
         setn(f);
         return;
     }
@@ -442,9 +455,28 @@ static void power(void)
 
 static void unary(void)
 {
+    char c;
     skipsp();
-    if (*tp == '-') { tp++; unary(); setn(f_neg(vnum())); return; }
-    if (*tp == '+') { tp++; unary(); return; }
+    c = *tp;
+    if (c == '-') { tp++; unary(); setn(f_neg(vnum())); return; }
+    if (c == '+') { tp++; unary(); return; }
+    if (!errmsg) {
+        if (isalpha_(c)) {                          /* fast path: a plain one letter variable (not before $ ( ^) */
+            char c2 = tp[1];
+            if (!isalnum_(c2) && c2 != '$') {
+                const char *q = tp + 1;
+                while (*q == ' ') q++;
+                if (*q != '(' && *q != '^') { vt = 0; vf = numv[(u8)(c - 'A') * 37]; vs = 0; tp++; return; }
+            }
+        } else if ((c >= '0' && c <= '9') || c == '.') {   /* a number that was read before, not before ^ */
+            litent_t *le = &lit[((u16)tp >> 1) & (NLIT - 1)];
+            if (INPOOL(tp) && le->p == tp && le->gen == litgen) {
+                const char *q = le->end;
+                while (*q == ' ') q++;
+                if (*q != '^') { tp = le->end; vt = 0; vf = le->v; vs = 0; return; }
+            }
+        }
+    }
     power();
 }
 
@@ -571,6 +603,7 @@ static void setline(u16 n, const char *text)      /* insert, replace or delete a
 {
     u8 *p = findline(n);
     u16 len = (u16)strlen(text) + 1;
+    litgen++;
     if (p < pend && LNUM(p) == n) {
         u8 *q = NEXTLINE(p);
         memmove(p, q, (u16)(pend - q));
@@ -950,6 +983,7 @@ static void load_file(const char *name)
     u16 len = 0;
     if (fd < 0) { fail("File not found"); return; }
     pend = pool;
+    litgen++;
     clear_vars();
     while ((r = read(fd, buf, sizeof(buf))) > 0) {
         for (i = 0; i < r; i++) {
@@ -1061,7 +1095,7 @@ static void stmt(void)
     case 'F': if (kw("FOR")) { st_for(); return; } break;
     case 'N':
         if (kw("NEXT")) { st_next(); return; }
-        if (kw("NEW")) { pend = pool; clear_vars(); running = 0; return; }
+        if (kw("NEW")) { pend = pool; litgen++; clear_vars(); running = 0; return; }
         break;
     case 'E':
         if (kw("END")) { running = 0; return; }
