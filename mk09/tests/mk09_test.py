@@ -230,6 +230,61 @@ o += s.cmd('fstest 12 40', 300)
 check(o.count('fstest: ok') == 2, 'fstest: random file operations, a 60 entry directory and a 70000 byte file, two runs', o[-600:])
 check('FSTEST' not in s.cmd('ls /'), 'the test files of fstest are gone')
 
+# ---- the soft floating point and the BASIC (taken over from sim09: the same checks)
+o = s.cmd('sfptest', 600)
+check('sfp ok' in o, 'sfptest: the soft floating point (C) agrees with the float of the PC on 300 vectors', o[-600:])
+
+
+def basic_run(*cmds, args=''):
+    start = len(s.buf)
+    s.send('basic %s\r' % args)
+    s.expect('Ok', 60)
+    for c in cmds:
+        s.send(c + '\r')
+        s.expect('Ok', 120)
+    s.send('bye\r')
+    s.expect(PROMPT, 30)
+    return s.buf[start:]
+
+
+out = basic_run(
+    'PRINT 1+2, 10/4, 2^10, -5, 0.0458*5, 1/3',
+    'A=3:B=4:PRINT SQR(A*A+B*B), INT(-2.5), ABS(-7), SGN(-3)',
+    'PRINT SIN(1), COS(1), ATN(1), EXP(1), LOG(10)',
+    'PRINT "ab"+"cd"; LEN("hello"); ASC("A"); CHR$(66); LEFT$("abcdef",2); RIGHT$("abcdef",2); MID$("abcdef",3,2)',
+    'IF 1<2 AND 2<3 THEN PRINT "yes" ELSE PRINT "no"',
+    'FOR I=1 TO 3: PRINT I;: NEXT I',
+    'DIM A(5): FOR I=0 TO 5: A(I)=I*I: NEXT I: PRINT A(4)',
+    '10 FOR I=1 TO 3: GOSUB 100: NEXT I: END',
+    '100 PRINT I*10;: RETURN',
+    'RUN',
+    'NEW', '20 DATA 5,6,7', '30 READ X: READ Y: PRINT X; Y', 'RUN',
+    'PRINT 1E10, 123456789, 1.5E-7, 100000, 1000000, 10000000',
+    'PRINT 1/0',
+    'A = = 3',
+    'SAVE "/t.bas"', 'NEW', 'LOAD "/t.bas"', 'LIST 10-20')
+check(re.search(r'PRINT 1\+2.*\n 3\s+2\.5\s+1024\s+-5\s+0\.229\s+0\.333333', out) is not None, 'BASIC: arithmetic and the number format', out[-3000:])
+check(re.search(r'\n 5\s+-3\s+7\s+-1\s', out) is not None, 'BASIC: SQR INT ABS SGN')
+check('0.841471' in out and '0.540302' in out and '0.785398' in out and '2.71828' in out and '2.30259' in out, 'BASIC: SIN COS ATN EXP LOG')
+check('abcd 5  65 Bab' in out or re.search(r'abcd 5\s+65\s+Babefcd', out) is not None, 'BASIC: string functions', out[-2500:])
+check(re.search(r'\nyes\n', out) is not None, 'BASIC: IF ... THEN ... ELSE with AND')
+check(re.search(r'\n 1\s+2\s+3\s*\n', out) is not None, 'BASIC: FOR / NEXT')
+check(re.search(r'\n 16 \n', out) is not None, 'BASIC: arrays')
+check(re.search(r'\n 10\s+20\s+30\s*\n', out) is not None, 'BASIC: GOSUB / RETURN and RUN')
+check(re.search(r'\n 5  6 \n', out) is not None, 'BASIC: DATA / READ')
+check('1E+10' in out and '1.23457E+08' in out and '1.5E-07' in out and ' 100000 ' in out and '1E+06' in out and '1E+07' in out, 'BASIC: big and small numbers')
+check('?Division by zero' in out and '?Syntax error' in out, 'BASIC: error messages')
+check(re.search(r'LIST 10-20\s+20 DATA 5,6,7', out) is not None, 'BASIC: SAVE, NEW, LOAD and LIST')
+s.cmd('rm /t.bas')
+start = len(s.buf)
+s.send('basic /bas/mandel.bas\r')
+s.expect('000111111111111111112222222233445C      643332222111110000000000000000000000000', 300)
+mandel = s.buf[start:]
+s.send('\x03')                                             # (^C stops the program, BASIC and all: the shell is back)
+s.expect(PROMPT, 30)
+check('000000011111111111111111122222233347E7AB322222111100000000000000000000000000000' in mandel and
+      '000001111111111111111122222222333557BF75433222211111000000000000000000000000000' in mandel, 'BASIC: mandel.bas draws the first rows of the Mandelbrot set correctly', mandel[-600:])
+
 # ---- dhrystone, the numbers of the benchmark are the ones of Dhrystone 2.1
 o = s.cmd('dhry 100', 300)
 check('Dhrystone checks OK' in o and 'WRONG' not in o, 'dhry: the final values of Dhrystone 2.1 are right', o[-600:])
