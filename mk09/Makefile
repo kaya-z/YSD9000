@@ -92,7 +92,7 @@ $(B)/boot.img: $(foreach m,$(SYSMODS),$(B)/$(m).bin) $(B)/memmap.gen.mk tools/mk
 APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry more grep life kill mem jwp basic sfptest
 STACK_sh  := 640
 STACK_jwp := 1200
-STACK_basic := 2300
+STACK_basic := 2000
 OBJS_basic := $(B)/sfpa.o
 OBJS_sfptest := $(B)/sfpa.o
 
