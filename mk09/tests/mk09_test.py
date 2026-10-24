@@ -99,7 +99,7 @@ s = Sim()
 boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
 
 # ---- boot, the shell and the programs
-check(s.buf.find('MK09: kernel  TTY DISK FS PM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
+check(s.buf.find('MK09: kernel  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
 o = s.cmd('ls /')
 check(re.search(r'BIN/\s+DOC/\s+ETC/', o) is not None, 'ls / shows the directories of the volume', o)
 o = s.cmd('ls /bin')
@@ -214,6 +214,12 @@ check('typed' in bcmd('echo typed') and 'cat:' not in bcmd('echo x'), 'a backgro
 bcmd('kill ' + str(bg1))
 o = bcmd('ps')
 check(len(re.findall(r'\n\s*\d+\s+(?:receive|ready|running)', o)) == 8, 'the background program is gone after kill (8 tasks again)', o)
+
+# ---- stk: the unused stack of the system servers (the kernel looks at their memory: mk_tinfo with ti.stk)
+o = s.cmd('stk')
+rows = re.findall(r'\n\s*([1-5]) 1000-[0-9a-f]{4}\s+(\d+) \(the run ends (\d+) bytes below the top\)', o)
+check(len(rows) == 5 and all(int(r[1]) > 500 for r in rows), 'stk: the five servers (TTY DISK FS PM MM) show a big unused stack', o)
+check('MK09: mm      ' in s.buf and ' frames of 4 KB for programs' in s.buf, 'the boot messages say that the memory manager is up (MK09: mm ... frames)', s.buf[:600])
 
 # ---- ^C stops the foreground program
 s.send('spin\r')

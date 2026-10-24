@@ -10,11 +10,13 @@
  *                    every program has its own address space and sits at 0x1000.
  *   1.2  2026-10-24  the memory manager is a task of its own (servers/mm.c, TID_MM = 5, protocol MM_ALLOC / MM_FREE / MM_INFO); the tasks of the
  *                    programs start at 6.  (The version is the one of the whole system, not of a server.)
+ *   1.3  2026-10-24  mk_tinfo gives the stack figures of a task (taskinfo_t.stk / stkend; `stk` works again with the separate address spaces);
+ *                    PM's start-up message lists MM and asks it ("MK09: mm      24 frames of 4 KB for programs").
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.2"
+#define MK09_VERSION    "1.3"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

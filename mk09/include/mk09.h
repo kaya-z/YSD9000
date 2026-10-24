@@ -129,6 +129,8 @@ typedef struct taskinfo {
     u16 lo, hi;         /* memory region */
     u16 sp;
     u16 cpu;            /* ticks of CPU use (wraps) */
+    u16 stk;            /* in: nonzero asks for the stack figures; out: the longest run of unused stack bytes (the $A5 fill of lib/crt0.s), else 0 */
+    u16 stkend;         /* out: where that run ends, in bytes from lo (the stack top is at hi - lo) */
 } taskinfo_t;
 #define TS_FREE     0
 #define TS_READY    1

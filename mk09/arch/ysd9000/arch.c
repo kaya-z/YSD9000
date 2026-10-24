@@ -77,6 +77,29 @@ static void ucopy(u8 tid, u16 uaddr, u8 *k, u16 n, u8 to_user)
     }
 }
 
+u16 arch_a5run(u8 tid, u16 lo, u16 hi, u16 *endoff)
+{
+    u16 a = lo, run = 0, best = 0, bestend = 0;
+    while (a < hi) {
+        u16 off = a & 0xFFF, c = 4096 - off, i;
+        u8 fr = space[tid][a >> 12];
+        const u8 *p;
+        if (c > hi - a) c = hi - a;
+        if (!fr) { run = 0; a += c; continue; }
+        win(fr);
+        p = WIN + off;
+        for (i = 0; i < c; i++) {
+            if (p[i] == 0xA5) {
+                run++;
+                if (run > best) { best = run; bestend = (a - lo) + i + 1; }
+            } else run = 0;
+        }
+        a += c;
+    }
+    *endoff = bestend;
+    return best;
+}
+
 void arch_from_user(u8 tid, void *kdst, u16 uaddr, u16 n)
 {
     ucopy(tid, uaddr, (u8 *)kdst, n, 0);

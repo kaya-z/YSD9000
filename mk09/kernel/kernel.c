@@ -379,7 +379,10 @@ static u8 sc_tinfo(u8 me, u8 tid, u16 ubuf, struct frame *mf)
     task_t *t;
     if (tid >= NTASK) return E_NOTASK;
     if (!uok(&tasks[me], ubuf, sizeof(ti))) return E_FAULT;
+    arch_from_user(me, &ti, ubuf, sizeof(ti));                  /* (ti.stk != 0: the caller wants the stack figures) */
     t = &tasks[tid];
+    if (ti.stk && t->state != TS_FREE && t->state != TS_NEW) ti.stk = arch_a5run(tid, t->lo, t->hi, &ti.stkend);
+    else ti.stk = ti.stkend = 0;
     ti.state = (tid == me) ? TS_RUN : t->state;
     ti.prio = t->prio;
     ti.lo = t->lo;
