@@ -27,9 +27,13 @@
  * (make -C os9/jwp jwp-l2, -DBUFSZ=26000) uses a bigger one.
  * Keys: see the help line, docs/JWP.md.
  */
+#ifdef YMK
+#include "jwp_ymk.h"       /* YMK (os/user/jwp_ymk.h): the types, the string functions and the sc_ functions below on the file system server */
+#else
 #include "types.h"
 #include "mklib.h"
 #include "mkstr.h"
+#endif
 #include "msgs.h"
 
 /* The version: shown by `jwp -v` and kept in the program as a string.  Keep it equal to JWP_VERSION of os9/jwp/jwp.c. */
@@ -50,6 +54,7 @@ typedef unsigned char uchar;
 
 /* ------------------------------------------------------- MK09 system calls */
 
+#ifndef YMK
 static int ioerr;                  /* last error code (E_*) */
 
 static int sc_read(int path, uchar *b, int n)
@@ -120,7 +125,7 @@ static int sc_ready(void)
     int r = tty_ready();
     return r > 0 ? r : 0;
 }
-
+#endif
 
 /* ------------------------------------------------------------------- state */
 
@@ -1464,3 +1469,9 @@ int main(int argc, char **argv)
     cleanup();
     return 0;
 }
+
+#ifdef YMK
+#undef main
+static char *ymk_argv[] = { "jwp", 0 };
+int main(void) { return jwp_main(1, ymk_argv); }
+#endif

@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-04  /rom: the ROM program archive as a directory, FS_PROG, ROM exec.
+ *   0.1.0  2026-10-25  do_exec loads the program with sbrk (its exact size) instead of malloc (pages): a program of 26 KB (jwp) fits.
  *   0.1.0  2026-10-18  YFS version 2: writing (create, write, truncate, unlink, rename, statfs) on a YSD8003A card.
  * ============================================================ */
 /* YFS file system server.  Reads the YFS volume on the SD card through the block driver (sdrv),
@@ -476,19 +477,24 @@ static int do_exec(const fs_dirent_t *e, int prio)
 {
     unsigned long size = ent_size(e), s;
     unsigned char *buf;
-    unsigned nsec;
+    unsigned nsec, nbuf;
     int r, tid;
     if (e->type != FS_TYPE_FILE) return FS_ENOTDIR;
     if (size < 16 || size > EXEC_MAX) return FS_EBIG;
     nsec = (unsigned)((size + 511) >> 9);
-    buf = (unsigned char *)malloc(nsec * 512u);
-    if (!buf) return FS_EBIG;
+    nbuf = ((unsigned)size + 1u) & ~1u;
+    buf = (unsigned char *)sbrk((int)nbuf);                       /* (exactly the size, not in pages as malloc does: the heap of this server holds a program of about 26 KB) */
+    if (buf == (unsigned char *)-1) return FS_EBIG;
     for (s = 0; s < nsec; s++) {
-        r = blk_read(vol_base + ent_start(e) + s, buf + (unsigned)s * 512u);
-        if (r) { free(buf); return r; }
+        if ((s + 1) * 512UL <= size) r = blk_read(vol_base + ent_start(e) + s, buf + (unsigned)s * 512u);
+        else {                                                    /* the last, partial sector */
+            r = blk_read(vol_base + ent_start(e) + s, wbuf);            /* (wbuf is free between two requests) */
+            if (!r) memcpy(buf + (unsigned)s * 512u, wbuf, (unsigned)(size - s * 512UL));
+        }
+        if (r) { sbrk(-(int)nbuf); return r; }
     }
     tid = ysd_exec(buf, (unsigned)size, 0, prio, 0x8000);        /* flags 0: programs from the card get no privileges */
-    free(buf);
+    sbrk(-(int)nbuf);
     return tid;
 }
 

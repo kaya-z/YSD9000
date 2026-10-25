@@ -60,8 +60,13 @@ static int sk_keyn;
 static char sk_msg[200];
 static const uchar *kpunct;
 static const char *mk_pre, *mk_sel;
+#ifdef YMK                          /* (YFS names are case sensitive) */
+static char dict_name[64] = "/skk/skk.dic";
+static char user_name[64] = "/skk/user.dic";
+#else
 static char dict_name[64] = "/SKK/SKK.DIC";
 static char user_name[64] = "/SKK/USER.DIC";
+#endif
 
 /* ------------------------------------------------------------- dictionary files */
 
