@@ -6,6 +6,7 @@
 \   0.1.0  2026-10-03  Initial release.
 \   0.1.0  2026-10-03  IRQ1 fast path (UART receive ring), kernel runs with IRQ1 open (hal-kenter/kleave).
 \   0.1.0  2026-10-25  y_resume entry for the scheduler.
+\   0.1.0  2026-10-26  IRQ0 fast path (the timer tick counted in the stub).
 \ ============================================================
 \ ===========================================================================
 \  HAL for YSD9000_poc: everything machine dependent in the microkernel.
@@ -62,7 +63,7 @@ ASM:
         xstub xs_bus, 7
         xstub xs_brk, 8
         xstub xs_trap0, 16
-        xstub xs_irq0, 32
+        xstub xs_irq0_full, 32
         xstub xs_irq1_full, 33
 
 ; ---- IRQ1 fast path: the UART receive interrupt is served here, in a few hundred clocks, so that the line rate of
@@ -119,6 +120,52 @@ rx_ret: popm  #7
         reti
 rx_wake:popm  #7
         bra   xs_irq1_full
+
+; ---- IRQ0 fast path: the timer tick.  Most ticks only count: the running task is a user task (the timer is closed in the kernel), nobody sleeps (no
+; wake-up to look for), and its time slice goes on (or is used up with nobody of its class or a better one waiting: it gets a new slice).  The tick is then
+; counted here in a few dozen clocks, and the task goes on with the RETI; everything else (a sleeper to wake, a task to preempt) takes the full path
+; (the Forth kernel event).  Nothing is changed before the decision, so the full path counts the tick itself.
+        .align 2
+xs_irq0:
+        pushm #7                        ; r0, r1, r2
+        mov   r0,[sp+8]                 ; saved PSW: from user mode?
+        and   r0,#0x100
+        jeq   t_slow
+        mov   r1,[v_cur_tcb]
+        tst   r1,r1
+        jeq   t_slow
+        mov   r0,[r1+k_tcb_state]
+        cmp   r0,#k_s_run
+        jne   t_slow
+        mov   r0,[v_nsleepers]
+        tst   r0,r0
+        jne   t_slow                    ; wake-sleepers has to look at the sleepers
+        mov   r2,[r1+k_tcb_slice]
+        tst   r2,r2
+        jeq   t_slow                    ; (a slice of 0 is the business of the scheduler)
+        dec   r2
+        jeq   t_last                    ; the slice is used up now
+        st    r2,[r1+k_tcb_slice]
+t_tick: mov   r0,#0x23
+        stb   r0,[0xFC90]               ; YSD8002: acknowledge and re-arm (hal-timer-ack)
+        mov   r0,[v_ticks]
+        add   r0,#1
+        st    r0,[v_ticks]
+        jne   t_done
+        mov   r0,[v_ticks_hi]
+        add   r0,#1
+        st    r0,[v_ticks_hi]
+t_done: popm  #7
+        reti
+t_last: mov   r0,[v_ready_mask]         ; used up: a task of the same class or a better one waits? then the scheduler decides
+        ldb   r0,[r0+v_prio_of_mask]
+        cmp   r0,[r1+k_tcb_prio]
+        jls   t_slow                    ; (best waiting class <= its class)
+        mov   r2,#k_slice_ticks         ; nobody: a new slice
+        st    r2,[r1+k_tcb_slice]
+        bra   t_tick
+t_slow: popm  #7
+        bra   xs_irq0_full
         xstub xs_bad, 63
 
         .align 2
