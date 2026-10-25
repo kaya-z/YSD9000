@@ -37,6 +37,7 @@
 #define APOOL   2000
 #endif
 #define NVARS   (26 * 37)
+#define BASIC_VERSION "1.1"     /* 1.0: the interpreter of the text; 1.1: the internal form (tokens, compiled expressions), f_div and f_from_long in assembler */
 #define STRL    48
 #define LINEMAX 200
 #define FORMAX  8
@@ -1526,7 +1527,7 @@ int main(int argc, char **argv)
         flush();
         return 0;
     }
-    outs(BASIC_NAME " 1.0  (c) 2026 YUKARI Semiconductor Devices\n");
+    outs(BASIC_NAME " " BASIC_VERSION "  (c) 2026 YUKARI Semiconductor Devices\n");
     {
         char t[24];
         u16 n = (u16)(PGM - (u16)(pend - pool));

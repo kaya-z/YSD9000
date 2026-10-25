@@ -13,6 +13,7 @@
 \   0.1.0  2026-10-03  Dispatch of the new system calls.
 \   0.1.0  2026-10-03  Boot mode banner (ROMFS / DOS).
 \   0.1.0  2026-10-25  syscall in assembler for the message calls and SYS_YIELD.
+\   0.1.0  2026-10-26  SORA has its own version (.sora-ver, 0.2.0), not the version of the project (version.fs).
 \   0.1.0  2026-10-26  Banner lines of at most 80 columns (the HDMI screen wrapped them); "SORA: system halted" at shutdown.
 \ ============================================================
 \ ===========================================================================
@@ -151,10 +152,11 @@ y_slow: .word {syscall-forth}, {exit}
     idle-addr 0 r@ init-frame
     r@ enq  r> drop ;
 
+: .sora-ver ( -- )  ." 0.2.0" ;          \ the version of SORA (docs/OS.md); the sources carry the version of the project (version.fs)
 : banner ( -- )
     cr
     ."    ____    ___   ____      _    " cr
-    ."   / ___|  / _ \ |  _ \    / \       SORA microkernel " .ver cr
+    ."   / ___|  / _ \ |  _ \    / \       SORA microkernel " .sora-ver cr
     ."   \___ \ | | | || |_) |  / _ \      Stack-Oriented Resource Arbiter" cr
     ."    ___) || |_| ||  _ < / ___ \" cr
     ."   |____/  \___/ |_| \_\/_/   \_\" cr

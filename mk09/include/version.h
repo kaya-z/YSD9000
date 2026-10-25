@@ -12,11 +12,13 @@
  *                    programs start at 6.  (The version is the one of the whole system, not of a server.)
  *   1.3  2026-10-24  mk_tinfo gives the stack figures of a task (taskinfo_t.stk / stkend; `stk` works again with the separate address spaces);
  *                    PM's start-up message lists MM and asks it ("MK09: mm      24 frames of 4 KB for programs").
+ *   1.4  2026-10-26  the timer tick is counted in the interrupt entry when nothing needs the kernel (entry.s xs_irq0, fast path); f_div and
+ *                    f_from_long of the BASIC in assembler; BASIC 1.1 (the program in an internal form, compiled expressions).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.3"
+#define MK09_VERSION    "1.4"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif
