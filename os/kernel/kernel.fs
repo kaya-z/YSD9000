@@ -15,7 +15,7 @@
 \   0.1.0  2026-10-25  syscall in assembler for the message calls and SYS_YIELD.
 \ ============================================================
 \ ===========================================================================
-\  YMK: kernel main.  Image = HAL (asm) + portable Forth kernel.
+\  SORA: kernel main.  Image = HAL (asm) + portable Forth kernel.
 \ ===========================================================================
 include core.fs
 0 CONSTANT DEBUG
@@ -152,11 +152,11 @@ y_slow: .word {syscall-forth}, {exit}
 
 : banner ( -- )
     cr
-    ."   __   __  __  __   _  __" cr
-    ."   \ \ / / |  \/  | | |/ /     YMK microkernel " .ver cr
-    ."    \ V /  | |\/| | | ' /      YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr
-    ."     | |   | |  | | | . \ " cr
-    ."     |_|   |_|  |_| |_|\_\" cr
+    ."    ____    ___   ____      _    " cr
+    ."   / ___|  / _ \ |  _ \    / \       SORA microkernel " .ver cr
+    ."   \___ \ | | | || |_) |  / _ \      Stack-Oriented Resource Arbiter" cr
+    ."    ___) || |_| ||  _ < / ___ \     YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr
+    ."   |____/  \___/ |_| \_\/_/   \_\" cr
     cr
     ."   boot mode : " boot_mode @ if ." DOS  (OS and programs loaded from the SD card)" else ." ROMFS  (kernel and programs in ROM)" then cr ;
 : banner-memory ( -- )

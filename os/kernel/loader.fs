@@ -11,7 +11,7 @@
 \   0.1.0  2026-10-03  Program archive location from prog_ppn.
 \ ============================================================
 \ ===========================================================================
-\  YMK program loader: ROM file system (physical 0x80000) -> new task
+\  SORA program loader: ROM file system (physical 0x80000) -> new task
 \    dir page : +0 'RF' (0x4652)  +2 count  +4.. entries of 16 bytes {name[8], ppn, size, rsv[4]}
 \    image    : header page (16-byte YXE header), text starting on the next page (executed in place),
 \               then the initialised data bytes right after the (even-padded) text.

@@ -12,7 +12,7 @@
  *   0.1.0  2026-10-04  FS_PROG, SYS_ROMREAD, ysd_fs_prog, ysd_taskflags.
  *   0.1.0  2026-10-18  BLK_WRITE; FS_CREATE/WRITE/TRUNC/UNLINK/RENAME, FS_STATFS, new error codes, ysd_fs_create/write/... (YFS version 2).
  * ============================================================ */
-/* YMK user API for C programs (system calls over IPC, console service protocol). */
+/* SORA user API for C programs (system calls over IPC, console service protocol). */
 #ifndef _YSDOS_H
 #define _YSDOS_H
 

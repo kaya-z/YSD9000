@@ -1,5 +1,9 @@
 # プロセスサーバ(pm)
 
+名称「**SORA — Stack-Oriented Resource Arbiter**  
+A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
+(旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
+
 プロセスの「方針と管理」をカーネルの外のサーバ(`os/user/pm.c`、C)に移した。カーネルには「仕組み」だけを残している。
 
 | | カーネル(仕組み) | pm サーバ(方針・管理) |

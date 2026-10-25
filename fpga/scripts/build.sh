@@ -10,7 +10,7 @@
 # ============================================================
 # Build the bitstream for the Tang Nano 9K with the Gowin IDE (command line).
 #   fpga/scripts/build.sh [IDE_DIR]
-# The boot ROM image is build/fpga/kernel_fpga.hex (`make build/fpga/kernel_fpga.hex`: the YMK kernel with the UART-boot loader).
+# The boot ROM image is build/fpga/kernel_fpga.hex (`make build/fpga/kernel_fpga.hex`: the SORA kernel with the UART-boot loader).
 # Result: build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs  (SD_WRITE_EN=0, read only: build/fpga/tn9k_ro/impl/pnr/ysd9000_tn9k_ro.fs; CPU_FAST=1: ..._fast)     program it with:  openFPGALoader -b tangnano9k FILE
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)

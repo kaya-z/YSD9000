@@ -61,7 +61,7 @@
   - `memfuse`(段階 2): 1 度だけ使うワードのロードを ADD/SUB/AND/OR/XOR と比較の右オペランドのメモリ参照に(`sub r3,[_g]`)。
   - `postinc`(段階 2): `*p++` を ISA の `[Rb]+` に(コピーと加算が要らない)。
   - インライン展開(`inline.c`): 翻訳単位の関数をためてから最適化し、小さい関数(呼び出しより大きくならないもの)と、1 回しか呼ばれない static 関数を呼び出し側へコピーする。参照されなくなった static 関数は出力しない。パラメータは読むだけの関数だけ、asm・割込み・naked・再帰は対象外。
-  段階 1(IR の書換え)の後でインライン展開し、段階 2(メモリオペランドと `[Rb]+`)は最後。結果: Dhrystone 967 → 1277 Dhrystones/s(+32%)、ループと配列のベンチマークで 約 1.47 倍、コードは同じかやや小さい。`tests/c/t_opt2.c` が各パスの意味(エイリアス、ループ不変式、`[Rb]+` の形)を `-O0`/`-O1`/`-O2` で確かめ、全 OS(YMK、FUZIX、MK09)を `-O2` でビルドして全テストが通ることを確認してある(`OPT=-O2 make test`)。既定は `-O2`(`Makefile` の `OPT`、`mk09/Makefile` の `OPT`。FUZIX も `OPT`)。`OPT=-O1 make ...` で従来の `-O1`。
+  段階 1(IR の書換え)の後でインライン展開し、段階 2(メモリオペランドと `[Rb]+`)は最後。結果: Dhrystone 967 → 1277 Dhrystones/s(+32%)、ループと配列のベンチマークで 約 1.47 倍、コードは同じかやや小さい。`tests/c/t_opt2.c` が各パスの意味(エイリアス、ループ不変式、`[Rb]+` の形)を `-O0`/`-O1`/`-O2` で確かめ、全 OS(SORA、FUZIX、MK09)を `-O2` でビルドして全テストが通ることを確認してある(`OPT=-O2 make test`)。既定は `-O2`(`Makefile` の `OPT`、`mk09/Makefile` の `OPT`。FUZIX も `OPT`)。`OPT=-O1 make ...` で従来の `-O1`。
 - レジスタ割付: 線形走査、r2–r7 caller-saved / r8–r14 callee-saved(ABI.md)。
 - OS をフリースタンディングで書くための機能: `__attribute__((interrupt))`(RETI/全保存)、`naked`、`section("…")`、`asm()`、`volatile`、`static inline`。例: `tests/c/t_osc.c`(C で書いたミニ OS: 割込み+asm コンテキストスイッチ)。
 
@@ -79,12 +79,12 @@ C コンパイラ側で OS 記述に必要な機能: `interrupt` / `naked` / `se
 - コロン定義はスレッデッドコード(`call __docol` + ワード列)、`NEXT = jmp [ip]+`(7 クロック)。
 - `CODE name … END-CODE` / `ASM: … ;ASM` でアセンブラを直接記述。`{word}` はそのワードのラベルに展開。
 - `CONSTANT` は `.equ k_<name>` も出力 → asm からも参照可能。`[IF] [ELSE] [THEN]`、`[ DEBUG ]`、`IMMEDIATE`、`DO/LOOP/+LOOP/LEAVE/UNLOOP`、`BEGIN/WHILE(複数)/REPEAT/UNTIL/AGAIN`、`CASE/OF`、文字列 `."`(`(.")` / `(s")` プリミティブ)、`VARIABLE`、`CREATE`。
-- ヘッダ生成(`[link][flags|len][name]`)で常駐の外部インタプリタ(`forth/outer.fs`)が実行時にワードを検索/コンパイル可能(YMK のシェルが使用)。`-nohead` で省サイズ。
+- ヘッダ生成(`[link][flags|len][name]`)で常駐の外部インタプリタ(`forth/outer.fs`)が実行時にワードを検索/コンパイル可能(SORA のシェルが使用)。`-nohead` で省サイズ。
 - レジスタ: データスタック=sp(r15)、rp=r14、ip=r13、w=r12、tos=r11。
 
 ## その他
 - `ysd-mkfuzixbin` — FUZIX 実行形式のヘッダ付け(`docs/FUZIX.md`)。
-- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — YMK の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-f セクタ数` はボリュームの終わりに付ける空き領域(既定 2048 = 1 MB。YFS 版数 2 で書込み可。`-f 0` は読出し専用の版数 1)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
+- `ysd-ar` — `ysd-ar rc lib.a a.o b.o`(libc 等)。`ysd-objdump` — オブジェクト/シンボルダンプ(逆アセンブラ共有)。`ysd-mkromfs [-b PPN] -o rom.bin name=file.yxe …` — SORA の ROMFS 作成(`-b`: アーカイブを置く物理フレーム。既定 0x80=プログラム ROM)。`ysd-mkdisk -o disk.img -k kernel.bin -m kernel.map -r romfs.bin -b PPN` — SD カードイメージ(ブートブロック + カーネル + プログラムアーカイブ)の作成。`-a /パス=ホストファイル`/`-d /ディレクトリ` は YFS ボリューム(`docs/FS.md`)を追加(OS 無しなら LBA 0 のデータカード)。`-f セクタ数` はボリュームの終わりに付ける空き領域(既定 2048 = 1 MB。YFS 版数 2 で書込み可。`-f 0` は読出し専用の版数 1)。`-p N`/`-z N` はテスト用のパターン/ゼロディスク(OS 無し)。`make run-dos` で SD から起動。
 
 ## 拡張・移植のロードマップ
 float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィールド / C++ は未対応。RTL 実装は `docs/ISA.md` §10 と `ref/` の周辺 RTL を再利用可能。

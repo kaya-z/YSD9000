@@ -21,7 +21,7 @@
  *   LBA 0        boot block ("YOS1" header, see docs/OS.md): kernel/program locations, load frames, 16-bit
  *                word checksums of both images, name, file system volume (+64 LBA, +68 sectors); the header
  *                words sum to 0 (header checksum).
- *   LBA 1..      kernel image: logical addresses 0.. of the YMK kernel (vectors, text, rodata, initial data)
+ *   LBA 1..      kernel image: logical addresses 0.. of the SORA kernel (vectors, text, rodata, initial data)
  *   next         program archive (ROMFS 'RF' format built with ysd-mkromfs -b PPN) loaded to RAM frame PPN
  * The boot loader (os/hal/sdboot.s) loads both into RAM, verifies the checksums and starts the kernel in DOS mode.
  */
@@ -133,7 +133,7 @@ static unsigned sum16(const uint8_t *p, size_t n) { unsigned s = 0; for (size_t 
 int main(int argc, char **argv)
 {
     ysd_version_check(argc, argv, "ysd-mkdisk");
-    const char *out = "disk.img", *kfile = NULL, *mapf = NULL, *rfile = NULL, *name = "YMK";
+    const char *out = "disk.img", *kfile = NULL, *mapf = NULL, *rfile = NULL, *name = "SORA";
     unsigned pppn = 0x50, kppn = 0, pattern = 0, zero = 0, nfiles = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];

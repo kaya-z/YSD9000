@@ -1,7 +1,7 @@
 # YSD9000_poc
 
 16bit データ / 20bit アドレス / 16bit 外部バス / 4 MHz の CPU **YSD9000_poc**、周辺 YSD8001(UART)・YSD8002(タイマ)・YSD8003/8003A(SD カード)・YSD8004(割込みコントローラ)・YSD8005(HDMI テキストディスプレイ)、
-ツールチェーン一式、OS 3 種(マイクロカーネル YMK、FUZIX の移植、MK09 の移植)、Tang Nano 9K の FPGA 版の一括実装です。シミュレータと実機(FPGA ボード)で同じソフトが動きます。
+ツールチェーン一式、OS 3 種(マイクロカーネル SORA — Stack-Oriented Resource Arbiter、FUZIX の移植、MK09 の移植)、Tang Nano 9K の FPGA 版の一括実装です。シミュレータと実機(FPGA ボード)で同じソフトが動きます。
 シミュレータまでは全てこのリポジトリ内で完結します(外部依存は C コンパイラと make のみ)。FUZIX のソースは `make fuzix-src` で取得し、FPGA の合成には Gowin IDE が要ります。
 
 | ディレクトリ | 内容 |
@@ -11,7 +11,7 @@
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
 | `forth/` | Forth ランタイム(DTC 内部インタプリタ、コアワード、常駐外部インタプリタ) |
-| `os/` | YMK: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth)・C ユーザプログラム、SD ブートローダ(`os/hal/sdboot.s`) |
+| `os/` | SORA: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth)・C ユーザプログラム、SD ブートローダ(`os/hal/sdboot.s`) |
 | `fuzix/` | FUZIX の移植(カーネルの CPU/プラットフォーム部、libc、アプリ、ルートファイルシステム。`docs/FUZIX.md`) |
 | `mk09/` | MK09 マイクロカーネルの移植(カーネル、TTY/DISK/FS/PM サーバ、シェルとコマンド、ツール、テスト。`docs/MK09.md`) |
 | `fpga/` | Tang Nano 9K 版: CPU と SoC の RTL(`rtl/`)、ピンとタイミングの制約、ビルドと書き込みのスクリプト、Verilator のモデル(`sim/`)。`docs/FPGA.md` |
@@ -22,16 +22,16 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・YMK の書込み・貼り付けも含めて 303 pass)
-make run-dos    # SD カードイメージから YMK を読み込んで起動(DOS モード。UART=標準入出力)
-make run-os     # YMK を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
+make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含めて 303 pass)
+make run-dos    # SD カードイメージから SORA を読み込んで起動(DOS モード。UART=標準入出力)
+make run-os     # SORA を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
 make run-mk09   # MK09
-bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHAIN.md). The system (libraries, YMK, FUZIX, MK09) is built with -O2; OPT=-O1 make ... for -O1
+bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHAIN.md). The system (libraries, SORA, FUZIX, MK09) is built with -O2; OPT=-O1 make ... for -O1
 ```
 
 ベアメタルの Dhrystone(`build/dhrystone.hex`)はシミュレータで `bin/ysd-sim -D 2000 build/dhrystone.hex`。
-結果(4 MHz): `-O2`(既定)で 約 1496 Dhrystones/s ≈ 0.85 DMIPS(DMIPS/MHz 0.21)、`-O1` では 約 1249 Dhrystones/s ≈ 0.71 DMIPS(`strcpy` / `strcmp` を手書きアセンブラにする前は 1277 と 966。`docs/PERFORMANCE.md`)。YMK ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
+結果(4 MHz): `-O2`(既定)で 約 1496 Dhrystones/s ≈ 0.85 DMIPS(DMIPS/MHz 0.21)、`-O1` では 約 1249 Dhrystones/s ≈ 0.71 DMIPS(`strcpy` / `strcmp` を手書きアセンブラにする前は 1277 と 966。`docs/PERFORMANCE.md`)。SORA ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
 
 ## 実機(Tang Nano 9K)
 
@@ -51,7 +51,7 @@ make fpga-sim            # Verilator のモデル(CPU 単体と SoC 全体)
 
 | OS | イメージ | 実機で確認したこと |
 |---|---|---|
-| YMK | `build/disk.img` | 起動、シェルと Forth、プログラムの実行、SD 上のアプリ、貼り付け |
+| SORA | `build/disk.img` | 起動、シェルと Forth、プログラムの実行、SD 上のアプリ、貼り付け |
 | FUZIX | `build/fuzix/fuzix.img`(`/dev/hd1` = SD カード、`/mnt`) | 起動、V7 シェル、ファイルの書込み、`shutdown`(次の起動で `fsck` が要らない)、貼り付け |
 | MK09 | `mk09/build/mk09.img`(FAT16) | 起動、ファイルの作成とコピー、リセット後の読み戻し、`shutdown`、貼り付け(16 行) |
 
@@ -79,17 +79,17 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.1.0 | 2026-10-04 | プロセスサーバ |
 | 0.1.0 | 2026-10-04 | メモリサーバ |
 | 0.1.0 | 2026-10-09 | FUZIX の移植(`make fuzix-src` / `fuzix-image` / `run-fuzix`、`docs/FUZIX.md`) |
-| 0.1.0 | 2026-10-12 | FPGA 版(Tang Nano 9K): CPU の RTL、周辺、SoC、UART ブート。実機で YMK と FUZIX が起動(`docs/FPGA.md`) |
+| 0.1.0 | 2026-10-12 | FPGA 版(Tang Nano 9K): CPU の RTL、周辺、SoC、UART ブート。実機で SORA と FUZIX が起動(`docs/FPGA.md`) |
 | 0.1.0 | 2026-10-16 | MK09(MC6809 のマイクロカーネル)の移植(`make mk09` / `run-mk09`、`docs/MK09.md`)。シミュレータは WAIT で標準出力を flush |
 | 0.1.0 | 2026-10-17 | YSD8003A(YSD8003 に 1 ブロック書込みを追加)を設計し、シミュレータに実装(`ysd-sim -sd 8003a`、`docs/YSD8003A.md`) |
 | 0.1.0 | 2026-10-17 | 周辺(YSD8001〜YSD8004)の仕様適合確認(シミュレータと RTL の両方、`tests/periph/`)、YSD8005(HDMI テキストディスプレイ)をシミュレータと RTL に追加、FPGA の資源(LUT 数)の表(`docs/FPGA.md`) |
 | 0.1.0 | 2026-10-17 | 実機で FUZIX と MK09 が SD カードから起動し、カードへの書込みが残ることを確認(`make fpga-bit-sdw`、`fpga/scripts/sdtest.py`) |
 | 0.1.0 | 2026-10-17 | 通常のビットストリームを書込み有効(YSD8003A)に。フラッシュに書いて、電源投入で SD カードから起動する運用(`docs/FPGA.md`) |
-| 0.1.0 | 2026-10-18 | FPGA の CPU クロックを仕様の 4 MHz に(33.75 MHz 版は `make fpga-bit-fast`)、UART を 9600 baud に。LED1 を SYSTEM READY に。YMK の改行を CR LF に |
-| 0.1.0 | 2026-10-18 | FUZIX: 起動時の u_data クリア(実機の RAM のゴミで落ちていた)、`ps` の修正、`shutdown` / `halt`。MK09: 受信をカーネルの割り込みで取る形に(貼り付けが欠けない)。YMK、FUZIX、MK09 の 3 つとも 4 MHz・9600 baud の実機で確認 |
-| 0.1.0 | 2026-10-18 | ysd-cc に `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式の移動、メモリオペランド、`[Rb]+`、インライン展開)。Dhrystone +32%。全 OS(YMK、FUZIX、MK09)を `-O2` でビルドして全テストが通る(`docs/TOOLCHAIN.md`) |
-| 0.2.0 | 2026-10-18 | ソフトリセット: 周辺 YSD8F00 に RESET(FFF06、`docs/ISA.md` 0.2.0)。`reboot` が YMK、FUZIX、MK09 でシステムをリセットして再起動する(シミュレータと RTL)。`docs/` の改版番号を更新 |
-| 0.3.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2、ビットマップ)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。ブート ROM が起動時に版数(1.0.0)を表示(`docs/FS.md`、`docs/OS.md`) |
+| 0.1.0 | 2026-10-18 | FPGA の CPU クロックを仕様の 4 MHz に(33.75 MHz 版は `make fpga-bit-fast`)、UART を 9600 baud に。LED1 を SYSTEM READY に。SORA の改行を CR LF に |
+| 0.1.0 | 2026-10-18 | FUZIX: 起動時の u_data クリア(実機の RAM のゴミで落ちていた)、`ps` の修正、`shutdown` / `halt`。MK09: 受信をカーネルの割り込みで取る形に(貼り付けが欠けない)。SORA、FUZIX、MK09 の 3 つとも 4 MHz・9600 baud の実機で確認 |
+| 0.1.0 | 2026-10-18 | ysd-cc に `-O2`(定数乗算、CSE、`[Rb+sym]`、ループ不変式の移動、メモリオペランド、`[Rb]+`、インライン展開)。Dhrystone +32%。全 OS(SORA、FUZIX、MK09)を `-O2` でビルドして全テストが通る(`docs/TOOLCHAIN.md`) |
+| 0.2.0 | 2026-10-18 | ソフトリセット: 周辺 YSD8F00 に RESET(FFF06、`docs/ISA.md` 0.2.0)。`reboot` が SORA、FUZIX、MK09 でシステムをリセットして再起動する(シミュレータと RTL)。`docs/` の改版番号を更新 |
+| 0.3.0 | 2026-10-18 | SORA のファイルシステムが書込み可に(YFS 版数 2、ビットマップ)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。ブート ROM が起動時に版数(1.0.0)を表示(`docs/FS.md`、`docs/OS.md`) |
 | 0.4.0 | 2026-10-19 | HDMI(YSD8005)が漢字を出す(UTF-8 / EUC-JP / Shift_JIS、JIS X 0208 の第 1 水準まで)。sim09 の FPGA 実装を取り込み、PSRAM の調停器、フラッシュからの漢字画像の読み込みを追加(`docs/YSD8005.md` §8、`docs/FPGA.md`) |
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版が起動時に RAM(512 KB)を検査して `MEMORY CHECK >>>> OK 512K` を出す(sim09 の FPGA 版に合わせた。`docs/FPGA.md`) |
 | 0.4.2 | 2026-10-20 | `strcpy` / `strcmp` を手書きアセンブラのライブラリに(`lib/strasm.s`、2 バイト境界ならワード単位)、コンパイラが文字列リテラルを偶数番地に置く。Dhrystone 1277 → 1496 D/s(+17%)。性能の検討を `docs/PERFORMANCE.md` に |
@@ -111,9 +111,10 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.18 | 2026-10-24 | MK09: メモリ管理を PM から完全に分離し、独立したサーバのタスク `MM`(`servers/mm.c`)にした(`docs/MK09.md` 0.13.0) |
 | 0.4.19 | 2026-10-24 | MK09 1.3: `stk` を直した(カーネルがスタックの未使用量を数える)、起動メッセージに MM を表示 |
 | 0.4.20 | 2026-10-24 | MK09 の BASIC を内部形式(トークンと式のコンパイル)に書き直した。マンデルブロ 1 回: ISA の見積り 388M → 246M クロック(docs/MK09.md 0.15.0) |
-| 0.4.21 | 2026-10-25 | YMK の IPC とスケジューラをアセンブラ化(docs/OS.md 0.5.0)。`CALL` 往復 約 20800 → 約 4500 クロック、`YIELD` 約 6500 → 約 1900 クロック。測定用 `ipcbench`。実機で YMK が起動直後に panic した原因はブート RAM(ブロック RAM)が 2 ポートに合成されて 1 ビット化けていたこと: `ysd_soc.v` 0.3.3 で修正(docs/FPGA.md 0.2.9)。実機で YMK の IPC ストレス試験が通ることを確認 |
-| 0.4.22 | 2026-10-25 | YMK に日本語ワープロ `jwp` を移植(SD カードの `/bin/jwp`、SKK 辞書 `/skk/skk.dic`。docs/JWP.md の YMK 版)。libos を分割 |
-| 0.4.23 | 2026-10-26 | YMK に MK09 の BASIC を移植(SD の `/bin/basic`、`^C` で中断。プログラムの読み込みを PM に移して 33 KB の実行ファイルを起動できるように。プログラム領域は 1800 バイトに制限: docs/OS.md 0.7.0)。コンソールのサーバに `CON_POLL` |
-| 0.4.24 | 2026-10-26 | YMK のタイマ割り込みの高速経路(tick を入口で数えて reti)。BASIC のマンデルブロ 実機 112 → 105 秒(docs/OS.md 0.8.0) |
+| 0.4.21 | 2026-10-25 | SORA の IPC とスケジューラをアセンブラ化(docs/OS.md 0.5.0)。`CALL` 往復 約 20800 → 約 4500 クロック、`YIELD` 約 6500 → 約 1900 クロック。測定用 `ipcbench`。実機で SORA が起動直後に panic した原因はブート RAM(ブロック RAM)が 2 ポートに合成されて 1 ビット化けていたこと: `ysd_soc.v` 0.3.3 で修正(docs/FPGA.md 0.2.9)。実機で SORA の IPC ストレス試験が通ることを確認 |
+| 0.4.22 | 2026-10-25 | SORA に日本語ワープロ `jwp` を移植(SD カードの `/bin/jwp`、SKK 辞書 `/skk/skk.dic`。docs/JWP.md の SORA 版)。libos を分割 |
+| 0.4.23 | 2026-10-26 | SORA に MK09 の BASIC を移植(SD の `/bin/basic`、`^C` で中断。プログラムの読み込みを PM に移して 33 KB の実行ファイルを起動できるように。プログラム領域は 1800 バイトに制限: docs/OS.md 0.7.0)。コンソールのサーバに `CON_POLL` |
+| 0.4.24 | 2026-10-26 | SORA のタイマ割り込みの高速経路(tick を入口で数えて reti)。BASIC のマンデルブロ 実機 112 → 105 秒(docs/OS.md 0.8.0) |
+| 0.5.0 | 2026-10-26 | YMK を SORA(Stack-Oriented Resource Arbiter)と改名。カーネル本体は `sora` |
 | 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
 | 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |

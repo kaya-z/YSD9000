@@ -7,7 +7,7 @@
 \   0.1.0  2026-10-04  MEMINFO reports resident heap pages.
 \ ============================================================
 \ ===========================================================================
-\  YMK pager support: the mechanisms behind the memory server (os/user/mm.c; docs/MM.md)
+\  SORA pager support: the mechanisms behind the memory server (os/user/mm.c; docs/MM.md)
 \    - a page fault of a task inside its lazy heap [TCB_HEAPLO, TCB_BRK) blocks the task (S_FAULT), queues a fault
 \      record and notifies the pager (TAG_FAULT); the pager decides (quota, out of memory), then asks the kernel to
 \      map a zeroed frame (SYS_MAPNEW) and to retry the instruction (SYS_RESUME) or to kill the task

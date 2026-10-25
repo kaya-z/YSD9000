@@ -9,7 +9,7 @@
 - [x] libc (lib/): string/stdio/stdlib/ctype/rt(long乗除算)、bare-metal crt0
 - [x] Dhrystone 2.1 (bench/dhrystone.c): 検証値OK。2000runs = 966 D/s (0.55 DMIPS)
 - [x] Forth コンパイラ ysd-forth (「Forceコンパイラ」= Forth と解釈): Forth→DTCアセンブリ、CODE/ASM:=インラインasm、[IF]、ヘッダ/immediate
-- [x] OS(YMK): Forthカーネル+HAL(asm)、同期IPC、ユーザランド(C/Forth)、UARTコンソールサーバ、Forthシェル、ROMFS、`make run-os`
+- [x] OS(SORA): Forthカーネル+HAL(asm)、同期IPC、ユーザランド(C/Forth)、UARTコンソールサーバ、Forthシェル、ROMFS、`make run-os`
 - [x] ドキュメント(README/TOOLCHAIN/ABI/OS/PERIPHERALS)、テストスイート(51項目 全pass)
 - [x] SD カード対応: YSD8003 ストレージコントローラ(sim `-S`)、ブートローダ(os/hal/sdboot.s)、DOS モード/ROMFS モード、ysd-mkdisk、`make run-dos`
 - [x] SD カード上のアプリ起動: sdrv(ブロックドライバ)、fs(YFS サーバ)、SYS_EXEC/PUTDATA/GETDATA、シェルの ls/cat/run(docs/FS.md)

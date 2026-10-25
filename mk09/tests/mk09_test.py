@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Tests of MK09 on the YSD9000_poc simulator (ysd-sim).  Run `make` in mk09/ first (and `make` in the top directory).
 
-Boots build/mk09.img (YMK boot loader of ../os/hal/sdboot.s), drives the console through a pipe (one command at a time, waiting for the prompt) and checks the shell,
+Boots build/mk09.img (SORA boot loader of ../os/hal/sdboot.s), drives the console through a pipe (one command at a time, waiting for the prompt) and checks the shell,
 the programs, the file system (the writes of the disk server go to a RAM overlay, so the checks read the files back)
 and the kernel's treatment of wrong system calls.      Run:  tests/mk09_test.py [-v]"""
 import os, re, select, shutil, subprocess, sys, tempfile, time

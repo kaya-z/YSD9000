@@ -1,5 +1,9 @@
 # メモリサーバ(mm)
 
+名称「**SORA — Stack-Oriented Resource Arbiter**  
+A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
+(旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
+
 メモリ管理の「方針と管理」をカーネルの外のサーバ(`os/user/mm.c`、C)に移した。**ページャ**の方式で、カーネルは仕組み(フレーム、ページマップ、ページフォルトの転送)だけを持つ。
 
 | | カーネル(仕組み) | mm サーバ(方針・管理) |

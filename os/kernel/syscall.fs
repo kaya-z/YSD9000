@@ -11,7 +11,7 @@
 \   0.1.0  2026-10-03  sbrk limit C000 for the IRQ owner (RX ring page).
 \ ============================================================
 \ ===========================================================================
-\  YMK system calls, task lifecycle, timer
+\  SORA system calls, task lifecycle, timer
 \ ===========================================================================
 VARIABLE dead-tid
 

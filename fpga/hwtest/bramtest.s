@@ -5,10 +5,10 @@
 ; History :
 ;   0.1.0  2026-10-25  Initial release.
 ; ============================================================
-; Test of the boot RAM (block RAM, logical 8000-BFFF) on the board with the access patterns of the YMK kernel (stacks with -[sp] / [sp]+, SWAP = xchg,
+; Test of the boot RAM (block RAM, logical 8000-BFFF) on the board with the access patterns of the SORA kernel (stacks with -[sp] / [sp]+, SWAP = xchg,
 ; bytes, ...) and a scan of the whole RAM with 6 patterns.  It is a "kernel" for the boot loader: build and run it with fpga/hwtest/run.sh.
 ; It found the single-bit errors of the block RAM that was inferred as a dual-port RAM (ysd_soc.v 0.3.3).
-; BRAM diagnostic "kernel" for the YMK boot loader: tests the boot RAM (logical 8000-BFFF) with the access patterns of the Forth kernel
+; BRAM diagnostic "kernel" for the SORA boot loader: tests the boot RAM (logical 8000-BFFF) with the access patterns of the Forth kernel
         .section .vectors, "x"
         .rept 64
         .word hang

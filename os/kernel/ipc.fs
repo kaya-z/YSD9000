@@ -10,7 +10,7 @@
 \   0.1.0  2026-10-25  The message calls and irq-dev in assembler.
 \ ============================================================
 \ ===========================================================================
-\  YMK IPC: synchronous rendezvous messages (tag + 3 words in r2..r5), call/reply, IRQ notification
+\  SORA IPC: synchronous rendezvous messages (tag + 3 words in r2..r5), call/reply, IRQ notification
 \    r0 = syscall number / (on return) status or sender,  r1 = peer
 \ ===========================================================================
 $F000 CONSTANT TAG_IRQ                   \ notification tag: TAG_IRQ + irq number

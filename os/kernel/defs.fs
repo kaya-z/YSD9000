@@ -12,7 +12,7 @@
 \   0.1.0  2026-10-03  Boot parameter variables replace ROM_PAGE0.
 \ ============================================================
 \ ===========================================================================
-\  YSD9000_poc microkernel (YMK): constants shared by kernel, HAL and the user ABI
+\  YSD9000_poc microkernel (SORA): constants shared by kernel, HAL and the user ABI
 \  (CONSTANT names with underscores are also visible to CODE/ASM: bodies as k_<name>)
 \ ===========================================================================
 

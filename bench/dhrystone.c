@@ -19,7 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef OS_USER
-#include "ysdos.h"                  /* running under YMK in user mode: time with the CPU clock counter */
+#include "ysdos.h"                  /* running under SORA in user mode: time with the CPU clock counter */
 #else
 #include "ysd9000.h"                /* bare metal: time with the YSD8002 SW_START/SW_STOP registers */
 #endif
@@ -101,7 +101,7 @@ int main(void)
 
     printf("\n");
 #ifdef OS_USER
-    printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, YMK user mode\n");
+    printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, SORA user mode\n");
 #else
     printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, bare metal\n");
 #endif

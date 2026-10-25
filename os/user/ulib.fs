@@ -6,7 +6,7 @@
 \   0.1.0  2026-10-03  Initial release.
 \ ============================================================
 \ ===========================================================================
-\  User-mode Forth library: system call words over the YMK ABI
+\  User-mode Forth library: system call words over the SORA ABI
 \    messages are (tag w1 w2 w3) in r2..r5;  peer in r1;  syscall number in r0
 \ ===========================================================================
 include core.fs

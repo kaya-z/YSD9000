@@ -28,7 +28,7 @@
  * Keys: see the help line, docs/JWP.md.
  */
 #ifdef YMK
-#include "jwp_ymk.h"       /* YMK (os/user/jwp_ymk.h): the types, the string functions and the sc_ functions below on the file system server */
+#include "jwp_ymk.h"       /* SORA (os/user/jwp_ymk.h): the types, the string functions and the sc_ functions below on the file system server */
 #else
 #include "types.h"
 #include "mklib.h"

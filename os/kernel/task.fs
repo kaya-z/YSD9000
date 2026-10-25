@@ -10,7 +10,7 @@
 \   0.1.0  2026-10-25  Ready queues and the scheduler (enq, schedule) in assembler.
 \ ============================================================
 \ ===========================================================================
-\  YMK tasks: TCB table, ready queues, scheduler
+\  SORA tasks: TCB table, ready queues, scheduler
 \ ===========================================================================
 2048 BYTES tcbs                       \ NTASKS * TCB_SIZE
 8 BYTES rq_head                       \ ready queues, one per priority class (4)

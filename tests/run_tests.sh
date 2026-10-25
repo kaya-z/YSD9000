@@ -121,7 +121,7 @@ depth=0 "
 make -s build/f_leave.hex >/dev/null 2>&1
 out=$($SIM build/f_leave.hex 2>&1); [ "$(echo "$out" | head -1)" = "hel" ] && ok "forth: leave" || bad "forth leave" "$out"
 
-echo "== YMK microkernel (Forth) + user mode C/Forth programs"
+echo "== SORA microkernel (Forth) + user mode C/Forth programs"
 make -s build/os/kernel.hex build/rom.bin >/dev/null 2>build/make.err || { bad "OS build" "$(cat build/make.err)"; }
 cat > build/os_in.txt <<'EOT'
 1 2 + .
@@ -137,7 +137,7 @@ shutdown
 EOT
 out=$(bin/ysd-sim -q -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
 chk() { echo "$out" | grep -q "$2" && ok "os: $1" || bad "os: $1" "$out"; }
-chk "boot banner: logo, version, mode, memory, server status" "YMK microkernel 0\.[0-9]*\.[0-9]*"
+chk "boot banner: logo, version, mode, memory, server status" "SORA microkernel 0\.[0-9]*\.[0-9]*"
 chk "boot banner: memory line" "memory    : 512 KB RAM, [0-9]* KB free"
 chk "boot banner: server status lines" "\[ ok \] file system server (YFS)"
 chk "kernel boots, shell runs Forth" "3  ok"
@@ -223,11 +223,11 @@ done
 # jwp (the Japanese word processor, from the card: /bin/jwp, the SKK dictionary /skk/skk.dic): type a line, convert かんじ to 漢字, save, read the file back
 if [ -f build/jwp/skk_utf8.dic ]; then
     cp build/disk.img $B/jwp.img
-    printf '1 2 + .\nrun jwp\nHello YMK\nKanji \r\027/j.txt\r\021cat /j.txt\nshutdown\n' > $B/jwp_in.txt
+    printf '1 2 + .\nrun jwp\nHello SORA\nKanji \r\027/j.txt\r\021cat /j.txt\nshutdown\n' > $B/jwp_in.txt
     outj=$(timeout 1500 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/jwp.img -i $B/jwp_in.txt -c 12000000000 build/os/kernel.hex 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
-    echo "$outj" | grep -q "^Hello YMK漢字$" && ok "dos: jwp (from the card): editing, SKK conversion with the dictionary on the card (かんじ -> 漢字), saving a file, cat" || bad "dos: jwp" "$(echo "$outj" | tail -c 600)"
+    echo "$outj" | grep -q "^Hello SORA漢字$" && ok "dos: jwp (from the card): editing, SKK conversion with the dictionary on the card (かんじ -> 漢字), saving a file, cat" || bad "dos: jwp" "$(echo "$outj" | tail -c 600)"
 fi
-# basic (the BASIC of MK09 on YMK, a ROM program): ^C breaks a running program, SAVE / LOAD on the card, a program from /bas
+# basic (the BASIC of MK09 on SORA, a ROM program): ^C breaks a running program, SAVE / LOAD on the card, a program from /bas
 cp build/disk.img $B/basic.img
 printf '1 2 + .\nrun basic\n10 GOTO 10\nRUN\n\003PRINT 5\nSAVE "/t.bas"\nNEW\nLOAD "/t.bas"\nLIST\nLOAD "/bas/primes.bas"\nRUN\nBYE\nshutdown\n' > $B/basic_in.txt
 outb=$(timeout 900 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/basic.img -i $B/basic_in.txt -c 8000000000 build/os/kernel.hex 2>&1 | tr -d '\r')
@@ -268,7 +268,7 @@ for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(fsrun "-R 12000000 -S build/disk.img"); else out=$(fsrun "-R 900000 -L 0x80000:build/rom.bin -S build/data.img"); fi
     fschk $mode "ls lists the root directory" "^etc  <dir>"
     fschk $mode "ls /bin" "^sdhello "
-    fschk $mode "cat a file of the card" "^YMK SD card: hello from /etc/motd"
+    fschk $mode "cat a file of the card" "^SORA SD card: hello from /etc/motd"
     fschk $mode "application started from the card" "Hello from an application stored on the SD card"
     fschk $mode "C program from the card by path (sieve)" "sieve: 1899 primes"
     fschk $mode "fstest: stat/read/readdir/exec/validation checks" "fstest: PASS"
@@ -347,7 +347,7 @@ cd /nosuch
 cd /etc/motd
 mkdir work
 cd work
-write a.txt hello from the YMK shell
+write a.txt hello from the SORA shell
 append a.txt second line
 cat a.txt
 mkdir sub
@@ -374,14 +374,14 @@ shutdown
 EOT
 cp build/disk.img $B/ysh.img
 out=$(bin/ysd-sim -q -F -P 60000 -sd 8003a -sdw -S $B/ysh.img -i $B/ysh_in.txt -R 12000000 -c 30000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
-n=0; for pat in "^ymk> pwd" "^/bin$" "^YMK SD card: hello from /etc/motd" "no such file or directory" "not a directory" "^hello from the YMK shell" "^second line" "^a.txt 37" "^c.txt 37" "^/work$" "is a directory (use rmdir)" "directory not empty" "Hello from an application stored on the SD card" "writable YFS v2"; do
+n=0; for pat in "^sora> pwd" "^/bin$" "^SORA SD card: hello from /etc/motd" "no such file or directory" "not a directory" "^hello from the SORA shell" "^second line" "^a.txt 38" "^c.txt 38" "^/work$" "is a directory (use rmdir)" "directory not empty" "Hello from an application stored on the SD card" "writable YFS v2"; do
     echo "$out" | grep -q "$pat" || { n=$((n+1)); echo "    missing: $pat"; }
 done
 [ $n = 0 ] && ok "yfs: shell session (relative paths, mkdir, write, append, cp, mv, rm, rmdir, run from the current directory, df)" || bad "yfs shell session" "$(echo "$out" | tail -40)"
-python3 tests/yfs_check.py $B/ysh.img --expect '/top.txt=a file in the root\n' --expect '/work/keep/note.txt=kept across the restart\n' --expect '/work/a.txt=hello from the YMK shell\nsecond line\n' >$B/ycheck.txt 2>&1 && ok "yfs: the files written from the shell are on the card and the volume is consistent" || bad "yfs_check after the shell session" "$(cat $B/ycheck.txt)"
+python3 tests/yfs_check.py $B/ysh.img --expect '/top.txt=a file in the root\n' --expect '/work/keep/note.txt=kept across the restart\n' --expect '/work/a.txt=hello from the SORA shell\nsecond line\n' >$B/ycheck.txt 2>&1 && ok "yfs: the files written from the shell are on the card and the volume is consistent" || bad "yfs_check after the shell session" "$(cat $B/ycheck.txt)"
 printf 'cat /top.txt\ncat /work/keep/note.txt\nls /work\nshutdown\n' > $B/ysh2_in.txt
 out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -S $B/ysh.img -i $B/ysh2_in.txt -R 12000000 -c 8000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
-echo "$out" | grep -q "^a file in the root" && echo "$out" | grep -q "^kept across the restart" && echo "$out" | grep -q "^a.txt 37" && ok "yfs: after a restart the files are read back from the card" || bad "yfs restart" "$out"
+echo "$out" | grep -q "^a file in the root" && echo "$out" | grep -q "^kept across the restart" && echo "$out" | grep -q "^a.txt 38" && ok "yfs: after a restart the files are read back from the card" || bad "yfs restart" "$out"
 printf 'mkdir x\nwrite /y.txt z\nrm /etc/motd\ndf\nls /\nshutdown\n' > $B/ysh3_in.txt
 out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -sdro -S build/disk.img -i $B/ysh3_in.txt -R 12000000 -c 8000000000 build/os/kernel.hex 2>&1 | tr -d "\r")
 [ "$(echo "$out" | grep -c 'read only (this card cannot be written)')" = "3" ] && echo "$out" | grep -q "read only YFS v2" && ! echo "$out" | grep -q "^y.txt" && ok "yfs: a write protected card: mkdir / write / rm are refused, df says read only" || bad "yfs write protected" "$out"
@@ -537,7 +537,7 @@ echo "== reboot: the system resets itself (YSD8F00 RESET)"
 B=build/reboot; mkdir -p $B
 { printf 'reboot\n'; yes '' | head -n 1500; printf 'ps\nshutdown\n'; } > $B/ymk.txt
 out=$(bin/ysd-sim -q -P 40000 -S build/disk.img -i $B/ymk.txt -R 35000000 -c 900000000 build/os/kernel.hex 2>&1 | tr -d "\r")
-[ "$(echo "$out" | grep -c "YMK microkernel")" = "2" ] && [ "$(echo "$out" | grep -c "boot ROM")" = "2" ] && ok "ymk: the reboot command resets the system, the loader and the kernel start again" || bad "ymk: reboot" "$(echo "$out" | tail -6)"
+[ "$(echo "$out" | grep -c "SORA microkernel")" = "2" ] && [ "$(echo "$out" | grep -c "boot ROM")" = "2" ] && ok "sora: the reboot command resets the system, the loader and the kernel start again" || bad "sora: reboot" "$(echo "$out" | tail -6)"
 echo "== MK09 microkernel on the YSD9000_poc (mk09/, docs/MK09.md)"
 if make mk09 >build/mk09.make.log 2>&1; then
     out=$(python3 mk09/tests/mk09_test.py 2>&1)
@@ -570,12 +570,12 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(python3 tests/periph/hdmi_check.py build/p8005k.rtl.scr build/p8005k.tmds fpga/rtl/ysd8005_font.hex fpga/data/kanji.bin 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols show the kanji glyphs of the image (glyph engine, line buffer) in the right cells" || bad "hdmi_check kanji" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
     out=$(timeout 600 build/fpga/soc_nh/Vysd_soc -S build/disk.img -c 100000000 2>&1)
-    echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^ymk> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots YMK from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"
+    echo "$out" | grep -q "SD card : OS found" && echo "$out" | grep -q "\[ ok \] shell" && echo "$out" | grep -q "^sora> " && echo "$out" | grep -q "os_run 1, sd_fail 0, sd_ok 1" && ok "fpga: SoC (RTL) boots SORA from the SD card image to the shell (LED signals: card ready, OS started)" || bad "fpga: SoC boot" "$out"
     if [ -n "$FPGA_LONG" ]; then
         python3 fpga/scripts/hex2mem.py build/fpga/kernel_fpga_sim.hex build/fpga/bootrom_fpga.mem --fold 2>/dev/null
         python3 fpga/scripts/uartboot.py build/disk.img --make-input build/fpga/uartimg.bin
         out=$(timeout 900 build/fpga/soc_nh/Vysd_soc +rom=build/fpga/bootrom_fpga.mem -i build/fpga/uartimg.bin -A -R 20000000 -c 500000000 2>&1)
-        echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "YMK shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
+        echo "$out" | grep -q "UART boot" && echo "$out" | grep -q "SORA shell" && ok "fpga: UART boot of the SD card image" || bad "fpga: UART boot" "$out"
         # YSD8003A in the RTL (CMD24): MK09 writes files through its DISK server; the card model (-W) keeps them; a second boot reads them
         # (-P 2300: one character per 115200 baud character time; the receiver interrupt of MK09 keeps up with that, not with the 600 clocks of the plain testbench)
         B=build/fpga/mk09; mkdir -p $B; cp mk09/build/mk09.img $B/card.img
@@ -619,11 +619,11 @@ PY
         echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl_pf.expected) clocks" && ok "fpga: soc_ps: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl_pf.expected) clocks with the prefetch" || bad "fpga: soc_ps Dhrystone (prefetch)" "$out"
         est=$(bin/ysd-sim -B 59 -mem fpga/timing/study/prefetch.tim build/mem/d100.hex 2>&1 | sed -n 's/^Measured: \([0-9]*\) clocks.*/\1/p')
         python3 -c "import sys; e=int(sys.argv[1] or 0); r=int(open('tests/mem/dhry100_rtl_pf.expected').read()); sys.exit(0 if e and abs(e-r) <= r*0.05 else 1)" "$est" && ok "ysd-sim -mem study/prefetch.tim: Dhrystone $est clocks, within 5% of the RTL with the prefetch" || bad "prefetch estimate" "estimate $est, RTL $(cat tests/mem/dhry100_rtl_pf.expected)"
-        # YMK writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
+        # SORA writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host
         printf 'mkdir /t\nwrite /t/a.txt hello from RTL\ncat /t/a.txt\ndf\nshutdown\n' > $B/yrtl_in.txt
         cp build/disk.img $B/yrtl.img
         out=$(timeout 1500 build/fpga/soc_nh/Vysd_soc -S $B/yrtl.img -W -P 40000 -i $B/yrtl_in.txt -R 60000000 -c 400000000 2>&1 | tr -d "\r")
-        echo "$out" | grep -q "^hello from RTL" && echo "$out" | grep -q "writable YFS v2" && echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && python3 tests/yfs_check.py $B/yrtl.img --expect '/t/a.txt=hello from RTL\n' >$B/ycheck.txt 2>&1 && ok "fpga: YMK writes a file to the card through the RTL (mkdir, write, cat, df); the image is consistent" || bad "fpga: YMK writes (RTL)" "$out $(cat $B/ycheck.txt)"
+        echo "$out" | grep -q "^hello from RTL" && echo "$out" | grep -q "writable YFS v2" && echo "$out" | grep -q "exit code 0, [1-9][0-9]* block writes" && python3 tests/yfs_check.py $B/yrtl.img --expect '/t/a.txt=hello from RTL\n' >$B/ycheck.txt 2>&1 && ok "fpga: SORA writes a file to the card through the RTL (mkdir, write, cat, df); the image is consistent" || bad "fpga: SORA writes (RTL)" "$out $(cat $B/ycheck.txt)"
         cp mk09/build/mk09.img $B/card2.img; printf 'echo hi >/w.txt\rls /\rshutdown\r' > $B/in3.txt
         out=$(timeout 900 build/fpga/soc_nh/Vysd_soc -S $B/card2.img -W -bad 2113 -P 2300 -i $B/in3.txt -R 60000000 -c 400000000 2>&1)
         echo "$out" | grep -q "error 14" && ! echo "$out" | grep -q "W.TXT" && ok "fpga: YSD8003A (RTL): a write the card rejects (CRC error response) ends in ERROR, nothing is created" || bad "fpga: MK09 rejected write" "$out"

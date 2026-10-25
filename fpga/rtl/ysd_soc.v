@@ -4,7 +4,7 @@
 // Date    : 2026-10-25
 // History :
 //   0.3.3  2026-10-25  The boot RAM is a single-port RAM (one address for the read and the write: a_m): the two address buses of 0.3.2 made the tool build a dual-port RAM, and single bits were stored wrongly on the board.
-//   0.3.2  2026-10-25  The boot RAM is not read at the address it is being written to (the cycle B_BRAMW): a read and a write of the same word in the same clock of the block RAM flipped single bits on the board (found with the BRAM test of the YMK; the simulator does not show it).
+//   0.3.2  2026-10-25  The boot RAM is not read at the address it is being written to (the cycle B_BRAMW): a read and a write of the same word in the same clock of the block RAM flipped single bits on the board (found with the BRAM test of the SORA; the simulator does not show it).
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
 //   0.3.1  2026-10-24  Parameter HDMI (0: the screen is not built: a faster model for the tests that do not look at it).

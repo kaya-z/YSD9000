@@ -6,7 +6,7 @@
 # History :
 #   0.1.0  2026-10-25  Initial release.
 # ============================================================
-# runymk.py IMAGE [seconds]: like runimg.py, and when the YMK shell prompt appears it types "1 2 + ." and "run ipcdrv"
+# runymk.py IMAGE [seconds]: like runimg.py, and when the SORA shell prompt appears it types "1 2 + ." and "run ipcdrv"
 # (old name: run_img.py IMAGE [seconds]: reset the board, boot it over the UART from an SD card image (the card must be out), print what the board says
 def rd(fd):
     try: return os.read(fd, 4096)
@@ -38,10 +38,10 @@ cmds = [b'1 2 + .\r', b'run ipcdrv\r']
 while time.time() < t_end:
     r, _, _ = select.select([fd], [], [], 0.2)
     if r: out += rd(fd)
-    if sent < len(cmds) and out.count(b'ymk> ') > sent:
+    if sent < len(cmds) and out.count(b'sora> ') > sent:
         time.sleep(0.5)
         for ch in cmds[sent]:
             os.write(fd, bytes([ch])); time.sleep(0.03)
         sent += 1
-    if out.count(b'ymk> ') > len(cmds): break
+    if out.count(b'sora> ') > len(cmds): break
 sys.stdout.write((buf.decode('latin1').split('\n  UART boot')[0] + out.decode('latin1')).replace('\r', ''))

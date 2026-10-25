@@ -163,7 +163,7 @@ $(BUILD)/rom.bin: $(YMKROM) $(ROMDEPS)
 DOS_PPN ?= 0x30
 $(BUILD)/rom_dos.bin: $(YMKROM) $(ROMDEPS)
 	$(YMKROM) -b $(DOS_PPN) -o $@ $(ROMPROGS)
-# jwp, the Japanese word processor: the MK09 sources (mk09/apps/jwp) built for YMK (-DYMK, os/user/jwp_ymk.h); on the SD card as /bin/jwp, with the SKK dictionary
+# jwp, the Japanese word processor: the MK09 sources (mk09/apps/jwp) built for SORA (-DYMK, os/user/jwp_ymk.h); on the SD card as /bin/jwp, with the SKK dictionary
 # /skk/skk.dic (tools/mkskkdic.py from the Debian package skkdic; without it jwp runs without the kana-kanji conversion)
 JWP_BUF  ?= 16000
 SKKJISYO ?= /usr/share/skk/SKK-JISYO.L
@@ -179,7 +179,7 @@ $(BUILD)/jwp/skk_utf8.dic: mk09/tools/mkskkdic.py $(SKKJISYO)
 	python3 -X utf8 mk09/tools/mkskkdic.py -e utf8 -b 0 -o $@ $(SKKJISYO)
 JWPFILES = -a /bin/jwp=$(BUILD)/uc/jwp.yxe $(if $(HAVE_SKK),-d /skk -a /skk/skk.dic=$(BUILD)/jwp/skk_utf8.dic)
 JWPDEPS  = $(BUILD)/uc/jwp.yxe $(if $(HAVE_SKK),$(BUILD)/jwp/skk_utf8.dic)
-# basic, the BASIC interpreter of MK09 (mk09/apps/basic) built for YMK (-DYMK, os/user/basic_ymk.h, os/user/ymk/types.h): /bin/basic and the programs /bas/*.bas on the SD card
+# basic, the BASIC interpreter of MK09 (mk09/apps/basic) built for SORA (-DYMK, os/user/basic_ymk.h, os/user/ymk/types.h): /bin/basic and the programs /bas/*.bas on the SD card
 # (33 KB: the process server reads a program of up to 36 KB from the card; the file system server only 24 KB)
 $(BUILD)/uc/basic.o: mk09/apps/basic/basic.c mk09/apps/basic/sfp.h mk09/apps/basic/sfpm.h os/user/basic_ymk.h os/user/ymk/types.h $(YCC) $(YAS) lib/include/*.h os/include/*.h
 	@mkdir -p $(BUILD)/uc
@@ -201,13 +201,13 @@ SDDEPS  = $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEP
 $(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
 	$(YMKDISK) -o $@ $(SDFILES)
 $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDEPS)
-	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) -n "YMK $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
+	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) -n "SORA $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
 run-dos: $(BUILD)/os/kernel.hex $(BUILD)/disk.img $(YSIM)
 	$(YSIM) -sd 8003a -S $(BUILD)/disk.img $(BUILD)/os/kernel.hex      # (-sd 8003a: the card can be written; add -sdw to keep the changes in the image file)
 run-os: $(BUILD)/os/kernel.hex $(BUILD)/rom.bin $(YSIM)
 	$(YSIM) -L 0x80000:$(BUILD)/rom.bin $(BUILD)/os/kernel.hex
 
-# C programs for YMK user mode: os/user/<name>.c (or bench/<name>.c with -DOS_USER) -> build/uc/<name>.yxe
+# C programs for SORA user mode: os/user/<name>.c (or bench/<name>.c with -DOS_USER) -> build/uc/<name>.yxe
 $(BUILD)/uc/%.o: os/user/%.c $(YCC) $(YAS) lib/include/*.h os/include/*.h
 	@mkdir -p $(BUILD)/uc
 	$(YCC) -c $(OPT) $(CINC) -I os/include $< -o $@

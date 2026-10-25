@@ -5,9 +5,9 @@
  * History :
  *   0.1.0  2026-10-25  Initial release.
  * ============================================================ */
-/* The YMK side of basic (mk09/apps/basic/basic.c is shared with MK09; this header is included when YMK is defined): the calls of the MK09 library that
- * basic uses (write / read / open / close / gets_ / mk_ticks / utoa_) on the console server and the file system server of YMK.
- * The console of YMK is raw: gets_ does the line editing and the echo here.  The files are slots with a path and a position (the file system
+/* The SORA side of basic (mk09/apps/basic/basic.c is shared with MK09; this header is included when YMK is defined): the calls of the MK09 library that
+ * basic uses (write / read / open / close / gets_ / mk_ticks / utoa_) on the console server and the file system server of SORA.
+ * The console of SORA is raw: gets_ does the line editing and the echo here.  The files are slots with a path and a position (the file system
  * server reads and writes at an offset). */
 #ifndef BASIC_YMK_H
 #define BASIC_YMK_H
@@ -16,13 +16,13 @@
 #include "ysdos.h"
 #include "types.h"
 
-#define TICK_HZ   100                                   /* the timer of YMK: 10 ms */
-#define BASIC_NAME "YMK BASIC"
+#define TICK_HZ   100                                   /* the timer of SORA: 10 ms */
+#define BASIC_NAME "SORA BASIC"
 #define FO_READ   1
 #define FO_WRITE  2
 #define FO_CREATE 4
 #define FO_TRUNC  8
-#define main basic_main                                 /* (a program started by the YMK shell has no arguments) */
+#define main basic_main                                 /* (a program started by the SORA shell has no arguments) */
 
 #define NFD 2
 static struct { char path[48]; unsigned long pos; int mode; } fds[NFD];

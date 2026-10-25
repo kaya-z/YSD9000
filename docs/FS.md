@@ -1,6 +1,10 @@
 # YFS ファイルシステムと SD カード上のアプリケーション
 
-YMK は、SD カード(YSD8003 / YSD8003A)に格納したアプリケーションを起動でき、YSD8003A のカードならファイルとディレクトリを作り、書き、消すことができる(YFS 版数 2)。構成は 3 層:
+名称「**SORA — Stack-Oriented Resource Arbiter**  
+A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
+(旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
+
+SORA は、SD カード(YSD8003 / YSD8003A)に格納したアプリケーションを起動でき、YSD8003A のカードならファイルとディレクトリを作り、書き、消すことができる(YFS 版数 2)。構成は 3 層:
 
 ```
  シェル / C アプリ ──IPC──▶ fs サーバ(os/user/fs.c、YFS を解釈) ──IPC──▶ sdrv ブロックドライバ(os/user/sdrv.c、YSD8003) ──▶ SD カード
@@ -98,7 +102,7 @@ PUTDATA/GETDATA は、サーバがクライアントの要求・パス・デー�
 
 C からは `ysd_fs_create` / `ysd_fs_write` / `ysd_fs_trunc` / `ysd_fs_unlink` / `ysd_fs_rename` / `ysd_fs_statfs`(`lib/os_fs.c`)。
 
-## シェルのコマンド(YMK)
+## シェルのコマンド(SORA)
 `ls [dir]` `cat <file>` `cd [dir]` `pwd` `mkdir <dir>` `rmdir <dir>` `rm <file>` `mv <from> <to>` `cp <from> <to>` `write <file> <text>`(置き換え)`append <file> <text>`(末尾に追加。どちらも行末に改行)`df`(総セクタ、空きセクタ、書込み可否)。
 - **カレントディレクトリはシェルが持つ**(fs サーバは持たない)。`cd` は存在とディレクトリであることを確かめてから変える。相対パス、`.`、`..` はシェルが絶対パスに直してから fs サーバに渡す(`ls`、`cat`、`mkdir`、`rm`、`cp`、`mv`、`write`、`run <相対パス>` など)。`run <名前>`(`/` を含まない)は今までどおり ROM のプログラム、無ければ `/bin/<名前>`。`cd` だけならルート。
 - `mv`、`cp` の行き先がディレクトリなら、その下に元の名前で置く。

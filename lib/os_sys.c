@@ -13,7 +13,7 @@
  *   0.1.0  2026-10-04  __lesscore.
  *   0.1.0  2026-10-04  ysd_romread, ysd_taskflags (progname/findprog moved to os_fs.c).
  * ============================================================ */
-/* libos: system call wrappers and console-backed stdio for C programs under YMK */
+/* libos: system call wrappers and console-backed stdio for C programs under SORA */
 #include <stdio.h>
 #include <stdlib.h>
 #include "../os/include/ysdos.h"

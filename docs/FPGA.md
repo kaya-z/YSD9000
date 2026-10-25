@@ -1,6 +1,6 @@
 # FPGA 版(Sipeed Tang Nano 9K)
 
-YSD9000_poc を **Sipeed Tang Nano 9K**(Gowin GW1NR-LV9QN88PC6/I5)の上に作る。CPU の RTL は `docs/ISA.md` と C シミュレータ(`src/sim/sim.c`)を正本として新規に書いた(`fpga/rtl/ysd9000_cpu.v`)。**実機で YMK と FUZIX が起動し、シェルまで動く。**
+YSD9000_poc を **Sipeed Tang Nano 9K**(Gowin GW1NR-LV9QN88PC6/I5)の上に作る。CPU の RTL は `docs/ISA.md` と C シミュレータ(`src/sim/sim.c`)を正本として新規に書いた(`fpga/rtl/ysd9000_cpu.v`)。**実機で SORA と FUZIX が起動し、シェルまで動く。**
 
 > 先行実装として MC6809 版(sbc09)の Tang Nano 9K 設計を参考にした(読むだけで改変していない)。PSRAM コントローラ(Feng Zhou、Apache-2.0)は `fpga/vendor/psram/` にそのまま入れてある。PLL の設定と実機での PSRAM の注意点(81 MHz では動かない)は先行実装の記録による。
 
@@ -24,7 +24,7 @@ make fpga-bit        # ビットストリーム: build/fpga/tn9k/impl/pnr/ysd900
 make fpga-bit-ro     # 読出し専用の YSD8003(カードを書き換えない): build/fpga/tn9k_ro/impl/pnr/ysd9000_tn9k_ro.fs
 make fpga-bit-fast   # CPU が 33.75 MHz の版(速いが仕様の 4 MHz ではない): build/fpga/tn9k_fast/impl/pnr/ysd9000_tn9k_fast.fs   (読出し専用は fpga-bit-ro-fast)
 make fpga-load       # FPGA の SRAM に書く(電源を切ると消える。ボードのフラッシュは書き換えない)
-python3 fpga/scripts/uartboot.py build/disk.img          # YMK を UART 経由で起動(下記)
+python3 fpga/scripts/uartboot.py build/disk.img          # SORA を UART 経由で起動(下記)
 python3 fpga/scripts/uartboot.py build/fuzix/fuzix.img   # FUZIX
 make fpga-sim        # Verilator のモデル(CPU 単体と SoC 全体)
 ```
@@ -41,14 +41,14 @@ sudo dd if=build/fuzix/fuzix.img of=/dev/sdX bs=512 conv=fsync
 カードをボードのスロットに入れて S1 を押すと、ブートローダがカードの LBA 0 を読み、OS があれば読み込んで起動する(DOS モード)。カードは SDHC/SDXC のみ(SDSC は初期化に失敗して「カード無し」になる)。
 
 ### UART から起動する(SD カードに書かずに試す)
-FPGA 用のブート ROM(`fpga/boot/fboot.s` = `os/hal/sdboot.s` に `UARTBOOT` を足したもの)は、カードに OS が無いと **5 秒間 UART で画像を待つ**。`uartboot.py` は同期バイト `A5` を送り、ローダが `.` で「次のセクタをどうぞ」と返すたびに 512 バイトずつ送る(必要なセクタだけ: ヘッダ、カーネル、プログラムアーカイブ/ルート。YMK のイメージ約 560 セクタ、FUZIX は約 530 セクタ。数秒で終わる)。終わるとそのままターミナルになる(Ctrl-] で終了)。オプション: `-t 秒` で対話せずに出力を見せる、`--wait パターン --send 文字列` でプロンプトが出たら文字列を打つ。使い方の例(書き込み直後にすぐ起動し直すため、先に `uartboot.py` を待たせる):
+FPGA 用のブート ROM(`fpga/boot/fboot.s` = `os/hal/sdboot.s` に `UARTBOOT` を足したもの)は、カードに OS が無いと **5 秒間 UART で画像を待つ**。`uartboot.py` は同期バイト `A5` を送り、ローダが `.` で「次のセクタをどうぞ」と返すたびに 512 バイトずつ送る(必要なセクタだけ: ヘッダ、カーネル、プログラムアーカイブ/ルート。SORA のイメージ約 560 セクタ、FUZIX は約 530 セクタ。数秒で終わる)。終わるとそのままターミナルになる(Ctrl-] で終了)。オプション: `-t 秒` で対話せずに出力を見せる、`--wait パターン --send 文字列` でプロンプトが出たら文字列を打つ。使い方の例(書き込み直後にすぐ起動し直すため、先に `uartboot.py` を待たせる):
 ```
 python3 fpga/scripts/uartboot.py build/fuzix/fuzix.img -t 60 --wait '# ' --send 'ls /bin\nforktest\n' &
 openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ```
 
 ## メモリマップ(物理)
-`docs/ISA.md` §8 のうち、プログラム ROM(80000-EFFFF)だけが無い(アクセスするとバスエラー。YMK の ROMFS モードは使えず、SD/UART から起動する DOS モードだけ)。
+`docs/ISA.md` §8 のうち、プログラム ROM(80000-EFFFF)だけが無い(アクセスするとバスエラー。SORA の ROMFS モードは使えず、SD/UART から起動する DOS モードだけ)。
 
 | 範囲 | 実体 |
 |---|---|
@@ -72,7 +72,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 | SD の SPI クロック | 初期化中 400 kHz(DIV 4)、初期化後 2 MHz(DIV 0。仕様と同じ) | 400 kHz、8.4 MHz |
 | UART 画像の待ち | 約 5 s | 約 5 s(ループの回数を変えてある) |
 
-- UART は 9600 baud。4 MHz の CPU は 1 命令に数十クロックかかり、受信ループが 1 文字を取り出すのに 500〜1,200 クロックかかる。115200 baud(1 文字 350 クロック)では FIFO(16 文字)が追いつかず、約 35 文字を超える連続入力(貼り付け)が欠けた(Verilator の RTL で確認。FIFO の深さではなく、取り出しの速さが足りない)。9600 baud(1 文字 4,170 クロック)なら貼り付けも欠けない(実機の FUZIX で、回線速度いっぱいに 120 文字の 1 行、60 文字の 2 行、25 文字の 3 行を貼り付けて、すべて実行された。100 文字の 3 行は、FUZIX の tty 入力キュー(`TTYSIZ` = 132)であふれて欠ける。これは FUZIX の仕様で、先行入力が約 130 文字を超えると起きる)。UART で画像を送る `uartboot.py` は遅い(YMK のイメージ 約 6 分。通常の運用は SD カードからの起動)。
+- UART は 9600 baud。4 MHz の CPU は 1 命令に数十クロックかかり、受信ループが 1 文字を取り出すのに 500〜1,200 クロックかかる。115200 baud(1 文字 350 クロック)では FIFO(16 文字)が追いつかず、約 35 文字を超える連続入力(貼り付け)が欠けた(Verilator の RTL で確認。FIFO の深さではなく、取り出しの速さが足りない)。9600 baud(1 文字 4,170 クロック)なら貼り付けも欠けない(実機の FUZIX で、回線速度いっぱいに 120 文字の 1 行、60 文字の 2 行、25 文字の 3 行を貼り付けて、すべて実行された。100 文字の 3 行は、FUZIX の tty 入力キュー(`TTYSIZ` = 132)であふれて欠ける。これは FUZIX の仕様で、先行入力が約 130 文字を超えると起きる)。UART で画像を送る `uartboot.py` は遅い(SORA のイメージ 約 6 分。通常の運用は SD カードからの起動)。
 - 資源(GW1NR-9): ロジック 55%(4,743 / 8,640)、レジスタ 24%、ブロック RAM 25 / 26(ROM 16 + RAM 8 + セクタバッファ 1)。
 
 ## RTL の構成(`fpga/rtl/`)
@@ -85,9 +85,9 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 
 ## 検証
 - **命令トレースの一致**: `fpga/sim/cmp_trace.sh` が C シミュレータ(`ysd-sim -t`)と RTL(Verilator)で同じプログラムを走らせ、命令ごとに PC、R0-R15、NZVC を比べる。`isa_test`(ISA 全体の自己検査。タイマ割込みまで 674 命令)、C のテスト 11 本(`t_ctrl` 39,553 命令、`t_str` 53,116 命令、`t_long` 15,176 命令ほか)が**完全一致**。一致しなくなるのは、UART の送信待ちループやタイマ割込みの到着点がサイクルモデルの違いで変わる場所だけ。
-- **SoC 全体**: Verilator で、SD カードのモデル(SPI)と UART の線を使って YMK を SD から、FUZIX を UART から起動してシェルまで動かした(`fpga/sim/tb_soc.cpp`)。`make test` に入っている。
+- **SoC 全体**: Verilator で、SD カードのモデル(SPI)と UART の線を使って SORA を SD から、FUZIX を UART から起動してシェルまで動かした(`fpga/sim/tb_soc.cpp`)。`make test` に入っている。
 - **画面なしのモデル**: `ysd_soc.v` のパラメータ `HDMI`(既定 1)を 0 にすると、HDMI の画面(`ysd8005`)を作らない(`hold` なし、レジスタは 0、PSRAM の読みなし)。Verilator のビルド `soc_nh` と `soc_baud_nh`(`fpga/sim/Makefile`)がそれで、画面を調べない試験(OS の起動、UART ブート、MK09 の貼り付けと書込み、メモリ検査の NG など)に使う。20M クロックが 16.1 秒 → 7.5 秒(約 2.2 倍)。画面の試験(`p8005`、メモリ検査の画面)は今までのビルド。FPGA の合成は `HDMI=1` のままで変わらない。
-- **実機(Tang Nano 9K)**: ブート ROM → YMK(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は下の「SD カードへの書込みの実機試験」で確認した。
+- **実機(Tang Nano 9K)**: ブート ROM → SORA(`help` ほか)→ FUZIX(`ls`、`cat`、`ps`、`forktest`、`sigtest`)。出力はシミュレータと同じ。2026-10-17 に、読出し専用の YSD8003(`tn9k_top.v` が `SD_WRITE_EN=1'b0`)のビットストリームで FUZIX を UART ブートし、`forktest` と、スロットの NitrOS-9 のカードに対する `/dev/hd1`(カードを読み、FUZIX のファイルシステムではないと判定して `init: no file system on the SD card`。書込みは無い)を確認した。YSD8003A の書込み(`SD_WRITE_EN=1`)は下の「SD カードへの書込みの実機試験」で確認した。
 
 ## 制限
 - プログラム ROM が無いので ROMFS モードは使えない。
@@ -96,9 +96,9 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 - 速度は 4 MHz のマルチサイクル設計(33.75 MHz 版の約 1/8)。33.75 MHz 版では FUZIX の起動は数秒。
 
 ## HDMI(YSD8005。`docs/YSD8005.md`)
-ボードの HDMI コネクタに、UART の送信と同じ文字が 80 × 25 の文字画面として出る(640 × 480 @ 60 Hz の DVI。音声なし)。ソフトの変更は要らない: YMK、FUZIX、MK09 の出力、ブートローダのメッセージがそのまま映る。入力は USB シリアルのまま。
+ボードの HDMI コネクタに、UART の送信と同じ文字が 80 × 25 の文字画面として出る(640 × 480 @ 60 Hz の DVI。音声なし)。ソフトの変更は要らない: SORA、FUZIX、MK09 の出力、ブートローダのメッセージがそのまま映る。入力は USB シリアルのまま。
 - モニタは 640 × 480 @ 60 を受け付けるもの。HDMI の端子に直接つなぐ(KVM スイッチ越しだと映らないモニタがある)。
-- ブロック RAM を節約するため、ブート ROM は 8 KB(リセットベクタとローダだけ)にした(YMK の ROM 版カーネルは入らない。FPGA では SD か UART から読み込んだカーネルだけが動く)。
+- ブロック RAM を節約するため、ブート ROM は 8 KB(リセットベクタとローダだけ)にした(SORA の ROM 版カーネルは入らない。FPGA では SD か UART から読み込んだカーネルだけが動く)。
 - 画素クロックのための 2 つ目の PLL(126 MHz)を使う。ピンは `fpga/constraints/ysd8005.cst`。
 - 検証: Verilator で TMDS の出力を DVI のモニタと同じように復号し、画面の内容とフォントから作った 640 × 480 の画像と一致することを確認した(`tests/periph/hdmi_check.py`)。ボード上の目視は、モニタをつないだ状態で確認すること。
 
@@ -171,12 +171,12 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 * FUZIX: 23,086 バイトのファイル、ディレクトリ、コピー、追記。リセットは `sync` だけで行うので、起動時に `init` が `fsck` で整えてから読み書きでマウントする(ここで見つかった欠陥の修正は `docs/FUZIX.md`)。
 * MK09: `shutdown` で同期してからリセット。`wc` の行数、語数、バイト数が元のファイルと同じ。
 * MK09 の試験は 1 文字 30 ms で打ち込む(シリアルは 9600 baud)。
-* YMK: `build/disk.img` をスクラッチ用のカードに `dd` で書き、通常のビットストリームで電源投入相当の再読み込みをすると、ローダが SD から YMK を起動して `ymk>` が出る。`help`、`ps`、`free`、`ls`、`cat /etc/motd`、`run hello`、`run sieve`、`run sdhello`(カード上のアプリ)を確認した。入力は 1 文字 30 ms でも、1 行をまとめて送っても欠けない(試験のとき、同じポートを `minicom` が開いていると受信を取り合って文字が欠ける。ポートは 1 つのプログラムだけが開く)。
+* SORA: `build/disk.img` をスクラッチ用のカードに `dd` で書き、通常のビットストリームで電源投入相当の再読み込みをすると、ローダが SD から SORA を起動して `sora>` が出る。`help`、`ps`、`free`、`ls`、`cat /etc/motd`、`run hello`、`run sieve`、`run sdhello`(カード上のアプリ)を確認した。入力は 1 文字 30 ms でも、1 行をまとめて送っても欠けない(試験のとき、同じポートを `minicom` が開いていると受信を取り合って文字が欠ける。ポートは 1 つのプログラムだけが開く)。
 
 ## 通常の運用(フラッシュ + SD カード)
-1. `make fpga-bit` のビットストリームをフラッシュに書く(1 回)。以後は電源を入れるだけで、ローダが SD カードの LBA 0 を読み、OS(YMK、FUZIX、MK09)があれば RAM に読み込んで起動する。無いと UART からの画像を 5 秒待ち(開発用: `uartboot.py`)、来なければ停止メッセージを出して止まる。
+1. `make fpga-bit` のビットストリームをフラッシュに書く(1 回)。以後は電源を入れるだけで、ローダが SD カードの LBA 0 を読み、OS(SORA、FUZIX、MK09)があれば RAM に読み込んで起動する。無いと UART からの画像を 5 秒待ち(開発用: `uartboot.py`)、来なければ停止メッセージを出して止まる。
 2. OS はカードに書く(FUZIX は `/mnt`、MK09 は FAT16 の全体)。**カードにはこのためのイメージを書いておく**(`dd`。FUZIX は `build/fuzix/fuzix.img`、MK09 は `mk09/build/mk09.img`)。ほかの用途のカードを挿しても、OS が無ければ読むだけで止まる(書き込まない)。FUZIX は、FUZIX のファイルシステムでないカードには `fsck` もマウントもしない(`init` が先頭を調べる)。
-3. **電源を切る前に**書き出しを済ませる: FUZIX は `shutdown`(または `umount /dev/hd1`)、MK09 は `shutdown`。`reboot`(FUZIX、MK09、YMK)は書き出してから**システムリセット**をかけ、カードからもう一度起動する(リセットボタンを押さなくてよい)。そうしないと最後の変更が失われることがある。電源を突然切っても、FUZIX は次の起動で `fsck` が整える。MK09 の FAT16 には整合性を直す仕組みが無いので、ファイルを書いている最中の電源断では FAT が壊れうる(そのときは PC の `fsck.fat` で直せる)。
+3. **電源を切る前に**書き出しを済ませる: FUZIX は `shutdown`(または `umount /dev/hd1`)、MK09 は `shutdown`。`reboot`(FUZIX、MK09、SORA)は書き出してから**システムリセット**をかけ、カードからもう一度起動する(リセットボタンを押さなくてよい)。そうしないと最後の変更が失われることがある。電源を突然切っても、FUZIX は次の起動で `fsck` が整える。MK09 の FAT16 には整合性を直す仕組みが無いので、ファイルを書いている最中の電源断では FAT が壊れうる(そのときは PC の `fsck.fat` で直せる)。
 4. 読出し専用にしたいとき(カードを守りたいとき)は `make fpga-bit-ro` のビットストリームを書く。
 
 ## 変更履歴
@@ -190,8 +190,8 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.1.0 | 2026-10-17 | 実機で SD カードからの起動と、FUZIX と MK09 のカードへの書込み(リセット後の読み戻しまで)を確認(`make fpga-bit-sdw`、`sdtest.py`) |
 | 0.1.0 | 2026-10-17 | 読出し専用のビットストリームをボードのフラッシュに書いて、電源投入相当の再読み込みで起動することを確認 |
 | 0.1.0 | 2026-10-17 | 通常のビットストリームを書込み有効(YSD8003A)に。読出し専用は `make fpga-bit-ro`。通常の運用(フラッシュ + SD カード)の節を追加 |
-| 0.1.0 | 2026-10-17 | 実機で YMK を SD カードから起動して確認。`uptime` を符号なしで表示(327 秒を超えると負の値になっていた)。`tests/run_tests.sh` の `${@:2}` を `sh` で動く書き方に(`make test` で RTL の周辺試験 4 件が失敗していた) |
-| 0.1.0 | 2026-10-17 | YMK とブート ROM の改行を CR LF に(LF だけだと minicom と HDMI の端末が行頭に戻らず、改行されないように見えた)。`console.fs` の `tx`、`kemit`、`sdboot.s` の `puts`。試験は `ps`/`free` の行末の CR を除いて比較 |
+| 0.1.0 | 2026-10-17 | 実機で SORA を SD カードから起動して確認。`uptime` を符号なしで表示(327 秒を超えると負の値になっていた)。`tests/run_tests.sh` の `${@:2}` を `sh` で動く書き方に(`make test` で RTL の周辺試験 4 件が失敗していた) |
+| 0.1.0 | 2026-10-17 | SORA とブート ROM の改行を CR LF に(LF だけだと minicom と HDMI の端末が行頭に戻らず、改行されないように見えた)。`console.fs` の `tx`、`kemit`、`sdboot.s` の `puts`。試験は `ps`/`free` の行末の CR を除いて比較 |
 | 0.1.0 | 2026-10-17 | CPU のクロックを仕様の 4 MHz に(PLL 72 MHz / 18。`tn9k_pll.v` の FAST、`tn9k_top.v` のリセット値、`make fpga-bit`)。33.75 MHz 版は `make fpga-bit-fast`。UART 画像の待ちは表示どおり約 5 秒に(以前は 33.75 MHz で約 40 秒だった) |
 | 0.1.0 | 2026-10-18 | LED1 を SYSTEM READY に(リセット解除と PSRAM の初期化完了で点灯。以前は CPU が走っている間) |
 | 0.2.0 | 2026-10-18 | ソフトリセット: `ysd_soc.v` に YSD8F00 RESET(FFF06)。UART の送信が空になってから `rst_n` と同じリセットが CPU と周辺にかかる(RAM、PSRAM、クロックは対象外)。`reboot` が使う。ビットストリームの再ビルドが必要 |
@@ -204,4 +204,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.6 | 2026-10-23 | RAM の書込みの先渡し(`ysd_soc.v` 0.3.0、`RAM_POST`)。Fmax を更新 |
 | 0.2.7 | 2026-10-24 | `TSTZ`(ISA 0.3.0)の後の資源と Fmax(論理 90%、CLS 96%。33.75 MHz 版の CPU 側の余裕は 0.04%) |
 | 0.2.8 | 2026-10-24 | `ysd_soc.v` のパラメータ `HDMI`(0: 画面を作らない)。Verilator のモデル `soc_nh` `soc_baud_nh`(約 2.2 倍速い)。FPGA の合成は変わらない |
-| 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(YMK が起動直後に panic した。YMK だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |
+| 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(SORA が起動直後に panic した。SORA だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |

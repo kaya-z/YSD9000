@@ -1,6 +1,6 @@
 # FUZIX の移植(YSD9000_poc)
 
-FUZIX(<https://github.com/EtchedPixels/FUZIX>、GPL v2)をこの CPU とシミュレータで動かす。**YMK とは別の OS** として、SD カードの起動ブロックで切り替える(`ysd-mkdisk` で作るカードに FUZIX カーネルを入れれば FUZIX、YMK のカーネルなら YMK が起動する)。FUZIX のソースはこのリポジトリに含めない。`make fuzix-src` が固定版(`FUZIX_REV`)を `build/fuzix-src` に取得する(ネットワークが必要)。
+FUZIX(<https://github.com/EtchedPixels/FUZIX>、GPL v2)をこの CPU とシミュレータで動かす。**SORA とは別の OS** として、SD カードの起動ブロックで切り替える(`ysd-mkdisk` で作るカードに FUZIX カーネルを入れれば FUZIX、SORA のカーネルなら SORA が起動する)。FUZIX のソースはこのリポジトリに含めない。`make fuzix-src` が固定版(`FUZIX_REV`)を `build/fuzix-src` に取得する(ネットワークが必要)。
 
 ## 使い方
 ```

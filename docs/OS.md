@@ -1,4 +1,8 @@
-# YMK — YSD9000 マイクロカーネル
+# SORA — YSD9000 マイクロカーネル
+
+名称「**SORA — Stack-Oriented Resource Arbiter**  
+A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
+(旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
 
 方針: **機械依存部は HAL(asm、`os/hal/hal.fs` + `boot.s`、約 200 行)に隔離**し、カーネル本体(`os/kernel/*.fs`)は Forth(機械非依存)。ユーザランドは C または Forth。
 
@@ -16,7 +20,7 @@ os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello s
 - **システムコール**: `trap #0` 1 本(ベクタ 16)。詳細は下の「システムコール仕様」。
 - **ローダ**: ROMFS(0x80000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO / F_SPAWN / F_IRQ / F_EXEC(シェルはデータ RWX)。
 - **サーバ**: ファイル・コンソール・メモリ管理・プロセス管理などは全てユーザ空間のサーバ(mm / console / sdrv / fs / pm)。init が起動し、最後に shell を起動する。詳細は下の「ユーザ空間のサーバ」。
-- **シェル**: 常駐 Forth 外部インタプリタ。 プロンプトは `ymk> `(コロン定義の途中は `...> `)。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
+- **シェル**: 常駐 Forth 外部インタプリタ。 プロンプトは `sora> `(コロン定義の途中は `...> `)。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
 
 ## システムコール仕様
 
@@ -120,7 +124,7 @@ YSD9000_poc boot ROM 1.1.0
   SD card : OS found, loading (DOS mode)
 
   __   __  __  __   _  __
-  \ \ / / |  \/  | | |/ /     YMK microkernel 0.1.0
+  \ \ / / |  \/  | | |/ /     SORA microkernel 0.1.0
    \ V /  | |\/| | | ' /      YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz
     | |   | |  | | | . \
     |_|   |_|  |_| |_|\_\
@@ -134,7 +138,7 @@ YSD9000_poc boot ROM 1.1.0
   [ ok ] file system server (YFS)
   [ ok ] shell
 
-YMK shell  --  Forth in user mode.  Type 'help' for the commands.
+SORA shell  --  Forth in user mode.  Type 'help' for the commands.
 ```
 (UART は 9600 baud なので、この表示に約 0.4 秒かかる。init の表示はコンソールサーバが起動してから UART に出す。)
 
@@ -150,7 +154,7 @@ YMK shell  --  Forth in user mode.  Type 'help' for the commands.
 **ROM のプログラム一覧**は fs サーバの `/rom`(`progs` = `ls /rom`)。カーネルはアーカイブの生バイトを渡し(`SYS_ROMREAD`)、id からの起動(`SYS_SPAWN`)だけを持つ。
 **サーバ**: **mm(メモリサーバ。遅延ヒープのページャ、割当上限、`free`。`docs/MM.md`)**、console(UART)、sdrv(SD ブロック)、fs(YFS)、pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
 **SD カードの扱い(実行時)**: ブート後は、`sdrv`(ブロックドライバ)と `fs`(YFS ファイルシステムサーバ)が SD カードを読み、**カード上のアプリケーションを `run` で起動できる**(`docs/FS.md`。アプリをカードに入れる手順もここ)。DOS モードのカードには、OS・プログラムアーカイブの後ろに YFS ボリュームを置く(ブートブロックの +64 に位置を記録)。ROMFS モードでも、データカード(YFS が LBA 0)があれば同じように使える。
-**制限**: ① YSD8003 は読出し専用(RTL に書込み機能が無い)② YMK のカーネルは 28 KB まで(ブートローダ自体は 60 KB まで読める)③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)。
+**制限**: ① YSD8003 は読出し専用(RTL に書込み機能が無い)② SORA のカーネルは 28 KB まで(ブートローダ自体は 60 KB まで読める)③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)。
 
 ## ポーティング
 1. HAL(`hal.fs`/`boot.s`)のプリミティブ(トラップ/IRQ エントリスタブ、`hal-resume`、`hal-load-umap`、`hal-kmap`、`hal-mmu-on`、`hal-wait`、`hal-halt`、`hal-timer-ack`、`hal-irqmask`、`hal-cycles`、`hal-faddr/fcause`)を新アーキテクチャで再実装。
@@ -191,15 +195,16 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.1.0 | 2026-10-04 | SYS_ROMREAD、SYS_PROGNAME 廃止 |
 | 0.1.0 | 2026-10-04 | UART が 16 段 FIFO になったことの注記 |
 | 0.1.0 | 2026-10-04 | 「ユーザ空間のサーバ」の節を追加(一覧、起動順、依存関係、権限)。タスク数・サービス番号の記述を更新 |
-| 0.1.0 | 2026-10-04 | シェルにプロンプト `ymk> `(定義の途中は `...> `)を追加 |
+| 0.1.0 | 2026-10-04 | シェルにプロンプト `sora> `(定義の途中は `...> `)を追加 |
 | 0.1.0 | 2026-10-09 | ブートローダが 120 セクタ(60 KB)までのカーネルを読む(FUZIX の移植。`docs/FUZIX.md`) |
 | 0.1.0 | 2026-10-12 | ブートローダに UARTBOOT(FPGA 用: SD に OS が無いとき UART から画像を読む。`docs/FPGA.md`) |
 | 0.2.0 | 2026-10-18 | シェルの `reboot`: `SYS_SHUTDOWN` の終了コード 256 でシステムリセット(`hal-reset`、YSD8F00 RESET)。プロセスサーバの `PM_SHUTDOWN` は引数をそのまま渡す |
 | 0.3.0 | 2026-10-18 | ブート ROM が起動時にバージョンを表示(`YSD9000_poc boot ROM 1.1.0`、初版は 1.0.0) |
-| 0.4.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2: `docs/FS.md`)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。DOS モードのアーカイブ位置を 0x40 から 0x30 に(fs サーバとシェルが大きくなったため)。`make run-dos` は `-sd 8003a` |
+| 0.4.0 | 2026-10-18 | SORA のファイルシステムが書込み可に(YFS 版数 2: `docs/FS.md`)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。DOS モードのアーカイブ位置を 0x40 から 0x30 に(fs サーバとシェルが大きくなったため)。`make run-dos` は `-sd 8003a` |
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版のブート ROM がタイトルのあとに RAM を検査する(`MEMORY CHECK >>>>… OK 512K`。sim09 の FPGA 版に合わせた)。シミュレータ(`ysd-sim`)と ROMFS の `sdboot.s` は検査しない |
 | 0.5.0 | 2026-10-25 | IPC とスケジューラをアセンブラ化した(`os/kernel/task.fs` の `enq` `schedule`、`os/kernel/ipc.fs` の `SEND` `RECV` `CALL` `REPLY` `REPLYRECV` と `irq-dev`、`os/kernel/kernel.fs` の `syscall`(番号 0..5 を直接分岐、他は従来の Forth)。ready キューとスケジューラは Forth のレジスタ(ip rp tos)に触れない `y_enq` `y_pick` と `CODE schedule`)。Forth の語とは同じ意味(TCB の形、キュー、ブロックの順序は同じ)。新しい測定プログラム `ipcbench`(SD カード)。`CALL` 往復 約 20800 → 約 4500 クロック、`YIELD` 約 6500 → 約 1900 クロック。ISA・システムコールの ABI は変更なし |
-| 0.5.1 | 2026-10-25 | 実機(Tang Nano 9K)で YMK が起動直後に panic した原因を直した: FPGA のブート RAM(Forth のスタックと変数の置き場)が 2 ポートの RAM に合成され、1 ビット化けて格納された(`docs/FPGA.md` 0.2.9)。カーネルの変更ではない(HEAD の YMK も同じ症状だった)。直した後、UART 起動(SD カード無し)の実機で 0.5.0 の YMK が起動し、`run ipcdrv`(IPC のストレス試験)が通ることを確認 |
-| 0.6.0 | 2026-10-25 | 日本語ワープロ `jwp` を YMK に移した(`docs/JWP.md` の YMK 版。SD カードの `/bin/jwp` と `/skk/skk.dic`)。ファイルシステムのサーバのプログラムの読み込みを `sbrk` に(26 KB 級のプログラムを起動できるように)、libos を `os_priv.c` `os_fs2.c` に分割(使う関数だけリンクされる) |
-| 0.7.0 | 2026-10-26 | MK09 の BASIC(`mk09/apps/basic`、ソフト浮動小数点とトークン化・コンパイルした内部形式)を YMK に移した。ソースは共通(`-DYMK`、`os/user/basic_ymk.h`、`os/user/ymk/types.h`)。SD カードの `/bin/basic`、`/bas/*.bas`(`run basic`)。**プログラムの読み込みをプロセスサーバに移した**: 約 33 KB の実行ファイルはファイルシステムのサーバ(ヒープ 24 KB)では読めないので、PM(ヒープ 36 KB: `0x4000`〜`0xD000`)が `ysd_fs_read` で読んで `SYS_EXEC` で起動する(`os/user/pm.c` の `load_exec`。上限 36 KB。`fs.c` の `FS_EXEC` はそのまま残る)。**YMK のユーザ空間の制限**: コードと rodata が `0x1000` から約 33 KB、データは次のページから、`0xD000` から上はスタック(2 ページ)なので、データ+bss は約 12 KB しか取れない。そのため BASIC のプログラム領域は **1800 バイト**、配列は 400 個(MK09 は 7000 バイトと 2000 個)。大きくするには、ローダーとリンカーの変更(スタックを 1 ページにする、bss がスタックのページを使える、など)が要る。行の編集と**エコーはプログラムの中**(YMK のコンソールは生): `^C` で実行中のプログラムを止める(`?Break in N`)ため、コンソールのサーバに `CON_POLL`(待っている文字数。`libos` の `ysd_kbhit`)を足した(`jwp` も画面の描き直しを省くのに使う)。**注意**: ROM のプログラムの番号は `init` が固定の番号でサーバを起動するので、新しいプログラムは `C_PROGS` の最後に足す(途中に入れると番号がずれて起動しない。ipcbench を ROM に入れて起動しなかった原因はこれ)。ROM の `basic`(最初の版)は `bss` が `0xD000` を超えていたが、ROM からの起動は検査がなく動いてしまった(スタックと重なる): 取り下げた |
-| 0.8.0 | 2026-10-26 | タイマ割り込み(IRQ0)の高速経路(`os/hal/hal.fs`、`xs_irq0`): 走っているのがユーザタスクで、眠っているタスクがいなくて、タイムスライスが続く(または使い切っても同じ優先度以上で待つタスクがいない)tick は、入口で数えて `reti` する(数十クロック)。それ以外は従来の Forth のカーネルイベント(`xs_irq0_full`)。判断が済むまで何も書き換えないので tick は二重に数えない。BASIC のマンデルブロ: 模型 153.6 → 142.3 秒、**実機 112 → 105 秒**。`ipcbench`(実機)`CALL` 546 → 500 tick、`YIELD` 231 → 215 tick。きっかけは、MK09 の BASIC が YMK より遅い理由を調べて、カーネルモードの時間(タイマ割り込みなど)が MK09 で 44%、YMK で 25% あったこと(MK09 の C カーネルにも同じ考え方が使える) |
+| 0.5.1 | 2026-10-25 | 実機(Tang Nano 9K)で SORA が起動直後に panic した原因を直した: FPGA のブート RAM(Forth のスタックと変数の置き場)が 2 ポートの RAM に合成され、1 ビット化けて格納された(`docs/FPGA.md` 0.2.9)。カーネルの変更ではない(HEAD の SORA も同じ症状だった)。直した後、UART 起動(SD カード無し)の実機で 0.5.0 の SORA が起動し、`run ipcdrv`(IPC のストレス試験)が通ることを確認 |
+| 0.6.0 | 2026-10-25 | 日本語ワープロ `jwp` を SORA に移した(`docs/JWP.md` の SORA 版。SD カードの `/bin/jwp` と `/skk/skk.dic`)。ファイルシステムのサーバのプログラムの読み込みを `sbrk` に(26 KB 級のプログラムを起動できるように)、libos を `os_priv.c` `os_fs2.c` に分割(使う関数だけリンクされる) |
+| 0.7.0 | 2026-10-26 | MK09 の BASIC(`mk09/apps/basic`、ソフト浮動小数点とトークン化・コンパイルした内部形式)を SORA に移した。ソースは共通(`-DYMK`、`os/user/basic_ymk.h`、`os/user/ymk/types.h`)。SD カードの `/bin/basic`、`/bas/*.bas`(`run basic`)。**プログラムの読み込みをプロセスサーバに移した**: 約 33 KB の実行ファイルはファイルシステムのサーバ(ヒープ 24 KB)では読めないので、PM(ヒープ 36 KB: `0x4000`〜`0xD000`)が `ysd_fs_read` で読んで `SYS_EXEC` で起動する(`os/user/pm.c` の `load_exec`。上限 36 KB。`fs.c` の `FS_EXEC` はそのまま残る)。**SORA のユーザ空間の制限**: コードと rodata が `0x1000` から約 33 KB、データは次のページから、`0xD000` から上はスタック(2 ページ)なので、データ+bss は約 12 KB しか取れない。そのため BASIC のプログラム領域は **1800 バイト**、配列は 400 個(MK09 は 7000 バイトと 2000 個)。大きくするには、ローダーとリンカーの変更(スタックを 1 ページにする、bss がスタックのページを使える、など)が要る。行の編集と**エコーはプログラムの中**(SORA のコンソールは生): `^C` で実行中のプログラムを止める(`?Break in N`)ため、コンソールのサーバに `CON_POLL`(待っている文字数。`libos` の `ysd_kbhit`)を足した(`jwp` も画面の描き直しを省くのに使う)。**注意**: ROM のプログラムの番号は `init` が固定の番号でサーバを起動するので、新しいプログラムは `C_PROGS` の最後に足す(途中に入れると番号がずれて起動しない。ipcbench を ROM に入れて起動しなかった原因はこれ)。ROM の `basic`(最初の版)は `bss` が `0xD000` を超えていたが、ROM からの起動は検査がなく動いてしまった(スタックと重なる): 取り下げた |
+| 0.8.0 | 2026-10-26 | タイマ割り込み(IRQ0)の高速経路(`os/hal/hal.fs`、`xs_irq0`): 走っているのがユーザタスクで、眠っているタスクがいなくて、タイムスライスが続く(または使い切っても同じ優先度以上で待つタスクがいない)tick は、入口で数えて `reti` する(数十クロック)。それ以外は従来の Forth のカーネルイベント(`xs_irq0_full`)。判断が済むまで何も書き換えないので tick は二重に数えない。BASIC のマンデルブロ: 模型 153.6 → 142.3 秒、**実機 112 → 105 秒**。`ipcbench`(実機)`CALL` 546 → 500 tick、`YIELD` 231 → 215 tick。きっかけは、MK09 の BASIC が SORA より遅い理由を調べて、カーネルモードの時間(タイマ割り込みなど)が MK09 で 44%、SORA で 25% あったこと(MK09 の C カーネルにも同じ考え方が使える) |
+| 0.9.0 | 2026-10-26 | 名称を **SORA — Stack-Oriented Resource Arbiter** にした(旧称 YMK。カーネル本体は `sora`)。起動時の表示(ロゴ、`SORA microkernel`、`SORA shell`、プロンプト `sora> `)、BASIC の名前(`SORA BASIC`)、ディスクの名前、各文書とソースのコメントの名称を改めた。変数・マクロ・ファイルの名前(`-DYMK`、`basic_ymk.h`、`jwp_ymk.h`、`os/user/ymk/`、`YMKROM` など)は変えていない |

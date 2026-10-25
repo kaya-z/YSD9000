@@ -12,7 +12,7 @@
 ;   0.1.0  2026-10-19  MEMTEST: the memory map is set up by a subroutine (setup_map); memtest tests the RAM (FPGA build, fboot.s).
 ;   0.1.0  2026-10-18  The title line shows the boot ROM version: "YSD9000_poc boot ROM 1.0.0" (the first release of the ROM).
 ; ============================================================
-; YMK boot loader (runs from the boot ROM, page 7 = logical 7000, reset vector 0).
+; SORA boot loader (runs from the boot ROM, page 7 = logical 7000, reset vector 0).
 ;
 ;   1. read LBA 0 of the SD card (YSD8003) and look for a valid "YOS1" boot block
 ;      (magic, header checksum, version, sane sizes);

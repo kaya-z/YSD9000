@@ -4,7 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
-\   0.1.0  2026-10-04  Prompt (ymk> ).
+\   0.1.0  2026-10-04  Prompt (sora> ).
 \   0.1.0  2026-10-04  progs = ls /rom (file system server).
 \   0.1.0  2026-10-04  free command.
 \   0.1.0  2026-10-04  run/kill/ps/shutdown through the process server.
@@ -13,7 +13,7 @@
 \   0.1.0  2026-10-18  cd, pwd (the shell keeps the current directory), mkdir, rmdir, rm, mv, cp, write, append, df: YFS version 2 can be written.
 \ ============================================================
 \ ===========================================================================
-\  YMK shell: an interactive Forth running in user mode; talks to the console server by IPC.
+\  SORA shell: an interactive Forth running in user mode; talks to the console server by IPC.
 \  Commands:  ps  progs  run <name>  ls cat cd pwd mkdir rmdir rm mv cp write append df  uptime  sleep  kill  shutdown  reboot  help   (+ the whole Forth)
 \ ===========================================================================
 include ulib.fs
@@ -262,13 +262,13 @@ VARIABLE pm-tid  VARIABLE pr1
     0 0 rot pm-req!  PM_KILL pm-call
     dup 0< if -22 = if ." not allowed (system server)" else ." no such process" then cr else drop then ;
 
-: prompt  state @ if ." ...> " else ." ymk> " then ;     \ 'ymk> ' normally, '...> ' while a definition is open
+: prompt  state @ if ." ...> " else ." sora> " then ;     \ 'sora> ' normally, '...> ' while a definition is open
 : shell-quit  begin prompt query interpret prompt-ok again ;
 
 : main
     ['] shell-emit 'emit !  ['] shell-key 'key !  10 base !
     udict dp !  sys-latest @ latest !  0 state !  0 olen !  0 con-tid !
-    ." YMK shell  --  Forth in user mode.  Type 'help' for the commands." cr
+    ." SORA shell  --  Forth in user mode.  Type 'help' for the commands." cr
     shell-quit ;
 
 4096 BYTES udict

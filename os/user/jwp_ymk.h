@@ -5,9 +5,9 @@
  * History :
  *   0.1.0  2026-10-25  Initial release.
  * ============================================================ */
-/* The YMK side of jwp (mk09/apps/jwp/jwp.c, skk.c are shared with MK09; this header is included when YMK is defined):
+/* The SORA side of jwp (mk09/apps/jwp/jwp.c, skk.c are shared with MK09; this header is included when YMK is defined):
  * the types, and the sc_ functions on the file system server (a path and an offset for every request: the "files" here are slots with a path,
- * a position and a mode).  The console of YMK is always raw (the console server hands out the bytes as they come; the screen is written
+ * a position and a mode).  The console of SORA is always raw (the console server hands out the bytes as they come; the screen is written
  * through putchar / write of the C library), so there is no terminal mode to set. */
 #ifndef JWP_YMK_H
 #define JWP_YMK_H
@@ -122,7 +122,7 @@ static int sc_ready(void)
     return r > 0 ? r : 0;
 }
 
-/* a program started by the YMK shell gets no arguments: main() is renamed and called without a file name (^O opens one) */
+/* a program started by the SORA shell gets no arguments: main() is renamed and called without a file name (^O opens one) */
 #define main jwp_main
 #define TM_RAW 0
 static int tty_getmode(u8 *mode, u8 *charset, u8 *cols, u8 *rows) { (void)mode; (void)charset; (void)cols; (void)rows; return -1; }

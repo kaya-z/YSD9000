@@ -6,7 +6,7 @@
 #   0.1.0  2026-10-03  Initial release.
 #   0.1.0  2026-10-03  .boot section at 0x7000 (SD boot loader); entry = boot loader.
 # ============================================================
-# YMK kernel image: boot ROM F0000 (logical 0000-7FFF), boot RAM F8000 (logical 8000-BFFF)
+# SORA kernel image: boot ROM F0000 (logical 0000-7FFF), boot RAM F8000 (logical 8000-BFFF)
 window 0xF0000
 entry  __reset                       # boot loader (sdboot.s); the kernel proper starts at __kstart
 place  .vectors at 0x0000

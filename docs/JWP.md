@@ -90,11 +90,11 @@ make mk09                           # あれば mk09/build/mk09.img の /SKK/SKK
 読み込み・編集・保存、日本語の BS / カーソル / 削除、ステータス行、折り返しと禁則、検索・切り取り・貼り付け、終了確認、SKK(ローマ字、変換と候補、送り仮名、候補の一覧)。
 sim09 の乱数による差分描画の試験、EUC-JP / Shift_JIS、`SKK-JISYO.L` 全体の二分探索の試験は移していない。
 
-## YMK 版
-同じソース(`mk09/apps/jwp/jwp.c` `skk.c`)を YMK でも作る(`-DYMK`、OS との接点は `os/user/jwp_ymk.h`)。`make build/uc/jwp.yxe`。SD カードの `/bin/jwp` と SKK 辞書 `/skk/skk.dic`(MK09 と同じ `mk09/tools/mkskkdic.py` で作る約 5.6MB。`/usr/share/skk/SKK-JISYO.L` が無いと辞書なしで動く)は `build/disk.img` に入る(`make build/disk.img`)。YMK のシェルで `run jwp`。
-* **引数**: YMK のシェルはプログラムに引数を渡さないので、ファイル名なしで始まる。`^O` で開く、`^W` で名前を付けて保存(YFS の絶対パス: `/memo.txt`)。窓の大きさは 80x24 固定
-* **ファイル**: YMK のファイルシステムのサーバは「パス+位置」で読み書きするので、`jwp_ymk.h` が小さな表(4 本)で「開いたファイル」を作る。書込みは YSD8003A のカードが必要(`ysd-sim` は `-sd 8003a`)
-* **画面と入力**: YMK のコンソールは最初から生(raw)。UART のターミナルと HDMI の画面(UTF-8、漢字)にそのまま出る。先読みの有無を調べる手段が無いので、キーのたびに画面を描き直す
+## SORA 版
+同じソース(`mk09/apps/jwp/jwp.c` `skk.c`)を SORA でも作る(`-DYMK`、OS との接点は `os/user/jwp_ymk.h`)。`make build/uc/jwp.yxe`。SD カードの `/bin/jwp` と SKK 辞書 `/skk/skk.dic`(MK09 と同じ `mk09/tools/mkskkdic.py` で作る約 5.6MB。`/usr/share/skk/SKK-JISYO.L` が無いと辞書なしで動く)は `build/disk.img` に入る(`make build/disk.img`)。SORA のシェルで `run jwp`。
+* **引数**: SORA のシェルはプログラムに引数を渡さないので、ファイル名なしで始まる。`^O` で開く、`^W` で名前を付けて保存(YFS の絶対パス: `/memo.txt`)。窓の大きさは 80x24 固定
+* **ファイル**: SORA のファイルシステムのサーバは「パス+位置」で読み書きするので、`jwp_ymk.h` が小さな表(4 本)で「開いたファイル」を作る。書込みは YSD8003A のカードが必要(`ysd-sim` は `-sd 8003a`)
+* **画面と入力**: SORA のコンソールは最初から生(raw)。UART のターミナルと HDMI の画面(UTF-8、漢字)にそのまま出る。先読みの有無を調べる手段が無いので、キーのたびに画面を描き直す
 * **辞書**: 名前は `/skk/skk.dic` `/skk/user.dic`(YFS は大文字小文字を区別する)
 * **大きさ**: テキストバッファ 16000 バイト(プログラムは 0x1000 から 0xD000 まで)。`jwp.yxe` は約 24000 バイト。これはファイルシステムのサーバが一度に読み込める大きさの限り(下記)ぎりぎり
 * **ファイルシステムのサーバ(`os/user/fs.c`)の変更**: プログラムを `malloc`(4096 バイト単位)ではなく `sbrk`(必要なバイト数だけ)で読み込む。それでもサーバのヒープは 24576 バイト(`0x7000`〜`0xD000`)なので、これより大きい `.yxe` は SD から起動できない
@@ -105,4 +105,4 @@ sim09 の乱数による差分描画の試験、EUC-JP / Shift_JIS、`SKK-JISYO.
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-23 | sim09 の MK09 の `jwp` 1.0 を YSD9000 の MK09 に移した(`ysd-cc` でコンパイル、`asm{}` を C に、バッファ 25000 バイト、辞書は `/SKK/SKK.DIC`)。`jwp_test.py` |
-| 0.2.0 | 2026-10-25 | YMK 版(`-DYMK`、`os/user/jwp_ymk.h`、辞書は `/skk/skk.dic`)。ライブラリの分割と `fs.c` の読み込みの変更が必要だった(上記) |
+| 0.2.0 | 2026-10-25 | SORA 版(`-DYMK`、`os/user/jwp_ymk.h`、辞書は `/skk/skk.dic`)。ライブラリの分割と `fs.c` の読み込みの変更が必要だった(上記) |

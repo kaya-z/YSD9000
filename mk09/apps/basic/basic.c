@@ -19,7 +19,7 @@
  * ^C stops a running program (the console is in line mode, the shell stops the program).
  */
 #ifdef YMK
-#include "basic_ymk.h"      /* YMK (os/user/basic_ymk.h): the library calls below on the console and the file system server of YMK */
+#include "basic_ymk.h"      /* SORA (os/user/basic_ymk.h): the library calls below on the console and the file system server of SORA */
 #else
 #include "types.h"
 #include "mklib.h"
@@ -29,7 +29,7 @@
 #define SFP_ASM_AM              /* f_add and f_mul are in assembler (sfpa.s) */
 #include "sfpm.h"
 
-#ifdef YMK                    /* (a YMK program has the pages 1000-CFFF for its code, data and bss: the code takes 33 KB) */
+#ifdef YMK                    /* (a SORA program has the pages 1000-CFFF for its code, data and bss: the code takes 33 KB) */
 #define PGM     1800
 #define APOOL   400
 #else

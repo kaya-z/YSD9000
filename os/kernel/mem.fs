@@ -8,7 +8,7 @@
 \   0.1.0  2026-10-03  Kernel/program frames from the boot parameters (DOS mode).
 \ ============================================================
 \ ===========================================================================
-\  YMK memory management: page frames, kernel windows, user page maps
+\  SORA memory management: page frames, kernel windows, user page maps
 \ ===========================================================================
 128 BYTES pg_used                  \ one byte per 4 KB frame of the 512 KB RAM
 VARIABLE free_pages

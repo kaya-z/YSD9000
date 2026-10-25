@@ -9,7 +9,7 @@
 #   0.1.0  2026-10-22  UART_WAIT 7 -> 8 and 59 -> 50: a turn of the wait loop takes 42 clocks at 4 MHz since the CPU prefetches (it was 48); the 33.75 MHz build has no merged fetch and no prefetch (about 57).
 #   0.1.0  2026-10-19  bootrom_sim.mem: the boot ROM of the Verilator models, without the memory test.
 # ============================================================
-# Tang Nano 9K build.  `make fpga-bit` builds build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (the YSD8003A: it writes to the SD card; `make fpga-bit-ro` the read-only YSD8003) (boot ROM = the YMK kernel image with the
+# Tang Nano 9K build.  `make fpga-bit` builds build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs (the YSD8003A: it writes to the SD card; `make fpga-bit-ro` the read-only YSD8003) (boot ROM = the SORA kernel image with the
 # UART-boot loader); `make fpga-load` writes it to the FPGA's SRAM; `make fpga-sim` builds the Verilator models (fpga/sim).
 # The boot ROM of the board holds the loader only (the kernels come from the card or the UART).  Two clocks: build/fpga = 4 MHz (the clock of the specification, the normal build),
 # build/fpga33 = 33.75 MHz (CPU_FAST=1).  They differ in the length of the wait for a UART image (UART_WAIT, in fclk.s: 65535 x UART_WAIT loops of about 42 clocks (4 MHz; about 57 at 33.75 MHz) = 5.5 s).

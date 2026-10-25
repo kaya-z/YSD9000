@@ -1,1 +1,1 @@
-YMK SD card: hello from /etc/motd
+SORA SD card: hello from /etc/motd

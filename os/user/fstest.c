@@ -54,7 +54,7 @@ int main(void)
     CHECK(ysd_fs_read("/missing", 0, buf, 10) == FS_ENOENT);
 
     n = ysd_fs_read("/etc/motd", 0, buf, 100);
-    CHECK(n > 10 && memcmp(buf, "YMK SD card", 11) == 0);
+    CHECK(n > 11 && memcmp(buf, "SORA SD card", 12) == 0);
 
     /* directories */
     for (i = 0; ysd_fs_readdir("/bin", (unsigned)i, &e) == 0; i++) {

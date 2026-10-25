@@ -1,5 +1,9 @@
 # ABI
 
+名称「**SORA — Stack-Oriented Resource Arbiter**  
+A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
+(旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
+
 ## レジスタ
 | reg | 用途 |
 |---|---|
@@ -23,7 +27,7 @@
 ## Forth ABI(DTC)
 sp=データスタック(r15)、rp=r14(戻りスタック)、ip=r13、w=r12、tos=r11(TOS をレジスタキャッシュ)。ワード間で r11–r14 は保存必須。C からは Forth ワードを呼べる(asm でレジスタ設定後 `jmp`)。
 
-## システムコール ABI(YMK)
+## システムコール ABI(SORA)
 `trap #0`:r0=syscall 番号、r1=相手 tid、メッセージ = r2..r5(tag,w1,w2,w3)。戻り: r0=ステータス(0 ok / 負=エラー)、r1=相手 tid、r2..r5=受信メッセージ。C ラッパ `lib/os_ipc.s`(`_ipc`)。
 
 ## ファイル形式(概要)
