@@ -96,6 +96,37 @@ STACK_basic := 2000
 OBJS_basic := $(B)/sfpa.o
 OBJS_sfptest := $(B)/sfpa.o
 
+# ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
+# tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);
+# a program gets the memory for malloc from its own copy of hosted_io.c (the size of the static area: DEVHEAP_<tool>), the stack is STACK_<tool>.  ----
+DEVAPPS   := as ld ar
+DEVINC    := -Idev/include -I$(TOP)/lib/include -I$(TOP)/src/common
+DEV_LIB   := $(B)/libhosted.a
+LIBC      := $(TOP)/build/lib/libc.a
+DEVHEAP_as := 14500
+DEVHEAP_ld := 16000
+DEVHEAP_ar := 1000
+STACK_as  := 2200
+STACK_ld  := 1800
+STACK_ar  := 600
+$(B)/hosted_io.o: dev/hosted_io.c dev/include/stdio.h $(HDRS)
+	$(YCC) -c $(OPT) -DHEAPSZ=4000 -Iinclude -Idev/include -I$(TOP)/lib/include $< -o $@
+$(B)/hosted_%.o: dev/hosted_%.c dev/include/stdio.h $(HDRS)
+	$(YCC) -c $(OPT) -Iinclude -Idev/include -I$(TOP)/lib/include $< -o $@
+$(B)/libhosted.a: $(B)/hosted_io.o $(B)/hosted_fmt.o $(B)/hosted_misc.o
+	rm -f $@; $(YAR) rc $@ $^
+define DEVTOOL
+$(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
+	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
+$(B)/dev_$(1).o: dev/$(1)9.c dev/a9lib.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
+	$(YCC) -c $(OPT) -Dmain=mk_main $(DEVINC) $$< -o $$@
+$(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
+	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)
+	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT) >/dev/null
+	$(PYTHON) tools/mkmx.py $(B)/$(1).bin $(B)/$(1).map $$@ --stack $$(STACK_$(1))
+endef
+$(foreach a,$(DEVAPPS),$(eval $(call DEVTOOL,$(a))))
+
 # jwp: the character set of the console and of the dictionary (utf8, euc or sjis) and the size of the text buffer (a program has up to 56 KB)
 CHARSET   ?= utf8
 JWP_BUF   ?= 25000
@@ -126,10 +157,11 @@ HAVE_SKK := $(wildcard $(SKKJISYO))
 $(B)/skk_$(CHARSET).dic: tools/mkskkdic.py $(SKKJISYO)
 	$(PYTHON) tools/mkskkdic.py -e $(CHARSET) -b $(SKK_KB) -o $@ $(SKKJISYO)
 TREE := $(B)/tree
-$(B)/tree.stamp: $(foreach a,$(APPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/* disk/bas/*) $(if $(HAVE_SKK),$(B)/skk_$(CHARSET).dic) Makefile
-	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc $(TREE)/bas $(TREE)/skk
-	for a in $(APPS); do cp $(B)/$$a.mx $(TREE)/bin/$$a.mx; done
-	for d in etc doc bas; do if [ -d disk/$$d ] && [ -n "$$(ls disk/$$d)" ]; then cp disk/$$d/* $(TREE)/$$d/; fi; done
+$(B)/tree.stamp: $(B)/crt0app.o $(B)/libmk.a $(B)/mod.ld $(foreach a,$(APPS) $(DEVAPPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/* disk/bas/* disk/dev/*) $(if $(HAVE_SKK),$(B)/skk_$(CHARSET).dic) Makefile
+	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc $(TREE)/bas $(TREE)/dev $(TREE)/skk $(TREE)/lib
+	cp $(B)/crt0app.o $(B)/libmk.a $(B)/mod.ld $(TOP)/build/lib/rt.o $(TOP)/build/lib/rts.o $(TREE)/lib/
+	for a in $(APPS) $(DEVAPPS); do cp $(B)/$$a.mx $(TREE)/bin/$$a.mx; done
+	for d in etc doc bas dev; do if [ -d disk/$$d ] && [ -n "$$(ls disk/$$d)" ]; then cp disk/$$d/* $(TREE)/$$d/; fi; done
 	printf '# /ETC/RC.SH - run by the shell when the system starts\nstty $(CHARSET)\n' > $(TREE)/etc/rc.sh
 	if [ -n "$(HAVE_SKK)" ]; then cp $(B)/skk_$(CHARSET).dic $(TREE)/skk/skk.dic; fi
 	touch $@

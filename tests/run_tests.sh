@@ -543,6 +543,8 @@ if make mk09 >build/mk09.make.log 2>&1; then
     out=$(python3 mk09/tests/mk09_test.py 2>&1)
     echo "$out" | grep -q '^FAIL' && bad "mk09 tests" "$(echo "$out" | grep -A8 '^FAIL' | head -40)" || ok "mk09: $(echo "$out" | tail -1) (boot from SD, servers, FAT16 shell commands, grep, fstest, faults, ^C, background programs & kill mem, Dhrystone)"
     gcc -O1 -o build/sfp_test mk09/tests/sfp_test.c -lm 2>/dev/null && out=$(build/sfp_test | tail -1) && echo "$out" | grep -qi "ok\|pass\|0 bad\|0 fail" && ok "BASIC soft floating point (mk09/apps/basic/sfp.h) against the float of the PC: $out" || bad "sfp_test (host)" "${out:-did not build}"
+    out=$(python3 mk09/tests/dev_host_test.py 2>&1)
+    echo "$out" | grep -q '^FAIL' && bad "mk09 development tools (host)" "$(echo "$out" | grep -A8 '^FAIL' | head -40)" || ok "mk09 development tools: $(echo "$out" | tail -1) (as, ld, ar of mk09/dev built for the PC write the same objects, archives, images and maps as the cross tools: 46 assembly files, 13 links, errors)"
     out=$(python3 mk09/tests/jwp_test.py 2>&1)
     echo "$out" | grep -q '^FAIL' && bad "jwp tests" "$(echo "$out" | grep -A8 '^FAIL' | head -40)" || ok "mk09 jwp: $(echo "$out" | tail -1) (the Japanese word processor: editing, wrapping, kinsoku, search, SKK conversion; screen checked through a terminal emulator)"
 else

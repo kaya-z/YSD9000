@@ -14,11 +14,13 @@
  *                    PM's start-up message lists MM and asks it ("MK09: mm      24 frames of 4 KB for programs").
  *   1.4  2026-10-26  the timer tick is counted in the interrupt entry when nothing needs the kernel (entry.s xs_irq0, fast path); f_div and
  *                    f_from_long of the BASIC in assembler; BASIC 1.1 (the program in an internal form, compiled expressions).
+ *   1.5  2026-10-26  the development tools on MK09: as, ld, ar (dev/as9.c, ld9.c, ar9.c; ld -f mx), /LIB, /DEV; programs get up to 16 arguments (argc);
+ *                    the shell says when the kernel stopped a program.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.4"
+#define MK09_VERSION    "1.5"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

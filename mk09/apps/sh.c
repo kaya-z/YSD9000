@@ -17,7 +17,7 @@
 #include "version.h"
 
 #define LINEMAX     100
-#define MAXARG      9
+#define MAXARG      16
 
 static char blk[ARGMAX];
 static char path[MAXPATH + 8];
@@ -142,6 +142,8 @@ static int run(int n, char **args, char *in, char *out, u8 append)
         if (fout >= 0) close(fout);
         return 126;
     }
+    if (r == 0xFC || r == 0xFD)                     /* the kernel stopped it: a fault, or the stack left its region */
+        printf("%s: stopped by the system (%s)\n", args[0], r == 0xFC ? "fault" : "stack overflow");
     return r;
 }
 

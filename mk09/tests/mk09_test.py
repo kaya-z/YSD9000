@@ -101,7 +101,7 @@ boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
 # ---- boot, the shell and the programs
 check(s.buf.find('MK09: kernel  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
 o = s.cmd('ls /')
-check(re.search(r'BIN/\s+DOC/\s+ETC/', o) is not None, 'ls / shows the directories of the volume', o)
+check(re.search(r'BIN/\s+DEV/\s+DOC/\s+ETC/\s+LIB/', o) is not None, 'ls / shows the directories of the volume', o)
 o = s.cmd('ls /bin')
 check(all(n in o for n in ('SH.MX', 'LS.MX', 'CAT.MX', 'GREP.MX')), 'ls /bin lists the programs', o)
 check('stty utf8' in s.cmd('cat /etc/rc.sh'), 'cat reads /etc/rc.sh')
@@ -327,6 +327,56 @@ check('/ro.txt: error 1' in o, 'a write protected card refuses writes (E_PERM)',
 check('RO.TXT' not in w.cmd('ls /'), 'nothing is created on a write protected card')
 w.send('shutdown\r')
 w.close()
+shutil.rmtree(work, ignore_errors=True)
+
+# ---- the development tools on MK09 (dev/as9.c, ld9.c, ar9.c: as, ld, ar in /BIN): the files they write are compared with those of the cross tools
+sys.path.insert(0, os.path.join(MK, 'tools'))
+import yofnorm, fatget                                                  # noqa: E402
+work = tempfile.mkdtemp(prefix='mk09d_')
+img = os.path.join(work, 'card.img')
+shutil.copy(IMG, img)
+w = Sim(img=img, extra=['-sd', '8003a', '-sdw'])
+boot_sim(w)
+o = w.cmd('as -o /t1.o /dev/t1.s') + w.cmd('as -o /t2.o /dev/t2.s') + w.cmd('as -o /t3.o /dev/t3.s') + w.cmd('as -o /fpa.o /dev/fpa.s', 300)
+check(o.count('stopped') == 0 and 'error' not in o and 'memory' not in o, 'as: assembles a small program, a call into a library and the soft floating point (11 KB of source)', o)
+o = w.cmd('ar rc /libh.a /t3.o') + w.cmd('ar t /libh.a')
+check('t3.o' in o and 'error' not in o, 'ar: makes an archive and lists it', o)
+o = w.cmd('ld -T /dev/t1.ld -f bin -o /t2 -L/ -lh /t2.o') + w.cmd('ld -T /dev/t1.ld -f hex -o /t1 -m /t1.map /t1.o') + w.cmd('ld -T /dev/t1.ld -f yxe -o /t1.yxe /t1.o')
+check('error' not in o and 'stopped' not in o, 'ld: links with a library (-L -l), writes bin, hex, yxe and a map', o)
+o = w.cmd('source /dev/hello.sh', 120)
+check('hello from MK09 (assembled and linked on MK09)' in o and 'error' not in o and 'stopped' not in o, 'as + ld -f mx make a program on MK09 and it runs', o)
+o = w.cmd('ld -T /nosuch.ld -f bin -o /x /t1.o')
+check('cannot read linker script' in o, 'ld reports a missing linker script', o)
+o = w.cmd('as -o /bad.o /nosuch.s')
+check("cannot open 'nosuch.s'" in o or 'cannot open' in o, 'as reports a missing source file', o)
+w.send('shutdown\r')
+w.close()
+data = open(img, 'rb').read()
+host = os.path.join(work, 'host')
+os.makedirs(host)
+BIN = os.path.join(TOP, 'bin')
+def run_host(*a):
+    return subprocess.run(list(a), capture_output=True).returncode
+ok = True
+detail = ''
+for name, src in (('t1', 'dev/t1.s'), ('t2', 'dev/t2.s'), ('t3', 'dev/t3.s'), ('fpa', 'dev/fpa.s')):
+    run_host(os.path.join(BIN, 'ysd-as'), '-o', os.path.join(host, name + '.o'), os.path.join(MK, 'disk', src))
+    mine = fatget.fat_read(data, '/%s.o' % name)
+    if mine is None:
+        ok = False; detail += name + '.o missing\n'; continue
+    open(os.path.join(work, 'm_%s.o' % name), 'wb').write(mine)
+    if yofnorm.norm(os.path.join(work, 'm_%s.o' % name)) != yofnorm.norm(os.path.join(host, name + '.o')):
+        ok = False; detail += name + '.o differs\n'
+check(ok, 'as on MK09 writes the same objects as the cross assembler (sections, symbols and relocations)', detail)
+run_host(os.path.join(BIN, 'ysd-ar'), 'rc', os.path.join(host, 'libh.a'), os.path.join(host, 't3.o'))
+check(fatget.fat_read(data, '/libh.a') == open(os.path.join(host, 'libh.a'), 'rb').read(), 'ar on MK09 writes the same archive as the cross archiver')
+ld = os.path.join(BIN, 'ysd-ld')
+tld = os.path.join(MK, 'disk', 'dev', 't1.ld')
+run_host(ld, '-T', tld, '-f', 'bin', '-o', os.path.join(host, 't2'), '-L' + host, '-lh', os.path.join(host, 't2.o'))
+run_host(ld, '-T', tld, '-f', 'hex', '-o', os.path.join(host, 't1'), '-m', os.path.join(host, 't1.map'), os.path.join(host, 't1.o'))
+run_host(ld, '-T', tld, '-f', 'yxe', '-o', os.path.join(host, 't1.yxe'), os.path.join(host, 't1.o'))
+same = all(fatget.fat_read(data, '/' + n) == open(os.path.join(host, n), 'rb').read() for n in ('t2.bin', 't1.hex', 't1.map', 't1.yxe'))
+check(same, 'ld on MK09 writes the same bin, hex, map and yxe files as the cross linker')
 shutil.rmtree(work, ignore_errors=True)
 
 # ---- fast input (paste): the receiver interrupt keeps the 16 character FIFO from overflowing (the simulator runs without -F:

@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (287 pass。FPGA_LONG=1 make test で、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含めて 303 pass)
+make test       # 回帰テスト一式 (296 pass。FPGA_LONG=1 make test では、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含む)
 make run-dos    # SD カードイメージから SORA を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # SORA を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -120,5 +120,6 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.2 | 2026-10-26 | MK09: タイマ割り込みの高速経路(マンデルブロ 模型 224.5 → 167.2 秒)、`f_div` と `f_from_long` のアセンブラ化、`lshl` の不具合の修正(docs/MK09.md 0.16.0) |
 | 0.5.3 | 2026-10-26 | MK09 の版を 1.4 に、BASIC の版を 1.1 に(docs/MK09.md 0.17.0) |
 | 0.5.4 | 2026-10-26 | SORA の版を 0.2.0 に(SORA だけの版。docs/OS.md 0.10.0) |
+| 0.5.5 | 2026-10-26 | MK09 の版を 1.5 に: MK09 の上で `as` `ld` `ar`(アセンブラ、リンカ、アーカイバ。`ld -f mx`)を動かせる開発環境の第 1 段階(docs/MK09.md 0.18.0) |
 | 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
 | 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |
