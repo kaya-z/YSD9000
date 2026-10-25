@@ -13,6 +13,7 @@
 \   0.1.0  2026-10-03  Dispatch of the new system calls.
 \   0.1.0  2026-10-03  Boot mode banner (ROMFS / DOS).
 \   0.1.0  2026-10-25  syscall in assembler for the message calls and SYS_YIELD.
+\   0.1.0  2026-10-26  Banner lines of at most 80 columns (the HDMI screen wrapped them); "SORA: system halted" at shutdown.
 \ ============================================================
 \ ===========================================================================
 \  SORA: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -29,7 +30,7 @@ include loader.fs
 include pager.fs
 include version.fs                 \ generated from src/common/version.h: : .ver ( -- ) prints the version
 
-: bye ( code -- )  dup 256 = if drop hal-reset then hal-halt ;     \ code 256 (ysd_shutdown): reset the system instead of stopping
+: bye ( code -- )  dup 256 = if drop hal-reset then  cr ." SORA: system halted" cr  hal-halt ;     \ code 256 (ysd_shutdown): reset the system instead of stopping
 
 \ ---- kernel console / diagnostics ---------------------------------------------------------
 : kinit-console ['] kemit 'emit !  10 base ! ;
@@ -155,8 +156,10 @@ y_slow: .word {syscall-forth}, {exit}
     ."    ____    ___   ____      _    " cr
     ."   / ___|  / _ \ |  _ \    / \       SORA microkernel " .ver cr
     ."   \___ \ | | | || |_) |  / _ \      Stack-Oriented Resource Arbiter" cr
-    ."    ___) || |_| ||  _ < / ___ \     YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr
+    ."    ___) || |_| ||  _ < / ___ \" cr
     ."   |____/  \___/ |_| \_\/_/   \_\" cr
+    cr
+    ."   YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr
     cr
     ."   boot mode : " boot_mode @ if ." DOS  (OS and programs loaded from the SD card)" else ." ROMFS  (kernel and programs in ROM)" then cr ;
 : banner-memory ( -- )

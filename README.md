@@ -116,5 +116,6 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.23 | 2026-10-26 | SORA に MK09 の BASIC を移植(SD の `/bin/basic`、`^C` で中断。プログラムの読み込みを PM に移して 33 KB の実行ファイルを起動できるように。プログラム領域は 1800 バイトに制限: docs/OS.md 0.7.0)。コンソールのサーバに `CON_POLL` |
 | 0.4.24 | 2026-10-26 | SORA のタイマ割り込みの高速経路(tick を入口で数えて reti)。BASIC のマンデルブロ 実機 112 → 105 秒(docs/OS.md 0.8.0) |
 | 0.5.0 | 2026-10-26 | YMK を SORA(Stack-Oriented Resource Arbiter)と改名。カーネル本体は `sora` |
+| 0.5.1 | 2026-10-26 | SORA: 起動の表示を 80 桁以内に(HDMI で折り返してロゴが崩れた)、`shutdown` で `SORA: system halted` を表示(docs/OS.md 0.9.1) |
 | 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
 | 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |
