@@ -167,7 +167,9 @@ YSD8001 には受信 FIFO が無く、`RX_READY` が立っている間に次の�
 シミュレータの `-F`(テストベンチ側のフロー制御)は、プログラムの実行中に大量の入力を先行して貼る場合の自動テスト用で、通常の回帰テストは**フロー制御なしの 9600 baud**で動かしている(DOS/ROMFS 両モード)。長時間のカーネル区間の確認用に、シミュレータは「カーネルモードが連続する最長のクロック数」を統計に出す。
 
 ## 性能
-OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの 〜45% は Forth 内部インタプリタ(`lit`, `exit`, `@`, `+`…)が占有。ホットパス(IPC・スケジューラ)を `CODE` ワード化すればさらに短縮可能。
+OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの 〜45% は Forth 内部インタプリタ(`lit`, `exit`, `@`, `+`…)が占有。ホットパスの IPC とスケジューラは 0.5.0 でアセンブラにした(下)。
+
+**IPC とスケジューラのアセンブラ化(0.5.0)**: `ipcbench`(SD カードの `/bin/ipcbench`: `ipcsrv` に 3000 回 `CALL` する、続けて 3000 回 `YIELD`)で測った。`CALL` 1 回(往復で文脈切替 2 回)は約 20800 → 約 4500 クロック(4.6 倍)、`YIELD` 1 回は約 6500 → 約 1900 クロック(3.4 倍)。DOS モードのこの測定の全体は 98.7M → 36.1M クロック。
 
 ## テスト
 `make run-dos`(SD カードイメージ `build/disk.img` から起動)と `make run-os`(ROMFS モード)。
@@ -196,3 +198,5 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.3.0 | 2026-10-18 | ブート ROM が起動時にバージョンを表示(`YSD9000_poc boot ROM 1.1.0`、初版は 1.0.0) |
 | 0.4.0 | 2026-10-18 | YMK のファイルシステムが書込み可に(YFS 版数 2: `docs/FS.md`)。シェルに `cd` `pwd` `mkdir` `rmdir` `rm` `mv` `cp` `write` `append` `df`。DOS モードのアーカイブ位置を 0x40 から 0x30 に(fs サーバとシェルが大きくなったため)。`make run-dos` は `-sd 8003a` |
 | 0.4.1 | 2026-10-19 | ブート ROM 1.1.0: FPGA 版のブート ROM がタイトルのあとに RAM を検査する(`MEMORY CHECK >>>>… OK 512K`。sim09 の FPGA 版に合わせた)。シミュレータ(`ysd-sim`)と ROMFS の `sdboot.s` は検査しない |
+| 0.5.0 | 2026-10-25 | IPC とスケジューラをアセンブラ化した(`os/kernel/task.fs` の `enq` `schedule`、`os/kernel/ipc.fs` の `SEND` `RECV` `CALL` `REPLY` `REPLYRECV` と `irq-dev`、`os/kernel/kernel.fs` の `syscall`(番号 0..5 を直接分岐、他は従来の Forth)。ready キューとスケジューラは Forth のレジスタ(ip rp tos)に触れない `y_enq` `y_pick` と `CODE schedule`)。Forth の語とは同じ意味(TCB の形、キュー、ブロックの順序は同じ)。新しい測定プログラム `ipcbench`(SD カード)。`CALL` 往復 約 20800 → 約 4500 クロック、`YIELD` 約 6500 → 約 1900 クロック。ISA・システムコールの ABI は変更なし |
+| 0.5.1 | 2026-10-25 | 実機(Tang Nano 9K)で YMK が起動直後に panic した原因を直した: FPGA のブート RAM(Forth のスタックと変数の置き場)が 2 ポートの RAM に合成され、1 ビット化けて格納された(`docs/FPGA.md` 0.2.9)。カーネルの変更ではない(HEAD の YMK も同じ症状だった)。直した後、UART 起動(SD カード無し)の実機で 0.5.0 の YMK が起動し、`run ipcdrv`(IPC のストレス試験)が通ることを確認 |

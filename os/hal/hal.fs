@@ -5,6 +5,7 @@
 \ History :
 \   0.1.0  2026-10-03  Initial release.
 \   0.1.0  2026-10-03  IRQ1 fast path (UART receive ring), kernel runs with IRQ1 open (hal-kenter/kleave).
+\   0.1.0  2026-10-25  y_resume entry for the scheduler.
 \ ============================================================
 \ ===========================================================================
 \  HAL for YSD9000_poc: everything machine dependent in the microkernel.
@@ -150,10 +151,11 @@ kpthread: .word {kpanic}, {halt}
 
 \ ---- context restore --------------------------------------------------------------
 CODE hal-resume   ( tcb -- )             \ never returns: enter user mode with the saved frame
+        mov   r0,tos
+y_resume:                                \ (also entered by the scheduler with r0 = tcb)
         di                               \ nothing may interrupt from here to the RETI (SP is about to change)
         mov   r1,[v_um_mask]
         mtsr  irqmask,r1                 \ user-mode interrupt mask (the kernel ran with only IRQ1 open)
-        mov   r0,tos
         mov   r1,[r0+k_tcb_usp]
         mtsr  usp,r1
         lea   sp,[r0+k_tcb_ctx]

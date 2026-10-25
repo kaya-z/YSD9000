@@ -4,6 +4,7 @@
 # Version : 0.1.0
 # Date    : 2026-10-12
 # History :
+#   0.1.0  2026-10-25  NOFEAT=1.
 #   0.1.0  2026-10-12  Initial release.
 #   0.1.0  2026-10-19  The YSD8005 kanji files, the PSRAM arbiter.
 # ============================================================
@@ -22,9 +23,12 @@ IDE=${1:-${GOWIN_IDE:-/usr/local/IDE}}
 SUF=; WEN=1; FAST=0; KDIR=fpga; SDC=tn9k.sdc
 if [ "${SD_WRITE_EN:-1}" = 0 ]; then SUF=_ro; WEN=0; fi
 if [ "${CPU_FAST:-0}" = 1 ]; then SUF=${SUF}_fast; FAST=1; KDIR=fpga33; SDC=tn9k_fast.sdc; fi
+# NOFEAT=1: without the RAM read-ahead / posted write and the CPU prefetch (to find out which one a problem on the board comes from): build/fpga/tn9k_nf/...
+CFGX=
+if [ "${NOFEAT:-0}" = 1 ]; then SUF=${SUF}_nf; CFGX="\`define RAM_SEQ_EN 1'b0\n\`define CPU_PF_EN 1'b0\n"; fi
 B=$ROOT/build/fpga/tn9k$SUF
 mkdir -p "$B"
-printf "\`define SD_WRITE_EN 1'b$WEN\n\`define CPU_FAST 1'b$FAST\n" > "$B/tn9k_cfg.vh"
+printf "\`define SD_WRITE_EN 1'b$WEN\n\`define CPU_FAST 1'b$FAST\n$CFGX" > "$B/tn9k_cfg.vh"
 python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/$KDIR/kernel_fpga.hex" "$B/bootrom.mem" --fold
 # the tool reads only the last file of a kind: the pin constraints and the timing constraints of all parts go into one file each
 cat "$HERE/constraints/tn9k.cst" "$HERE/constraints/ysd8005.cst" > "$B/pins.cst"

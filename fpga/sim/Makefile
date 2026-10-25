@@ -3,6 +3,7 @@
 # Version : 0.1.0
 # Date    : 2026-10-12
 # History :
+#   0.1.0  2026-10-25  soc_psf (the folded boot ROM of the board).
 #   0.1.0  2026-10-12  Initial release.
 #   0.1.0  2026-10-24  soc_nh, soc_baud_nh: the same models without the HDMI screen (ysd_soc.v HDMI = 0).
 # ============================================================
@@ -38,6 +39,12 @@ $(BUILD)/soc_ps/Vysd_soc: $(PS_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_ps $(PS_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+# the same with the folded boot ROM of the board (8 KB: pages 0 and 7; +rom=build/fpga/bootrom_fpga.mem is the ROM of the FPGA build, with the memory check)
+soc_psf: $(BUILD)/soc_psf/Vysd_soc
+$(BUILD)/soc_psf/Vysd_soc: $(PS_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b1 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_psf $(PS_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
 # the same without the prefetch of the CPU: the numbers that fpga/timing/tn9k.tim describes exactly
 $(BUILD)/soc_ps0/Vysd_soc: $(PS_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \

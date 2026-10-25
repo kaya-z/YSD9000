@@ -12,6 +12,7 @@
 \   0.1.0  2026-10-03  rx_flag check, um_mask.
 \   0.1.0  2026-10-03  Dispatch of the new system calls.
 \   0.1.0  2026-10-03  Boot mode banner (ROMFS / DOS).
+\   0.1.0  2026-10-25  syscall in assembler for the message calls and SYS_YIELD.
 \ ============================================================
 \ ===========================================================================
 \  YMK: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -65,17 +66,11 @@ include version.fs                 \ generated from src/common/version.h: : .ver
 : sys-shutdown ( -- )   me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then  me 1 reg@ bye ;
 
 : dbg-hex ( n -- )  ['] ksim-emit 'emit @ >r 'emit ! h2. r> 'emit ! ;
-: syscall ( -- )
+: syscall-forth ( -- )
     [ DEBUG ] [IF]
       ['] ksim-emit 'emit @ >r 'emit !  ." [" me tid . me 0 reg@ . me 1 reg@ . me 2 reg@ . me 3 reg@ . me 4 reg@ . me 5 reg@ . ." ]" r> 'emit !
     [THEN]
     me 0 reg@ case
-        SYS_REPLYRECV  of sys-replyrecv endof
-        SYS_CALL       of sys-call      endof
-        SYS_SEND       of sys-send      endof
-        SYS_RECV       of sys-recv      endof
-        SYS_REPLY      of sys-reply     endof
-        SYS_YIELD      of sys-yield     endof
         SYS_EXIT       of sys-exit      endof
         SYS_SLEEP      of sys-sleep     endof
         SYS_TICKS      of sys-ticks     endof
@@ -107,6 +102,24 @@ include version.fs                 \ generated from src/common/version.h: : .ver
         SYS_SHUTDOWN   of sys-shutdown  endof
         E_INVAL ret!
     endcase ;
+
+\ The message calls and SYS_YIELD (numbers 0..5) are handled in assembler (ipc.fs), the others here.
+CODE syscall  ( -- )
+        mov   r1,[v_cur_tcb]
+        mov   r0,[r1+k_tcb_ctx]         ; the system call number
+        cmp   r0,#6
+        jhs   1f
+        shl   r0,#1
+        mov   r0,[r0+y_ipctab]
+        jmp   r0
+1:      st    ip,-[rp]                  ; the others: call the Forth word, back to our caller
+        mov   ip,#y_slow
+        next
+END-CODE
+ASM:
+        .align 2
+y_slow: .word {syscall-forth}, {exit}
+;ASM
 
 \ A not-present page in a task's lazy heap goes to the pager (memory server); any other fault kills the task.
 : user-fault ( -- )

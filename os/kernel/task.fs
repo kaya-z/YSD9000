@@ -7,6 +7,7 @@
 \   0.1.0  2026-10-04  TCB serial numbers.
 \   0.1.0  2026-10-04  svc_table for 8 services, new-tcb hands out slots round-robin.
 \   0.1.0  2026-10-03  tcbs for 16 tasks.
+\   0.1.0  2026-10-25  Ready queues and the scheduler (enq, schedule) in assembler.
 \ ============================================================
 \ ===========================================================================
 \  YMK tasks: TCB table, ready queues, scheduler
@@ -41,26 +42,63 @@ VARIABLE irq1_owner
 : msg-copy ( from to -- )    4 0 do over i 2+ reg@ over i 2+ reg! loop 2drop ;
 
 \ ---- ready queues -----------------------------------------------------------------
-VARIABLE q-tcb
-VARIABLE q-off
 VARIABLE ul-tcb
 VARIABLE ul-prev
 VARIABLE ul-cur
-: enq ( tcb -- )
-    dup q-tcb !  S_READY over >state !  0 over >next !
-    >prio @ 2* q-off !
-    q-off @ rq_tail + @ ?dup
-    if   q-tcb @ swap >next !
-    else q-tcb @ q-off @ rq_head + !
-    then
-    q-tcb @ q-off @ rq_tail + !
-    1 q-tcb @ >prio @ lshift ready_mask @ or ready_mask ! ;
 
-: deq ( prio -- tcb | 0 )
-    2* q-off !
-    q-off @ rq_head + @ dup 0= if exit then
-    dup >next @ dup q-off @ rq_head + !
-    0= if  0 q-off @ rq_tail + !  1 q-off @ 2/ lshift invert ready_mask @ and ready_mask !  then ;
+\ The ready queues and the scheduler are in assembler (the registers of the Forth machine are not touched: r0..r9 are free).
+\   y_enq   r5 = tcb (clobbers r0, r6, r7)      put the task at the end of the ready queue of its priority class
+\   y_pick  -> r1 = the first task of the best class taken out of its queue, or 0 (clobbers r0, r2, r3)
+ASM:
+        .text
+        .align 2
+y_enq:  mov   r0,#k_s_ready
+        st    r0,[r5+k_tcb_state]
+        clr   r0
+        st    r0,[r5+k_tcb_next]
+        mov   r6,[r5+k_tcb_prio]
+        mov   r7,r6
+        shl   r7,#1                     ; byte offset in rq_head / rq_tail
+        mov   r0,[r7+v_rq_tail]
+        tst   r0,r0
+        jeq   1f
+        st    r5,[r0+k_tcb_next]        ; behind the last one
+        bra   2f
+1:      st    r5,[r7+v_rq_head]         ; the queue was empty
+2:      st    r5,[r7+v_rq_tail]
+        mov   r0,#1
+        shl   r0,r6
+        or    r0,[v_ready_mask]
+        st    r0,[v_ready_mask]
+        ret
+
+y_pick: mov   r3,[v_ready_mask]
+        ldb   r3,[r3+v_prio_of_mask]    ; best class (99: none)
+        clr   r1
+        cmp   r3,#4
+        jhs   2f
+        shl   r3,#1
+        mov   r1,[r3+v_rq_head]
+        mov   r0,[r1+k_tcb_next]
+        st    r0,[r3+v_rq_head]
+        tst   r0,r0
+        jne   2f
+        st    r0,[r3+v_rq_tail]         ; the queue is empty now: clear its bit in ready_mask
+        shr   r3,#1
+        mov   r2,#1
+        shl   r2,r3
+        not   r2
+        and   r2,[v_ready_mask]
+        st    r2,[v_ready_mask]
+2:      ret
+;ASM
+
+CODE enq  ( tcb -- )
+        mov   r5,tos
+        mov   tos,[sp]+
+        call  y_enq
+        next
+END-CODE
 
 : unlink-ready ( tcb -- )                  \ remove from its ready queue (used when killing)
     ul-tcb !
@@ -80,34 +118,58 @@ VARIABLE ul-cur
         repeat
     loop ;
 
-: best-prio ( -- p )   ready_mask @ prio_of_mask + c@ ;
-: pick-next ( -- tcb ) 4 0 do i deq ?dup if unloop exit then loop 0 ;
+: no-runnable-task ( -- )  1 abort" no runnable task" ;
 
-VARIABLE cp
-VARIABLE bp
-: preempt? ( cur -- f )
-    dup >prio @ cp !  best-prio bp !
-    >slice @ 0=  bp @ cp @ <= and
-    bp @ cp @ < or ;
-
-: run ( tcb -- )                           \ make `tcb` the current task and enter it (never returns)
-    dup cur_tcb !  S_RUN over >state !
-    SLICE_TICKS over >slice !
-    dup hal-load-umap
-    hal-resume ;
-
-: schedule ( -- )                          \ choose the next task to run (never returns)
-    me ?dup if
-        dup state@ S_RUN = if
-            dup preempt? 0= if
-                dup >slice @ 0= if SLICE_TICKS over >slice ! then
-                hal-resume
-            then
-            enq
-        else drop then
-    then
-    pick-next dup 0= abort" no runnable task"
-    run ;
+\ schedule ( -- )   choose the next task to run (never returns).  The task that was running goes to the end of its ready queue
+\ when its time slice is used up and a task of the same class is waiting, or when a task of a better class is ready.
+CODE schedule
+        mov   r1,[v_cur_tcb]
+        tst   r1,r1
+        jeq   5f                        ; nobody runs (the first call)
+        mov   r0,[r1+k_tcb_state]
+        cmp   r0,#k_s_run
+        jne   5f                        ; it has blocked or died
+        mov   r2,[r1+k_tcb_prio]        ; its class
+        mov   r3,[v_ready_mask]
+        ldb   r3,[r3+v_prio_of_mask]    ; the best waiting class (99: none)
+        cmp   r3,r2
+        jlo   4f                        ; a better class: preempt
+        mov   r0,[r1+k_tcb_slice]
+        jhi   3f                        ; (worse class: keep running)
+        tst   r0,r0
+        jeq   4f                        ; same class and the slice is used up
+3:      tst   r0,r0
+        jne   2f
+        mov   r0,#k_slice_ticks
+        st    r0,[r1+k_tcb_slice]
+2:      mov   r0,r1
+        bra   y_resume
+4:      mov   r5,r1
+        call  y_enq
+5:      call  y_pick
+        tst   r1,r1
+        jne   6f
+        mov   ip,#y_nort
+        next
+6:      st    r1,[v_cur_tcb]            ; run it
+        mov   r0,#k_s_run
+        st    r0,[r1+k_tcb_state]
+        mov   r0,#k_slice_ticks
+        st    r0,[r1+k_tcb_slice]
+        lea   r4,[r1+k_tcb_umap]        ; its page map into the hardware
+        clr   r2
+7:      mov   r0,[r4]+
+        mapw  r2,r0
+        inc   r2
+        cmp   r2,#16
+        jne   7b
+        mov   r0,r1
+        bra   y_resume
+END-CODE
+ASM:
+        .align 2
+y_nort: .word {no-runnable-task}, {halt}
+;ASM
 
 \ ---- task slots ---------------------------------------------------------------------
 : new-tcb ( -- tcb | 0 )                  \ next free slot after the last one handed out (tids are not reused at once)

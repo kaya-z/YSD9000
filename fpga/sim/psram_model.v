@@ -3,6 +3,7 @@
 // Version : 0.1.0
 // Date    : 2026-10-20
 // History :
+//   0.1.0  2026-10-25  +jit=N: N percent of the accesses take 3 clocks longer.
 //   0.1.0  2026-10-20  Initial release.
 // ============================================================
 // A behavioural model of vendor/psram/psram_controller.v for Verilator (same module name and ports; the pins are not driven): the timing of the user side
@@ -35,6 +36,9 @@ module PsramController #(
     reg [21:0] op_a;
     reg [15:0] op_d;
     integer    initc;
+    integer    jit = 0;                 // +jit=N: N percent of the accesses take 3 clocks longer (the 2x latency of the real controller, much more often)
+    integer    seed = 1;
+    initial if (!$value$plusargs("jit=%d", jit)) jit = 0;
     assign busy = bsy;
     assign O_psram_ck = 2'b00;
     assign O_psram_cs_n = 2'b11;
@@ -44,7 +48,7 @@ module PsramController #(
         else if (!bsy) begin
             if (read || write) begin
                 bsy <= 1'b1; op_w <= write; op_b <= byte_write; op_a <= addr; op_d <= din;
-                cnt <= write ? 5'd7 : 5'd12;
+                cnt <= (write ? 5'd7 : 5'd12) + ((jit != 0 && ($urandom % 100) < jit) ? 5'd3 : 5'd0);
             end
         end else begin
             cnt <= cnt - 1'b1;

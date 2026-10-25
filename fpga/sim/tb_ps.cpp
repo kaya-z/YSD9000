@@ -3,6 +3,7 @@
 // Version : 0.1.0
 // Date    : 2026-10-20
 // History :
+//   0.1.0  2026-10-25  -S image: an SD card (the model of tb_soc.cpp).
 //   0.1.0  2026-10-20  Initial release.
 // ============================================================
 // Verilator testbench of ysd_soc_ps (the SoC with the RAM path of the board: PSRAM clock 18 x CPU clock, model of the PSRAM controller): runs a program that is in
@@ -16,6 +17,83 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <vector>
+#include <deque>
+
+static std::vector<uint8_t> sdimg;
+
+// ---- SD card (SPI mode 0) ----
+struct Sd {
+    bool prev_clk = false, prev_cs = true;
+    int bits = 0; uint8_t rx_sh = 0, tx_cur = 0xFF; int tx_bit = 0;
+    std::deque<uint8_t> txq;
+    uint8_t frame[6]; int fl = 0;
+    bool app = false; int acmd_tries = 0; bool ready = false;
+    int miso = 1;
+    // block write (CMD24): 0 idle, 1 waiting for the token, 2 receiving 512 data + 2 CRC bytes
+    int wst = 0; uint32_t wlba = 0; std::vector<uint8_t> wbuf; int bad_lba = -1, bad_resp = 0x0B, busy_bytes = 40; bool persist = false; const char *path = NULL;
+    uint64_t writes = 0;
+    void commit() {
+        memcpy(&sdimg[(size_t)wlba * 512], wbuf.data(), 512);
+        writes++;
+        if (persist && path) { FILE *f = fopen(path, "r+b"); if (f) { fseek(f, (long)wlba * 512, SEEK_SET); fwrite(wbuf.data(), 1, 512, f); fclose(f); } }
+    }
+    void byte_in(uint8_t b) {
+        if (wst == 1) { if (b == 0xFE) { wst = 2; wbuf.clear(); } return; }
+        if (wst == 2) {
+            wbuf.push_back(b);
+            if (wbuf.size() == 514) {
+                wst = 0;
+                if ((int64_t)wlba == bad_lba) { txq.push_back((uint8_t)bad_resp); for (int i = 0; i < 2; i++) txq.push_back(0xFF); }       // rejected: no programming
+                else { txq.push_back(0x05); for (int i = 0; i < busy_bytes; i++) txq.push_back(0x00); txq.push_back(0xFF); commit(); }
+            }
+            return;
+        }
+        if (fl == 0 && (b & 0xC0) != 0x40) return;            // idle bytes
+        frame[fl++] = b;
+        if (fl < 6) return;
+        fl = 0;
+        int cmd = frame[0] & 0x3F;
+        uint32_t arg = (frame[1] << 24) | (frame[2] << 16) | (frame[3] << 8) | frame[4];
+        txq.push_back(0xFF);                                    // one idle byte before the response
+        bool was_app = app; app = false;
+        if (cmd == 0) { ready = false; acmd_tries = 0; txq.push_back(0x01); }
+        else if (cmd == 8) { txq.push_back(0x01); txq.push_back(0); txq.push_back(0); txq.push_back(1); txq.push_back(0xAA); }
+        else if (cmd == 55) { app = true; txq.push_back(ready ? 0x00 : 0x01); }
+        else if (cmd == 41 && was_app) {
+            if (++acmd_tries >= 3) ready = true;
+            txq.push_back(ready ? 0x00 : 0x01);
+        }
+        else if (cmd == 17) {
+            if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
+            else {
+                txq.push_back(0x00);
+                for (int i = 0; i < 3; i++) txq.push_back(0xFF);
+                txq.push_back(0xFE);
+                for (int i = 0; i < 512; i++) txq.push_back(sdimg[(size_t)arg * 512 + i]);
+                txq.push_back(0x12); txq.push_back(0x34);
+            }
+        } else if (cmd == 24) {
+            if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
+            else { txq.push_back(0x00); wst = 1; wlba = arg; }
+        } else txq.push_back(0x04);                              // illegal command
+    }
+    void eval(bool clk, bool cs, bool mosi) {
+        if (cs) { wst = 0; fl = 0; bits = 0; txq.clear(); tx_cur = 0xFF; tx_bit = 0; miso = 1; prev_cs = true; prev_clk = clk; return; }
+        if (prev_cs) { bits = 0; tx_cur = 0xFF; tx_bit = 0; miso = 1; }          // selected: first byte is FF
+        if (clk && !prev_clk) {                                  // rising edge: sample
+            rx_sh = (rx_sh << 1) | (mosi ? 1 : 0);
+            if (++bits == 8) { bits = 0; byte_in(rx_sh); }
+        }
+        if (!clk && prev_clk) {                                  // falling edge: next bit out
+            if (bits == 0) { tx_cur = txq.empty() ? 0xFF : txq.front(); if (!txq.empty()) txq.pop_front(); tx_bit = 7; }
+            miso = (tx_cur >> tx_bit) & 1;
+            if (tx_bit > 0) tx_bit--;
+        }
+        prev_clk = clk; prev_cs = false;
+    }
+};
+
 
 struct Stat { uint64_t n = 0, sum = 0, mn = ~0ull, mx = 0; };
 static Stat st[4][3];
@@ -30,13 +108,17 @@ int main(int argc, char **argv)
     unsigned bit = 60;
     bool stats = false;
     uint64_t logfrom = ~0ull, nacc = 0;
+    const char *sdf = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
+        else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-L") && i + 1 < argc) logfrom = strtoull(argv[++i], NULL, 0);     // print the bus accesses from the n-th one (30 of them)
     }
+    if (sdf) { FILE *f = fopen(sdf, "rb"); if (!f) { perror(sdf); return 2; } fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); sdimg.resize(n); if (fread(sdimg.data(), 1, n, f) != (size_t)n) return 2; fclose(f); }
     Vysd_soc *t = new Vysd_soc;
+    Sd sd;
     auto *r = t->rootp;
     t->rst_n = 0; t->uart_rxd = 1; t->sd_miso = 1; t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1; t->clk = 0; t->clk_ps = 0;
     double pphase = 0;
@@ -72,6 +154,7 @@ int main(int argc, char **argv)
             s.n++; s.sum += d; if (d < s.mn) s.mn = d; if (d > s.mx) s.mx = d;
             pend = false;
         }
+        sd.eval(t->sd_clk, t->sd_cs, t->sd_mosi); t->sd_miso = sd.miso;
         // ---- the UART line (8N1)
         bool l = t->uart_txd;
         if (tx_state == 0) { if (!l && tx_prev) { tx_state = 1; tx_cnt = bit + bit / 2; tx_n = 0; tx_sh = 0; } }

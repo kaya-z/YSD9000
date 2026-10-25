@@ -204,3 +204,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.6 | 2026-10-23 | RAM の書込みの先渡し(`ysd_soc.v` 0.3.0、`RAM_POST`)。Fmax を更新 |
 | 0.2.7 | 2026-10-24 | `TSTZ`(ISA 0.3.0)の後の資源と Fmax(論理 90%、CLS 96%。33.75 MHz 版の CPU 側の余裕は 0.04%) |
 | 0.2.8 | 2026-10-24 | `ysd_soc.v` のパラメータ `HDMI`(0: 画面を作らない)。Verilator のモデル `soc_nh` `soc_baud_nh`(約 2.2 倍速い)。FPGA の合成は変わらない |
+| 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(YMK が起動直後に panic した。YMK だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |

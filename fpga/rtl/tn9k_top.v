@@ -3,6 +3,7 @@
 // Version : 0.1.1
 // Date    : 2026-10-22
 // History :
+//   0.1.1  2026-10-25  `RAM_SEQ_EN / `CPU_PF_EN (tn9k_cfg.vh, build.sh NOFEAT=1): a build without the RAM read-ahead / posted write and the CPU prefetch.
 //   0.1.0  2026-10-12  Initial release.
 //   0.1.1  2026-10-22  CPU_MERGE: the 4 MHz build merges the instruction fetch into the boundary state of the CPU, the 33.75 MHz build does not.
 //   0.1.0  2026-10-19  YSD8005 kanji: the PSRAM arbiter (CPU, HDMI decoder, HDMI glyph engine, kanji loader) and the SPI flash with the kanji image.
@@ -12,7 +13,13 @@
 // console = USB serial (9600 8N1, second port of the BL702), SD card in SPI mode.  LEDs (on = 1):
 //   0 alive (blinks)  1 SYSTEM READY (PLL locked, reset released, PSRAM initialised)  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started (the boot loader wrote A4 to FFF04; out at the exit)  5 stopped (exit port, HALT or double fault)
 `include "ysd8005_kanji.vh"
-`include "tn9k_cfg.vh"                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); `CPU_FAST: 1'b0 (4 MHz, the normal build) or 1'b1 (33.75 MHz); written by fpga/scripts/build.sh
+`include "tn9k_cfg.vh"
+`ifndef RAM_SEQ_EN
+`define RAM_SEQ_EN 1'b1
+`endif
+`ifndef CPU_PF_EN
+`define CPU_PF_EN 1'b1
+`endif                // `SD_WRITE_EN: 1'b1 (YSD8003A, the normal build) or 1'b0 (YSD8003, read only); `CPU_FAST: 1'b0 (4 MHz, the normal build) or 1'b1 (33.75 MHz); written by fpga/scripts/build.sh
 module tn9k_top (
     input  wire        sys_clk,
     input  wire        sys_resetn,
@@ -92,7 +99,7 @@ module tn9k_top (
         if (m3_ack) m3_req <= 1'b0;
         if (ld_wr) begin m3_req <= 1'b1; m3_addr <= ld_addr; m3_din <= ld_data; end
     end
-    psram_if #(.SEQ(!FAST)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+    psram_if #(.SEQ(!FAST && `RAM_SEQ_EN)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                   .m0_ack(m0_ack), .m0_rdata(m0_rdata));
     ysd_psram_arb arb (
@@ -142,7 +149,7 @@ module tn9k_top (
     wire [4:0] dbg;
     wire       os_run;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(!FAST)) soc (
+                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(!FAST && `RAM_SEQ_EN), .CPU_PREFETCH(`CPU_PF_EN)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),

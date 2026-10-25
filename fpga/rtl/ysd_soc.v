@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.3.1
-// Date    : 2026-10-24
+// Version : 0.3.3
+// Date    : 2026-10-25
 // History :
+//   0.3.3  2026-10-25  The boot RAM is a single-port RAM (one address for the read and the write: a_m): the two address buses of 0.3.2 made the tool build a dual-port RAM, and single bits were stored wrongly on the board.
+//   0.3.2  2026-10-25  The boot RAM is not read at the address it is being written to (the cycle B_BRAMW): a read and a write of the same word in the same clock of the block RAM flipped single bits on the board (found with the BRAM test of the YMK; the simulator does not show it).
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.0  2026-10-21  Faster bus handshake (docs/PIPELINE.md, option C): the acknowledge and the read data come from the state of the bus FSM in the same clock (no registered b_ack, no B_ROM / B_GAP states); the boot ROM / boot RAM are read with the CPU's address at once.
 //   0.3.1  2026-10-24  Parameter HDMI (0: the screen is not built: a faster model for the tests that do not look at it).
@@ -131,11 +133,11 @@ module ysd_soc #(
     reg [13:0] a_r;                       // registered word address
     reg        bram_we_lo, bram_we_hi;
     reg [7:0]  bram_d_lo, bram_d_hi;
-    wire [13:0] a_m = (bst == B_IDLE) ? b_addr[14:1] : a_r;        // (the CPU's address while the request is taken, the registered one after it: a write comes a clock later)
+    wire [13:0] a_m = (bst == B_IDLE) ? b_addr[14:1] : a_r;        // (the CPU's address while the request is taken, the registered one after it: a write comes a clock later; the same address for the read and the write: a single-port RAM)        // (the CPU's address while the request is taken, the registered one after it: a write comes a clock later)
     always @(posedge clk) begin
         rom_q <= ROM_FOLD ? rom[{a_m[13:11] == 3'b111, a_m[10:0]}] : rom[a_m[13:0]];
-        if (bram_we_lo) bram_lo[a_r[12:0]] <= bram_d_lo;
-        if (bram_we_hi) bram_hi[a_r[12:0]] <= bram_d_hi;
+        if (bram_we_lo) bram_lo[a_m[12:0]] <= bram_d_lo;
+        if (bram_we_hi) bram_hi[a_m[12:0]] <= bram_d_hi;
         bram_q_lo <= bram_lo[a_m[12:0]];
         bram_q_hi <= bram_hi[a_m[12:0]];
     end
