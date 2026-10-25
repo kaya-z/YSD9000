@@ -99,16 +99,27 @@ OBJS_sfptest := $(B)/sfpa.o
 # ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
 # tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);
 # a program gets the memory for malloc from its own copy of hosted_io.c (the size of the static area: DEVHEAP_<tool>), the stack is STACK_<tool>.  ----
-DEVAPPS   := as ld ar
+DEVAPPS   := as ld ar cpp cc1 cg cc
+DEVSRC_cc1 := dev/cc1.c
+DEVSRC_cc  := dev/cc.c
+DEVINC_cc  := -Iinclude
 DEVINC    := -Idev/include -I$(TOP)/lib/include -I$(TOP)/src/common
 DEV_LIB   := $(B)/libhosted.a
 LIBC      := $(TOP)/build/lib/libc.a
-DEVHEAP_as := 14500
+DEVHEAP_as := 13500
 DEVHEAP_ld := 16000
 DEVHEAP_ar := 1000
+DEVHEAP_cpp := 12000
+DEVHEAP_cc1 := 9000
+DEVHEAP_cg := 8000
+DEVHEAP_cc := 1000
 STACK_as  := 2200
 STACK_ld  := 1800
 STACK_ar  := 600
+STACK_cpp := 1800
+STACK_cc1 := 2400
+STACK_cg  := 2200
+STACK_cc  := 800
 $(B)/hosted_io.o: dev/hosted_io.c dev/include/stdio.h $(HDRS)
 	$(YCC) -c $(OPT) -DHEAPSZ=4000 -Iinclude -Idev/include -I$(TOP)/lib/include $< -o $@
 $(B)/hosted_%.o: dev/hosted_%.c dev/include/stdio.h $(HDRS)
@@ -118,8 +129,8 @@ $(B)/libhosted.a: $(B)/hosted_io.o $(B)/hosted_fmt.o $(B)/hosted_misc.o
 define DEVTOOL
 $(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
 	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
-$(B)/dev_$(1).o: dev/$(1)9.c dev/a9lib.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
-	$(YCC) -c $(OPT) -Dmain=mk_main $(DEVINC) $$< -o $$@
+$(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
+	$(YCC) -c $(OPT) -Dmain=mk_main $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)
 	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT) >/dev/null
@@ -158,8 +169,9 @@ $(B)/skk_$(CHARSET).dic: tools/mkskkdic.py $(SKKJISYO)
 	$(PYTHON) tools/mkskkdic.py -e $(CHARSET) -b $(SKK_KB) -o $@ $(SKKJISYO)
 TREE := $(B)/tree
 $(B)/tree.stamp: $(B)/crt0app.o $(B)/libmk.a $(B)/mod.ld $(foreach a,$(APPS) $(DEVAPPS),$(B)/$(a).mx) $(wildcard disk/etc/* disk/doc/* disk/bas/* disk/dev/*) $(if $(HAVE_SKK),$(B)/skk_$(CHARSET).dic) Makefile
-	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc $(TREE)/bas $(TREE)/dev $(TREE)/skk $(TREE)/lib
+	rm -rf $(TREE); mkdir -p $(TREE)/bin $(TREE)/etc $(TREE)/doc $(TREE)/bas $(TREE)/dev $(TREE)/skk $(TREE)/lib $(TREE)/inc
 	cp $(B)/crt0app.o $(B)/libmk.a $(B)/mod.ld $(TOP)/build/lib/rt.o $(TOP)/build/lib/rts.o $(TREE)/lib/
+	cp include/types.h include/mk09.h include/proto.h include/mklib.h include/mkstr.h include/sysnum.h $(TOP)/lib/include/stdarg.h $(TOP)/lib/include/stddef.h $(TOP)/lib/include/stdint.h $(TOP)/lib/include/limits.h $(TREE)/inc/
 	for a in $(APPS) $(DEVAPPS); do cp $(B)/$$a.mx $(TREE)/bin/$$a.mx; done
 	for d in etc doc bas dev; do if [ -d disk/$$d ] && [ -n "$$(ls disk/$$d)" ]; then cp disk/$$d/* $(TREE)/$$d/; fi; done
 	printf '# /ETC/RC.SH - run by the shell when the system starts\nstty $(CHARSET)\n' > $(TREE)/etc/rc.sh

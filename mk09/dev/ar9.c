@@ -35,6 +35,7 @@ static uint32_t r32(FILE *f)
 
 int main(int argc, char **argv)
 {
+    a9_args(&argc, &argv);
     int i;
     FILE *f, *o;
     char magic[4];

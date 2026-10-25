@@ -1484,6 +1484,7 @@ static int write_object(const char *path, const char *dpath, const char *rpath)
 
 int main(int argc, char **argv)
 {
+    a9_args(&argc, &argv);
     const char *outp = "a.o";
     char dpath[120], rpath[120];
     int i, rc = 0;

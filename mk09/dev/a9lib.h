@@ -88,4 +88,44 @@ static int a9_snprintf(char *buf, size_t n, const char *fmt, ...)
     return r;
 }
 #define snprintf a9_snprintf
+/* "@file" among the arguments: the words of the file take its place (a command line of the shell is limited to 100 characters and the block of
+ * arguments of a program to 120: the compiler driver passes long lists in a file) */
+static void a9_args(int *pargc, char ***pargv)
+{
+    int argc = *pargc, i, n = 0, cap;
+    char **argv = *pargv, **nv;
+    for (i = 1; i < argc; i++) if (argv[i][0] == '@' && argv[i][1]) break;
+    if (i == argc) return;
+    cap = argc + 64;
+    nv = malloc(sizeof(char *) * cap);
+    if (!nv) return;
+    for (i = 0; i < argc; i++) {
+        if (i > 0 && argv[i][0] == '@' && argv[i][1]) {
+            FILE *f = fopen(argv[i] + 1, "r");
+            char w[200];
+            int len = 0, c;
+            if (!f) { nv[n++] = argv[i]; continue; }
+            for (;;) {
+                c = fgetc(f);
+                if (c == EOF || c == ' ' || c == '\n' || c == '\t' || c == '\r') {
+                    if (len) {
+                        w[len] = 0;
+                        if (n + 2 >= cap) { cap *= 2; nv = realloc(nv, sizeof(char *) * cap); }
+                        nv[n] = malloc(len + 1);
+                        if (!nv[n]) return;
+                        strcpy(nv[n++], w);
+                        len = 0;
+                    }
+                    if (c == EOF) break;
+                } else if (len < 199) w[len++] = c;
+            }
+            fclose(f);
+        } else {
+            if (n + 2 >= cap) { cap *= 2; nv = realloc(nv, sizeof(char *) * cap); }
+            nv[n++] = argv[i];
+        }
+    }
+    nv[n] = NULL;
+    *pargc = n; *pargv = nv;
+}
 #endif

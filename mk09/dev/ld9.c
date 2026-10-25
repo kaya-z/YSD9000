@@ -917,6 +917,7 @@ static void with_ext(char *dst, size_t n, const char *base, const char *ext)
 
 int main(int argc, char **argv)
 {
+    a9_args(&argc, &argv);
     const char *out = "a", *fmt = "hex", *script = NULL, *mapf = NULL, *entry_opt = NULL;
     uint32_t stack = 0, entry = 0;
     int have_stack = 0;
