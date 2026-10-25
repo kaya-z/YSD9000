@@ -115,10 +115,11 @@ static int sc_size(int path)
     return 0;
 }
 
-/* number of characters waiting on the keyboard (no way to ask the console server: always redraw) */
+/* number of characters waiting on the keyboard (CON_POLL of the console server) */
 static int sc_ready(void)
 {
-    return 0;
+    int r = ysd_kbhit();
+    return r > 0 ? r : 0;
 }
 
 /* a program started by the YMK shell gets no arguments: main() is renamed and called without a file name (^O opens one) */

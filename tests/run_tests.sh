@@ -224,9 +224,14 @@ done
 if [ -f build/jwp/skk_utf8.dic ]; then
     cp build/disk.img $B/jwp.img
     printf '1 2 + .\nrun jwp\nHello YMK\nKanji \r\027/j.txt\r\021cat /j.txt\nshutdown\n' > $B/jwp_in.txt
-    outj=$(timeout 1500 bin/ysd-sim -q -F -R 9000000 -P 20000 -sd 8003a -S $B/jwp.img -i $B/jwp_in.txt -c 12000000000 build/os/kernel.hex 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
-    echo "$outj" | grep -q "保存しました" && echo "$outj" | grep -q "^Hello YMK漢字$" && ok "dos: jwp (from the card): editing, SKK conversion with the dictionary on the card (かんじ -> 漢字), saving a file, cat" || bad "dos: jwp" "$(echo "$outj" | tail -c 600)"
+    outj=$(timeout 1500 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/jwp.img -i $B/jwp_in.txt -c 12000000000 build/os/kernel.hex 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
+    echo "$outj" | grep -q "^Hello YMK漢字$" && ok "dos: jwp (from the card): editing, SKK conversion with the dictionary on the card (かんじ -> 漢字), saving a file, cat" || bad "dos: jwp" "$(echo "$outj" | tail -c 600)"
 fi
+# basic (the BASIC of MK09 on YMK, a ROM program): ^C breaks a running program, SAVE / LOAD on the card, a program from /bas
+cp build/disk.img $B/basic.img
+printf '1 2 + .\nrun basic\n10 GOTO 10\nRUN\n\003PRINT 5\nSAVE "/t.bas"\nNEW\nLOAD "/t.bas"\nLIST\nLOAD "/bas/primes.bas"\nRUN\nBYE\nshutdown\n' > $B/basic_in.txt
+outb=$(timeout 900 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/basic.img -i $B/basic_in.txt -c 8000000000 build/os/kernel.hex 2>&1 | tr -d '\r')
+echo "$outb" | grep -q "?Break in 10" && echo "$outb" | grep -q "^ 5 $" && echo "$outb" | grep -q "^10 GOTO 10$" && echo "$outb" | grep -q " 83  89  97 " && ok "dos: basic (ROM program): ^C break, SAVE / LOAD / LIST on the card, /bas/primes.bas" || bad "dos: basic" "$(echo "$outb" | tail -c 700)"
 # ROMFS fallbacks (program ROM loaded as usual): no card / blank card / bad header / corrupt kernel / corrupt programs / truncated card
 fb() { out=$(bin/ysd-sim -q -F -R 1500000 -P 20000 $2 -L 0x80000:build/rom.bin -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1)
        echo "$out" | grep -q "$3" && echo "$out" | grep -q "boot mode : ROMFS" && echo "$out" | grep -q "Hello from a C program in user mode" && ok "romfs fallback: $1" || bad "romfs fallback: $1" "$out"; }

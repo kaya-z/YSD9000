@@ -76,6 +76,7 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define CON_PUTC 1
 #define CON_WRITE 2
 #define CON_GETC 3
+#define CON_POLL 4                /* reply tag = number of characters waiting (none is taken) */
 
 /* ---- block driver service (os/user/sdrv.c, YSD8003 SD card) ----------------------------------------
  * BLK_READ: w1 = LBA low, w2 = LBA high, w3 = address of a 512-byte writable buffer in the caller -> reply tag = 0 / <0
@@ -219,6 +220,7 @@ int ysd_fs_rename(const char *from, const char *to);                            
 int ysd_fs_statfs(unsigned long *total, unsigned long *free_sectors, int *writable); /* 0 / <0 */
 int ysd_taskflags(int tid);                                                           /* privileges (F_*) of a task, <0 if none */                                         /* tid / <0 */
 void ysd_flush(void);
+int ysd_kbhit(void);                                   /* number of characters waiting on the console */
 unsigned long ysd_cycles(void);                         /* 32-bit clock counter (mfsr cyclo/cychi) */
 
 #endif

@@ -5,6 +5,7 @@
 \ History :
 \   0.1.0  2026-10-03  Initial release.
 \   0.1.0  2026-10-03  Reads the UART receive ring instead of the UART.
+\   0.1.0  2026-10-25  CON_POLL.
 \ ============================================================
 \ ===========================================================================
 \  Console server: user-mode driver for the YSD8001 UART (transmit) and the receive ring
@@ -61,6 +62,7 @@ VARIABLE r-tag   VARIABLE r-w1   VARIABLE r-w2  VARIABLE r-w3   VARIABLE r-dest 
             rxcount if  rx-get m-from @ set-reply
             else  m-from @ reader !  then
         endof
+        CON_POLL  of  rxcount m-from @ set-reply  endof
         E_INVAL m-from @ set-reply
     endcase ;
 

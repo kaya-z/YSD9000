@@ -18,15 +18,25 @@
  * for a small stack machine (c_expr(), run()) that is kept until the program changes; a LET of a number variable is compiled as a whole.
  * ^C stops a running program (the console is in line mode, the shell stops the program).
  */
+#ifdef YMK
+#include "basic_ymk.h"      /* YMK (os/user/basic_ymk.h): the library calls below on the console and the file system server of YMK */
+#else
 #include "types.h"
 #include "mklib.h"
 #include "mkstr.h"
+#define BASIC_NAME "MK09 BASIC"
+#endif
 #define SFP_ASM_AM              /* f_add and f_mul are in assembler (sfpa.s) */
 #include "sfpm.h"
 
+#ifdef YMK                    /* (a YMK program has the pages 1000-CFFF for its code, data and bss: the code takes 33 KB) */
+#define PGM     1800
+#define APOOL   400
+#else
 #define PGM     7000           /* (5300 in sim09: 64 KB for everything; a MK09 program on the YSD9000 has up to 56 KB: the variable pool is 4 bytes per number) */
-#define NVARS   (26 * 37)
 #define APOOL   2000
+#endif
+#define NVARS   (26 * 37)
 #define STRL    48
 #define LINEMAX 200
 #define FORMAX  8
@@ -347,8 +357,13 @@ static void checkerr(void)
 enum { C_END, C_NEG, C_CMP, C_SCMP, C_STR, C_SV, C_AV, C_FN, C_POW, C_NOT, C_AND, C_OR, C_CAT, C_TYPERR,
        C_DIV, C_SUB, C_ADD, C_MUL, C_STV,
        C_MULV, C_MULN, C_DIVV, C_DIVN, C_ADDV, C_ADDN, C_SUBV, C_SUBN, C_NUM, C_NV };    /* (the fused operations: the right operand is a variable (V) or a number (N)) */
+#ifdef YMK
+#define NARENA 300
+#define NCE    32
+#else
 #define NARENA 700
 #define NCE    64
+#endif
 typedef struct { char *p; char *end; u16 *code; u16 gen; u8 kind; } cent_t;    /* kind: 0 an expression of a number, 1 of a string, 2 a LET statement */
 static cent_t cache[NCE];
 static u16 arena[NARENA];
@@ -1423,8 +1438,14 @@ static void execute(void)
     running = 1;
     errmsg = 0;
     sfp_err = 0;
+#ifdef YMK
+    static u8 brkn;
+#endif
     while (running && !errmsg) {
         u8 t;
+#ifdef YMK
+        if (!(++brkn & 63) && kbd_break()) { fail("Break"); break; }
+#endif
         while (*tp == ' ') tp++;
         t = TK(tp);
         if (t == T_NV) {                                              /* A = ... : the code of the whole statement is kept */
@@ -1505,7 +1526,7 @@ int main(int argc, char **argv)
         flush();
         return 0;
     }
-    outs("MK09 BASIC 1.0  (c) 2026 YUKARI Semiconductor Devices\n");
+    outs(BASIC_NAME " 1.0  (c) 2026 YUKARI Semiconductor Devices\n");
     {
         char t[24];
         u16 n = (u16)(PGM - (u16)(pend - pool));
@@ -1527,3 +1548,9 @@ int main(int argc, char **argv)
     flush();
     return 0;
 }
+
+#ifdef YMK
+#undef main
+static char *ymk_argv[] = { "basic", 0 };
+int main(void) { return basic_main(1, ymk_argv); }
+#endif

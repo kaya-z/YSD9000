@@ -3,6 +3,7 @@
  * Version : 0.1.0
  * Date    : 2026-10-03
  * History :
+ *   0.1.0  2026-10-25  ysd_kbhit (CON_POLL).
  *   0.1.0  2026-10-25  The privileged and server calls moved to os_priv.c (a program links only what it uses).
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  ysd_exec, ysd_putdata, ysd_getdata.
@@ -100,6 +101,13 @@ int getchar(void)
     ysd_msg_t r;
     ysd_flush();
     con_call(CON_GETC, 0, 0, 0, &r);
+    return r.tag;
+}
+int ysd_kbhit(void)
+{
+    ysd_msg_t r;
+    ysd_flush();
+    con_call(CON_POLL, 0, 0, 0, &r);
     return r.tag;
 }
 void exit(int code)

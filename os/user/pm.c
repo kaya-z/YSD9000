@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-04  Initial release.
  *   0.1.0  2026-10-04  ipcdrv needs no SPAWN right any more.
+ *   0.1.0  2026-10-26  A program from the card is read here (ysd_fs_read) and started with SYS_EXEC: the heap of this server is big (36 KB; the file system server's is 24 KB).
  * ============================================================ */
 /* Process server.  The kernel keeps the mechanisms (create a task from the ROM archive or from an image, kill, the
  * scheduler); this server keeps everything else about processes:
@@ -51,6 +52,42 @@ static void set_name(proc_t *p, const char *s)
     p->name[i] = 0;
 }
 
+#define EXEC_MAX 0x8E00UL           /* the largest program image: the heap of this server (0x4000 - 0xD000) */
+
+static void give_back(unsigned n)                               /* the heap goes back to where it was */
+{
+    while (n) { unsigned k = n > 0x4000u ? 0x4000u : n; sbrk(-(int)k); n -= k; }
+}
+
+/* an executable of the card: read into the heap (the file system server has a smaller one) and handed to the kernel */
+static int load_exec(const char *path, int prio)
+{
+    unsigned long size, off = 0;
+    int type, r, tid;
+    unsigned nbuf, got;
+    unsigned char *buf;
+    r = ysd_fs_stat(path, &size, &type);
+    if (r < 0) return r;
+    if (type != FS_TYPE_FILE) return FS_ENOTDIR;
+    if (size < 16 || size > EXEC_MAX) return FS_EBIG;
+    nbuf = ((unsigned)size + 1u) & ~1u;
+    buf = (unsigned char *)sbrk(0);
+    for (got = 0; got < nbuf; ) {                                   /* (sbrk takes an int: pieces of 16 KB at the most) */
+        unsigned n = nbuf - got > 0x4000u ? 0x4000u : nbuf - got;
+        if (sbrk((int)n) == (void *)-1) { give_back(got); return FS_EBIG; }
+        got += n;
+    }
+    while (off < size) {
+        unsigned n = size - off > 0x4000UL ? 0x4000u : (unsigned)(size - off);
+        r = ysd_fs_read(path, off, buf + (unsigned)off, n);
+        if (r <= 0) { give_back(nbuf); return r < 0 ? r : FS_EIO; }
+        off += (unsigned long)r;
+    }
+    tid = ysd_exec(buf, (unsigned)size, 0, prio, 0x8000);        /* flags 0: programs from the card get no privileges */
+    give_back(nbuf);
+    return tid;
+}
+
 static int do_spawn(int from, const char *name, int prio)
 {
     char lname[NAME_MAX], path[NAME_MAX + 8];
@@ -71,7 +108,7 @@ static int do_spawn(int from, const char *name, int prio)
     } else {                                                /* an executable on the SD card */
         if (strchr(name, '/')) strcpy(path, name);
         else { strcpy(path, "/bin/"); strcat(path, name); }
-        tid = ysd_fs_exec(path, prio);
+        tid = strncmp(path, "/rom/", 5) ? load_exec(path, prio) : ysd_fs_exec(path, prio);     /* (a ROM program by its path: the file system server starts it in place) */
         if (tid == FS_ENOENT || tid == FS_ENOFS || tid == FS_EIO || tid == FS_ENOTDIR) tid = PM_ENOENT;
         base = strrchr(path, '/');
         base = base ? base + 1 : path;

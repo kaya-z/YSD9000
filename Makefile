@@ -152,7 +152,7 @@ $(BUILD)/u/%.yxe: $(BUILD)/u/%.o $(UFORTH_RT) os/ld/user.ld $(YLD)
 	$(YLD) -T os/ld/user.ld -f yxe -o $@ -m $(BUILD)/u/$*.map $(UFORTH_RT) $<
 
 # ---- complete system image: kernel + program ROM ------------------------------------------
-# program ids: 0 init, 1 console, 2 shell, then user programs (C or Forth)
+# program ids: 0 init, 1 console, 2 shell, then user programs (C or Forth); init starts the servers by these ids: new programs go to the end
 C_PROGS    = hello dhrystone sieve ipcsrv ipccli ipcdrv sdrv fs fstest pm pmtest mm mmtest shmtest
 ROMPROGS  ?= init=$(BUILD)/u/init.yxe console=$(BUILD)/u/console.yxe shell=$(BUILD)/u/shell.yxe \
              $(foreach p,$(C_PROGS),$(patsubst dhrystone,dhry,$(p))=$(BUILD)/uc/$(p).yxe)
@@ -179,13 +179,25 @@ $(BUILD)/jwp/skk_utf8.dic: mk09/tools/mkskkdic.py $(SKKJISYO)
 	python3 -X utf8 mk09/tools/mkskkdic.py -e utf8 -b 0 -o $@ $(SKKJISYO)
 JWPFILES = -a /bin/jwp=$(BUILD)/uc/jwp.yxe $(if $(HAVE_SKK),-d /skk -a /skk/skk.dic=$(BUILD)/jwp/skk_utf8.dic)
 JWPDEPS  = $(BUILD)/uc/jwp.yxe $(if $(HAVE_SKK),$(BUILD)/jwp/skk_utf8.dic)
+# basic, the BASIC interpreter of MK09 (mk09/apps/basic) built for YMK (-DYMK, os/user/basic_ymk.h, os/user/ymk/types.h): /bin/basic and the programs /bas/*.bas on the SD card
+# (33 KB: the process server reads a program of up to 36 KB from the card; the file system server only 24 KB)
+$(BUILD)/uc/basic.o: mk09/apps/basic/basic.c mk09/apps/basic/sfp.h mk09/apps/basic/sfpm.h os/user/basic_ymk.h os/user/ymk/types.h $(YCC) $(YAS) lib/include/*.h os/include/*.h
+	@mkdir -p $(BUILD)/uc
+	$(YCC) -c $(OPT) $(CINC) -I os/include -I os/user -I os/user/ymk -I mk09/apps/basic -DYMK $< -o $@
+$(BUILD)/uc/sfpa.o: mk09/apps/basic/sfpa.s $(YAS)
+	@mkdir -p $(BUILD)/uc
+	$(YAS) -o $@ $<
+$(BUILD)/uc/basic.yxe: $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o libs os/ld/user.ld $(YLD)
+	$(YLD) -T os/ld/user.ld -f yxe -o $@ -m $(BUILD)/uc/basic.map $(BUILD)/lib/crt0_os.o $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
+BASICFILES = -a /bin/basic=$(BUILD)/uc/basic.yxe -d /bas $(foreach f,$(notdir $(wildcard mk09/disk/bas/*.bas)),-a /bas/$(f)=mk09/disk/bas/$(f))
+BASICDEPS  = $(BUILD)/uc/basic.yxe $(wildcard mk09/disk/bas/*.bas)
 # files on the SD card (YFS volume): applications that start from the card, a text file, a data file with a known pattern
 $(BUILD)/pat3k.bin: $(YMKDISK)
 	@mkdir -p $(BUILD)
 	$(YMKDISK) -o $@ -p 6
-SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) \
+SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) $(BASICFILES) \
           -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
-SDDEPS  = $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+SDDEPS  = $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
 $(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
 	$(YMKDISK) -o $@ $(SDFILES)
 $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDEPS)

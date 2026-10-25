@@ -8,12 +8,14 @@
 \   0.1.0  2026-10-04  Process server protocol constants.
 \   0.1.0  2026-10-03  File system protocol constants.
 \   0.1.0  2026-10-18  FS_CREATE..FS_STATFS (YFS version 2).
+\   0.1.0  2026-10-25  CON_POLL.
 \ ============================================================
 \ service protocols (shared ABI between servers and clients; the C twin is os/include/ysdos.h)
 \ console server: tag low byte = operation, tag high byte = byte count (CON_WRITE)
 1 CONSTANT CON_PUTC       \ w1 = char                      -> reply status 0
 2 CONSTANT CON_WRITE      \ w1..w3 = up to 6 bytes (LE)    -> reply status 0
 3 CONSTANT CON_GETC       \ blocks for a char               -> reply tag = char
+4 CONSTANT CON_POLL       \ number of chars waiting         -> reply tag = count (does not take any)
 \ file system server (os/user/fs.c; the C twin is os/include/ysdos.h): tag = operation, w1 = address of the request block
 \ fsreq (12 bytes: path off_lo off_hi buf len arg)  -> reply tag = status
 1 CONSTANT FS_STAT        \ w1/w2 = size, w3 = type
