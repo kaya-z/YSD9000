@@ -3,18 +3,23 @@
 ; Version : 0.1.0
 ; Date    : 2026-10-23
 ; History :
+;   0.1.0  2026-10-26  Fix: lshl moves the low word up by 16 only when it stays below the bit 27 (f_add with a small difference of nearly equal numbers, f_from_long).
+;   0.1.0  2026-10-26  f_div and f_from_long in assembler.
 ;   0.1.0  2026-10-23  Initial release: f_add and f_mul in YSD9000 assembler (the C versions in sfp.h are the reference).
 ; ============================================================
 ; SPDX-License-Identifier: MIT
 ; Copyright (c) 2026 YUKARI Semiconductor Devices
 ; The hot parts of the soft floating point of the BASIC (sfp.h), in assembler:   f32 f_add(f32 a, f32 b)    f32 f_mul(f32 a, f32 b)
+;   f32 f_div(f32 a, f32 b)    f32 f_from_long(s32 n)
 ; IEEE 754 single precision, round to nearest even, no NaN / infinity / denormals (as in sfp.h: a result that is too small is 0, one that is
 ; too big sets sfp_err = 1 and is the biggest number).  sfp.h is the reference; apps/sfptest.c and tests/sfp_test.c compare with the float of the PC.
 ; C ABI of ysd-cc: the arguments are on the stack, a.lo = [sp+2], a.hi = [sp+4], b.lo = [sp+6], b.hi = [sp+8]; the result is r0 (low word) : r1 (high word).
-; r0-r7 are free; r8-r10 are saved here.  f_div and f_from_long stay in C (sfp.h).
+; r0-r7 are free; r8-r10 are saved here.
         .text
         .global _f_add
         .global _f_mul
+        .global _f_div
+        .global _f_from_long
         .comm   _sfp_err, 2
 
 ; ---- the common end: r1:r0 = m (the hidden bit at bit 26, then 2 guard bits and a sticky bit), r4 = biased exponent (signed), r10 = sign (0 or 0x8000);
@@ -240,6 +245,8 @@ lchk:   mov   r6,r0
         bra   pack
 lshl:   tst   r1,r1                     ; else shift left until the bit 26 is set
         bne   lbit
+        tst   r0,#0xF800                ; (only a word that stays below the bit 27 can be moved up by 16 at once)
+        bne   lbit
         mov   r1,r0
         clr   r0
         sub   r4,#16
@@ -253,3 +260,96 @@ lbit:   tst   r1,#0x0400
 retb:   mov   r0,r2
         mov   r1,r3
         bra   out
+
+; ---- f32 f_div(f32 a, f32 b)   (restoring division, 27 quotient bits, then the sticky bit)
+_f_div:
+        st    r8,-[sp]
+        st    r9,-[sp]
+        st    r10,-[sp]
+        mov   r2,[sp+10]                ; a.hi
+        mov   r3,[sp+14]                ; b.hi
+        mov   r10,r2
+        xor   r10,r3
+        and   r10,#0x8000               ; the sign of the result
+        mov   r5,r3
+        shr   r5,#7
+        zxt   r5                        ; eb
+        beq   divz                      ; division by zero
+        mov   r4,r2
+        shr   r4,#7
+        zxt   r4                        ; ea
+        beq   zero                      ; 0 / b = 0
+        sub   r4,r5
+        add   r4,#127                   ; e
+        mov   r6,r3
+        and   r6,#0x7F
+        or    r6,#0x80                  ; B = mantissa(b): r6 (high) : r5 (low)
+        mov   r5,[sp+12]
+        mov   r3,r2
+        and   r3,#0x7F
+        or    r3,#0x80                  ; R = mantissa(a): r3 (high) : r2 (low)
+        mov   r2,[sp+8]
+        cmp   r3,r6                     ; R < B: one more bit to the left (and one less in the exponent)
+        blo   dsh
+        bhi   dgo
+        cmp   r2,r5
+        bhs   dgo
+dsh:    shl   r2,#1
+        rcl   r3
+        dec   r4
+dgo:    clr   r0                        ; Q = r1 : r0
+        clr   r1
+        mov   r7,#27                    ; 24 bits and 3 guard bits
+dlp:    shl   r0,#1
+        rcl   r1
+        mov   r8,r2                     ; R - B
+        mov   r9,r3
+        sub   r8,r5
+        sbc   r9,r6
+        blo   dno                       ; a borrow: R < B
+        mov   r2,r8
+        mov   r3,r9
+        or    r0,#1
+dno:    shl   r2,#1
+        rcl   r3
+        dec   r7
+        bne   dlp
+        mov   r6,r2                     ; a remainder: the sticky bit
+        or    r6,r3
+        beq   pack
+        or    r0,#1
+        bra   pack
+divz:   mov   r2,#2
+        stb   r2,[_sfp_err]             ; sfp_err = 2
+        mov   r0,#0xFFFF
+        mov   r1,#0x7F7F                ; the biggest number
+        bra   out
+
+; ---- f32 f_from_long(s32 n)
+_f_from_long:
+        st    r8,-[sp]
+        st    r9,-[sp]
+        st    r10,-[sp]
+        mov   r0,[sp+8]                 ; n.lo
+        mov   r1,[sp+10]                ; n.hi
+        mov   r2,r0
+        or    r2,r1
+        beq   zero
+        clr   r10
+        tst   r1,r1
+        bge   fl1
+        mov   r10,#0x8000               ; negative: the sign, and the absolute value
+        not   r0
+        not   r1
+        add   r0,#1
+        adc   r1,#0
+fl1:    mov   r4,#153                   ; the exponent when the bit 26 is the top bit
+fl2:    tst   r1,#0xF800                ; bits 27 and up: shift right, the bits that go are the sticky bit
+        beq   lshl
+        mov   r6,r0
+        and   r6,#1
+        shr   r1,#1
+        rcr   r0
+        or    r0,r6
+        inc   r4
+        bra   fl2

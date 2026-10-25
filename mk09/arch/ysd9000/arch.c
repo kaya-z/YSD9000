@@ -7,7 +7,7 @@
 #include "memmap.h"
 
 struct frame ctx[NTASK];
-u8 kstack[512];
+u16 kstack[256];                  /* (word aligned: the stack pointer starts at its end) */
 
 static u8 space[NTASK][16];             /* the frame of every page of a task (0 = none) */
 static u8 owned[NTASK][16];             /* the frame came from the pool: give it back at the end */

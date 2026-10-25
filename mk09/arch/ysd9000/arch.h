@@ -65,7 +65,7 @@ u8   arch_user_frame(struct frame *f);          /* did the trap come from user m
 void arch_panic(struct frame *f, u8 cause);
 
 /* assembler (entry.s) */
-extern u8  kstack[];                /* kernel stack */
+extern u16 kstack[];                /* kernel stack */
 void arch_mapw(u16 index, u16 entry);
 
 #endif

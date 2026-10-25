@@ -117,5 +117,6 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.4.24 | 2026-10-26 | SORA のタイマ割り込みの高速経路(tick を入口で数えて reti)。BASIC のマンデルブロ 実機 112 → 105 秒(docs/OS.md 0.8.0) |
 | 0.5.0 | 2026-10-26 | YMK を SORA(Stack-Oriented Resource Arbiter)と改名。カーネル本体は `sora` |
 | 0.5.1 | 2026-10-26 | SORA: 起動の表示を 80 桁以内に(HDMI で折り返してロゴが崩れた)、`shutdown` で `SORA: system halted` を表示(docs/OS.md 0.9.1) |
+| 0.5.2 | 2026-10-26 | MK09: タイマ割り込みの高速経路(マンデルブロ 模型 224.5 → 167.2 秒)、`f_div` と `f_from_long` のアセンブラ化、`lshl` の不具合の修正(docs/MK09.md 0.16.0) |
 | 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
 | 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |

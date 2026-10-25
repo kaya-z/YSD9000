@@ -32,6 +32,12 @@
 #define MAXCOPY     1024        /* largest single mk_copyfrom/mk_copyto (interrupts are off) */
 #define BLOCKED     0xFF        /* internal: the system call has not completed */
 #define STACKGUARD  16
+#ifndef HOOKDIV
+#define HOOKDIV     4           /* the task that hooked the tick (the console server: it also polls the UART, which has an interrupt here) gets it every 4th tick when the fast path is on */
+#endif
+#ifndef FASTTICK
+#define FASTTICK    1           /* the timer tick is counted in entry.s (xs_irq0) when nothing needs the kernel */
+#endif
 
 typedef struct task {
     u8  state;                  /* TS_* */
@@ -55,9 +61,15 @@ typedef struct task {
 static task_t tasks[NTASK];
 u16 cur_sp;                     /* used by entry.s */
 static u8  cur;                 /* the running task */
-static u8  slice;               /* ticks left of its time slice */
+u8  slice;                      /* ticks left of its time slice (entry.s: the timer fast path) */
 static u8  resched;             /* something may have changed: the scheduler has to look at all tasks */
-static u16 ticks;
+u16 ticks;                      /* (entry.s) */
+/* what the timer fast path (entry.s, xs_irq0) needs; k_schedule fills it in at the end of every kernel event: the tick can be counted in the interrupt
+ * entry when the task is a user task that stays (nobody sleeps, no hook, the stack is in its region) and, when its time slice is used up, nobody else is READY */
+u8  fp_ok, fp_alone, fp_hook, fp_hcnt;   /* fp_hook: a task wants the tick; fp_hcnt: ticks until it gets it (every HOOKDIV-th tick takes the full path) */
+u16 fp_lo, fp_hi;               /* the stack pointer must be in fp_lo .. fp_hi */
+u16 *fp_cpu;                    /* &tasks[cur].cpu */
+static u8 sleep_any;            /* a task may be asleep (set by SYS_SLEEP, cleared by the tick when it finds none) */
 static u8  hook_task;           /* receives hook_bits at every tick (0 = nobody) */
 static u16 hook_bits;
 static u16 sval;                /* the value result (X) of the system call being handled */
@@ -305,7 +317,7 @@ static u8 pick(void)
     return cur;
 }
 
-u16 k_schedule(void)
+static u16 sched_core(void)
 {
     u8 n;
     if (FASTPATH && !resched && slice && tasks[cur].state == TS_READY)   /* nothing happened that could change the choice */
@@ -316,6 +328,25 @@ u16 k_schedule(void)
     if (n != cur) arch_space_switch(n);
     cur = n;
     return tasks[n].sp;
+}
+
+u16 k_schedule(void)
+{
+    u16 r = sched_core();
+    task_t *c = &tasks[cur];
+    u8 i, alone = 1;
+    fp_ok = 0;
+    if (FASTTICK && c->state == TS_READY && !sleep_any && !resched) {
+        fp_hook = hook_task != 0;
+        for (i = 0; i < NTASK; i++)
+            if (i != cur && tasks[i].state == TS_READY) { alone = 0; break; }
+        fp_alone = alone;
+        if (cur == 0) { fp_lo = 0; fp_hi = 0xFFFF; }          /* (check_stack does not look at the idle task) */
+        else { fp_lo = c->lo + STACKGUARD; fp_hi = c->hi - UFRAME_SIZE; }
+        fp_cpu = &c->cpu;
+        fp_ok = 1;
+    }
+    return r;
 }
 
 /* ------------------------------------------------------------------ */
@@ -349,10 +380,13 @@ void k_irq(struct frame *f)
     ticks++;
     tasks[cur].cpu++;
     if (slice && !--slice) resched = 1;
+    sleep_any = 0;
     for (i = 1; i < NTASK; i++)
-        if (tasks[i].state == TS_SLEEP && (s16)(ticks - tasks[i].wake) >= 0)
-            wake(i, E_OK, 0);
-    if (hook_task) notify(hook_task, hook_bits);
+        if (tasks[i].state == TS_SLEEP) {
+            if ((s16)(ticks - tasks[i].wake) >= 0) wake(i, E_OK, 0);
+            else sleep_any = 1;
+        }
+    if (hook_task) { notify(hook_task, hook_bits); fp_hcnt = HOOKDIV; }
     check_stack(f);
 }
 
@@ -406,6 +440,7 @@ static u8 sc_priv(u8 me, struct frame *f)
     switch (nr) {
     case SYS_HOOK:
         hook_task = me;
+        fp_hcnt = HOOKDIV;
         hook_bits = SC_X(f);
         break;
     case SYS_TCREATE:
@@ -505,6 +540,7 @@ void k_swi(struct frame *f)
         if (SC_X(f)) {
             t->wake = ticks + SC_X(f);
             t->state = TS_SLEEP;
+            sleep_any = 1;
             r = BLOCKED;
         } else {
             slice = 0;

@@ -34,6 +34,8 @@ typedef u32 f32;
 extern u8 sfp_err;
 f32 f_add(f32 a, f32 b);
 f32 f_mul(f32 a, f32 b);
+f32 f_div(f32 a, f32 b);
+f32 f_from_long(s32 n);
 #else
 static u8 sfp_err;          /* 1 after an overflow, 2 after a division by zero (set by the caller to 0) */
 #endif
@@ -145,6 +147,7 @@ static f32 f_mul(f32 a, f32 b)
 
 #endif   /* SFP_ASM_AM */
 
+#ifndef SFP_ASM_AM
 static f32 f_div(f32 a, f32 b)
 {
     int ea = F_EXP(a), eb = F_EXP(b), e, i;
@@ -167,6 +170,7 @@ static f32 f_div(f32 a, f32 b)
     if (r) q |= 1;                             /* sticky */
     return f_round(sign, e, q);
 }
+#endif
 
 
 static f32 f_sub(f32 a, f32 b) { return f_add(a, f_neg(b)); }
@@ -187,6 +191,7 @@ static int f_cmp(f32 a, f32 b)
     return a > b ? 1 : -1;
 }
 
+#ifndef SFP_ASM_AM
 static f32 f_from_long(s32 n)
 {
     u32 m;
@@ -208,6 +213,7 @@ static f32 f_from_long(s32 n)
     while (m < 0x800000UL) { m <<= 1; e--; }
     return f_round(sign, e, m << 3);
 }
+#endif
 
 
 /* truncate towards zero; saturates */

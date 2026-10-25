@@ -6,6 +6,7 @@
 ; (usp, r0-r14) build the frame in place.  The handlers run on kstack; the scheduler returns the frame of the
 ; task to run and the exit code points the stack at it, restores usp and the registers and executes RETI.
         .include "memmap.inc"
+        .equ  QUANTUM, 2                 ; the time slice in ticks (kernel.c)
 
 ; ---- the vector table (VBR = 0) ----
         .section .vectors, "x"
@@ -110,7 +111,7 @@ xs_swi:
         bra   dispatch
 
         .align 2
-xs_irq0:
+xs_irq0_full:
         pushm #0x7FFF
         mfsr  r1,usp
         st    r1,-[sp]
@@ -131,6 +132,58 @@ enter:
         mtsr  usp,r1
         popm  #0x7FFF
         reti
+
+
+; ---- IRQ0: the timer.  Fast path: most ticks only count.  The state is prepared by k_schedule (kernel.c: fp_ok ...): the running task is a user task
+; that stays, nobody sleeps, there is no hook, and its time slice goes on (or is used up and nobody else is READY: it gets a new one).  The tick is
+; counted here in a few dozen clocks (ticks, the task's cpu count, slice) and the task goes on with the RETI.  Anything else (a sleeper to wake,
+; another task READY at the end of the slice, the stack pointer out of its region ...) takes the full path (k_irq).  Nothing is changed before the
+; decision, so the full path counts the tick itself.
+        .align 2
+xs_irq0:
+        pushm #7                         ; r0, r1, r2
+        ldb   r0,[_fp_ok]
+        tst   r0,r0
+        jeq   t_slow
+        mov   r0,[sp+8]                  ; the PSW the interrupt saved: from a task?
+        and   r0,#0x100
+        jeq   t_slow
+        mfsr  r0,usp
+        cmp   r0,[_fp_lo]
+        jlo   t_slow
+        cmp   r0,[_fp_hi]
+        jhi   t_slow
+        ldb   r0,[_fp_hook]
+        tst   r0,r0
+        jeq   t_nohook
+        ldb   r0,[_fp_hcnt]              ; a task hooked the tick: it gets it every HOOKDIV-th tick (the full path)
+        dec   r0
+        jeq   t_slow
+        stb   r0,[_fp_hcnt]
+t_nohook:
+        ldb   r1,[_slice]
+        cmp   r1,#1
+        jlo   t_slow                     ; 0: the scheduler's business
+        jne   t_dec                      ; > 1: the slice goes on
+        ldb   r0,[_fp_alone]             ; 1: used up now; nobody else READY: a new slice
+        tst   r0,r0
+        jeq   t_slow
+        mov   r1,#QUANTUM+1
+t_dec:  dec   r1
+        stb   r1,[_slice]
+        mov   r0,#0x23
+        stb   r0,[0xFC90]                ; the timer: acknowledge and arm (bsp_timer_fired)
+        mov   r0,[_ticks]
+        add   r0,#1
+        st    r0,[_ticks]
+        mov   r1,[_fp_cpu]               ; tasks[cur].cpu++
+        mov   r0,[r1]
+        add   r0,#1
+        st    r0,[r1]
+        popm  #7
+        reti
+t_slow: popm  #7
+        bra   xs_irq0_full
 
         ; ---- IRQ1: the UART receiver.  Fast path: every character in the FIFO goes into the ring (rx_ring, kernel.c) in a few hundred clocks.
 ;      From a task: the full path (k_irq1) wakes the console server.  From the kernel (IRQ1 is open there): only rx_flag is set,
