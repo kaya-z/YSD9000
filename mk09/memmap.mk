@@ -12,7 +12,7 @@
 #
 # Physical frames (4 KB):  00.. the boot image (kernel, then TTY DISK FS PM)    POOL_BASE.. the pool for bss, stacks, programs
 #                          XBLK_BASE.. the RAM block store behind the disk server (8 blocks of 512 bytes per frame)
-K_PAGES   = 3
+K_PAGES   = 4
 TTY_IMGN  = 2
 TTY_REGN  = 3
 DISK_IMGN = 1

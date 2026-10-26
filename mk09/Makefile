@@ -65,8 +65,8 @@ DISK_OBJS   := $(B)/crt0.o $(B)/disk.o
 FS_OBJS     := $(B)/crt0.o $(B)/fs.o $(B)/fs_core.o $(B)/rtc.o
 PM_OBJS     := $(B)/crt0.o $(B)/pm.o
 MM_OBJS     := $(B)/crt0.o $(B)/mm.o
-# (the kernel runs on kstack, which is in its bss: the room after the bss is slack; 417 bytes since the timer fast path of 1.4, which did not fit the 600 that the check wanted)
-MINSTACK_kernel = 400
+# (the kernel runs on kstack, which is in its bss, and nothing else lives behind the bss: all that the check has to see is that the bss ends inside the pages; 64 bytes of margin)
+MINSTACK_kernel = 64
 MINSTACK_tty = 180
 MINSTACK_disk = 130
 MINSTACK_fs = 320

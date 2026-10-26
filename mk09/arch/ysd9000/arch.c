@@ -100,6 +100,20 @@ u16 arch_a5run(u8 tid, u16 lo, u16 hi, u16 *endoff)
     return best;
 }
 
+static void msgcopy(u8 tid, u16 uaddr, u16 *k, u8 to_user)
+{
+    u8 fr = space[tid][uaddr >> 12];
+    if ((uaddr & 1) || (uaddr & 0xFFF) > 4096 - MSG_SIZE || !fr) { ucopy(tid, uaddr, (u8 *)k, MSG_SIZE, to_user); return; }
+    {
+        u16 *u = (u16 *)(WIN + (uaddr & 0xFFF)), *d = to_user ? u : k, *sr = to_user ? k : u;
+        u8 n;
+        win(fr);
+        for (n = 0; n < MSG_SIZE / 2; n++) d[n] = sr[n];
+    }
+}
+void arch_msg_from_user(u8 tid, void *kdst, u16 uaddr) { msgcopy(tid, uaddr, (u16 *)kdst, 0); }
+void arch_msg_to_user(u8 tid, u16 uaddr, const void *ksrc) { msgcopy(tid, uaddr, (u16 *)ksrc, 1); }
+
 void arch_from_user(u8 tid, void *kdst, u16 uaddr, u16 n)
 {
     ucopy(tid, uaddr, (u8 *)kdst, n, 0);
@@ -181,12 +195,22 @@ void arch_space_idle(void)
     kcopy(WIN, idle_code, n);
 }
 
+static u16 cur_e[16];                   /* the entries of the user map as they are loaded now */
+static u8 cur_ok;
+
+/* load the user map of a task: only the entries that differ from the ones that are loaded (the pages above the programs are 0 in both) */
 void arch_space_switch(u8 tid)
 {
     u8 p;
-    for (p = 0; p < 15; p++)
-        arch_mapw(p, space[tid][p] ? (PE_RWX | space[tid][p]) : 0);
-    arch_mapw(15, io_ok[tid] ? (PE_RW | IO_FRAME) : 0);
+    u16 e;
+    const u8 *s = space[tid];
+    if (!cur_ok) { for (p = 0; p < 16; p++) cur_e[p] = 0xFFFF; cur_ok = 1; }
+    for (p = 0; p < 15; p++) {
+        e = s[p] ? (PE_RWX | s[p]) : 0;
+        if (e != cur_e[p]) { cur_e[p] = e; arch_mapw(p, e); }
+    }
+    e = io_ok[tid] ? (PE_RW | IO_FRAME) : 0;
+    if (e != cur_e[15]) { cur_e[15] = e; arch_mapw(15, e); }
 }
 
 u8 arch_io(u8 tid)

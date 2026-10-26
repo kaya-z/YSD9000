@@ -25,11 +25,13 @@
  *   1.11 2026-10-26  more reads its standard input when it has no file name (ls | more); the keys come from the console (read(2)).
  *   1.12 2026-10-27  faster compiling on MK09 (cc of hip.pas: 77 s -> 51 s in the simulator): fseek / ftell inside the read-ahead buffer need no request to FS (hosted_io.c), ld looks up the archive members once and reads relocations in order and patches the image through a 512 byte page.\n *   1.13 2026-10-27  faster compiling again (hip.pas 51 s -> 41 s, hi.c 60 s -> 51 s in the simulator): the cache of FS has 8 blocks (was 2), the files of the development tools have buffers of 256 / 512 bytes
  *                    (FBUFSZ, NFILES per tool), DISK moves the bytes of a sector eight at a time.
+ *   1.14 2026-10-27  the speed-ups of MK09 1.4 / 1.5 of the MC6809 kernel (new-sbc09) in this kernel: one-pass pick(), the send hint of ipc_recv, a message is copied through one window mapping and five words
+ *                    (arch_msg_*); arch_space_switch loads only the map entries that differ.  Message round trip 3900 -> 3240 us.  The kernel has 4 pages (K_PAGES; the boot image is 112 sectors).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.13"
+#define MK09_VERSION    "1.14"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

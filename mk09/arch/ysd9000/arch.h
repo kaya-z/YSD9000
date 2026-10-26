@@ -48,6 +48,9 @@ u16  arch_frame_init(u8 tid, u16 top, u16 entry, u16 arg);
 void arch_from_user(u8 tid, void *kdst, u16 uaddr, u16 n);
 void arch_to_user(u8 tid, u16 uaddr, const void *ksrc, u16 n);
 void arch_xcopy(u8 dtid, u16 daddr, u8 stid, u16 saddr, u16 n);
+/* a message (MSG_SIZE bytes, in one page, even address): one window mapping and five words; otherwise the general copy */
+void arch_msg_from_user(u8 tid, void *kdst, u16 uaddr);
+void arch_msg_to_user(u8 tid, u16 uaddr, const void *ksrc);
 u16  arch_a5run(u8 tid, u16 lo, u16 hi, u16 *endoff);   /* the longest run of $A5 bytes in the memory [lo, hi) of a task (stk); *endoff = where it ends, from lo */
 
 /* address spaces */
