@@ -119,6 +119,8 @@ o = s.cmd('echo hello world >/t1.txt') + s.cmd('cat /t1.txt') + s.cmd('echo seco
 check('hello world' in o and 'second' in o, 'redirection with > and >> creates and extends a file', o)
 o = s.cmd('cat /t1.txt | grep second')
 check('second' in o and 'hello' not in o, 'a pipe: cat | grep passes only the matching line', o)
+o = s.cmd('cat /t1.txt | more')
+check('hello world' in o and 'second' in o and 'more' not in o.replace('cat /t1.txt | more', ''), 'a pipe into more: more reads its standard input', o)
 o = s.cmd('cat /t1.txt | grep -v zzz | wc') + s.cmd('ls /')
 check('PIPE' not in o and 'error' not in o, 'a pipe of three programs; the temporary files are gone afterwards', o)
 o = s.cmd('echo piped | nosuch') + s.cmd('echo a | cat > /t2.txt') + s.cmd('cat /t2.txt') + s.cmd('echo x | cat < /t1.txt')
