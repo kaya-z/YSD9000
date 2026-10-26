@@ -17,11 +17,13 @@
  *   1.5  2026-10-26  the development tools on MK09: as, ld, ar (dev/as9.c, ld9.c, ar9.c; ld -f mx), /LIB, /DEV; programs get up to 16 arguments (argc);
  *                    the shell says when the kernel stopped a program.
  *   1.6  2026-10-26  the C compiler on MK09: cc (driver), cpp, cc1, cg (dev/cpp9.c, cc1.c, cg9.c); /INC.
+ *   1.7  2026-10-26  the code of the C compiler: register variables (r8..r14, r6/r7 in leaf functions), loop inversion, compare/branch and call results
+ *                    in r0, address folding; extended asm (asm with operands), __attribute__((interrupt)).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.6"
+#define MK09_VERSION    "1.7"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

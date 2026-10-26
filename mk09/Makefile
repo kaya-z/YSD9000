@@ -110,14 +110,15 @@ DEVHEAP_as := 13500
 DEVHEAP_ld := 16000
 DEVHEAP_ar := 1000
 DEVHEAP_cpp := 12000
-DEVHEAP_cc1 := 9000
-DEVHEAP_cg := 8000
+DEVOPT_cc1 := -O1
+DEVHEAP_cc1 := 8600
+DEVHEAP_cg := 4400
 DEVHEAP_cc := 1000
 STACK_as  := 2200
 STACK_ld  := 1800
 STACK_ar  := 600
 STACK_cpp := 1800
-STACK_cc1 := 2400
+STACK_cc1 := 2000
 STACK_cg  := 2200
 STACK_cc  := 800
 $(B)/hosted_io.o: dev/hosted_io.c dev/include/stdio.h $(HDRS)
@@ -130,7 +131,7 @@ define DEVTOOL
 $(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
 	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
 $(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
-	$(YCC) -c $(OPT) -Dmain=mk_main $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
+	$(YCC) -c $(or $(DEVOPT_$(1)),$(OPT)) -Dmain=mk_main $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)
 	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT) >/dev/null

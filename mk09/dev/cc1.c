@@ -86,7 +86,7 @@ static token_t tok;                               /* the current token */
 static token_t pk; static int have_pk;            /* one token read ahead */
 static token_t *tq; static int tqn, tqp;           /* tokens that are read again before the stream goes on (nested declarators, counted initialisers) */
 static FILE *inf;
-#define LINEMAX 1000
+#define LINEMAX 800
 static char line[LINEMAX + 2];
 static char *lp = line;
 static int eof_seen;
@@ -353,7 +353,7 @@ typedef struct sym {
     struct sym *next;
     char *name;
     ty_t *t;
-    uint8_t kind, sc, defined, local, param, used, tent;
+    uint8_t kind, sc, defined, local, param, used, tent, isr;
     long v;                                          /* enum constant: the value;  local variable, parameter: offset */
     char *label;                                     /* a static local variable: its label */
 } sym_t;
@@ -589,6 +589,11 @@ static node_t *ptr_add(int op, node_t *p, node_t *i)
     i = conv(i, &t_int);
     if (iscon(i)) i = mkk(&t_int, i->v * sz);
     else if (sz != 1) { i = mk('*', &t_int, i, mkk(&t_int, sz)); i->at = 'i'; }
+    if (iscon(i) && p->op == '+' && p->at == 'u' && iscon(p->r) && op == '+') {       /* (p + k1) + k2 */
+        node_t *q = mk('+', pt, p->l, mkk(&t_int, p->r->v + i->v));
+        q->at = 'u';
+        return q;
+    }
     n = mk(op, pt, p, i);
     n->at = 'u';
     return n;
@@ -783,6 +788,7 @@ static ty_t *func_suffix(ty_t *ret)
 }
 
 /* __attribute__((...)) is skipped */
+static int attr_interrupt;                           /* __attribute__((interrupt)) was seen */
 static void skip_attrs(void)
 {
     while (tok.k == TK_ID && (!strcmp(tok.name, "__attribute__") || !strcmp(tok.name, "__asm__") || !strcmp(tok.name, "asm")) && peek()->k == '(') {
@@ -791,6 +797,7 @@ static void skip_attrs(void)
         do {
             if (tok.k == '(') depth++;
             else if (tok.k == ')') depth--;
+            else if (tok.k == TK_ID && (!strcmp(tok.name, "interrupt") || !strcmp(tok.name, "__interrupt__"))) attr_interrupt = 1;
             else if (tok.k == TK_EOF) return;
             next();
         } while (depth > 0);
@@ -871,7 +878,7 @@ static node_t *string_node(void)
     char t[24];
     unsigned i;
     a9_snprintf(t, sizeof t, ".LC%d", ++strn);
-    ir_s("S .rodata\nS "); ir_s(t); ir_s(":\n");
+    ir_s("S .rodata\nS .align 2\nS "); ir_s(t); ir_s(":\n");
     for (i = 0; i < tok.slen + 1; i += 16) {
         unsigned j, e = tok.slen + 1 - i > 16 ? i + 16 : tok.slen + 1;
         ir_s("S .byte ");
@@ -931,7 +938,8 @@ static node_t *member(node_t *n, const char *name)
     for (m = sd->m; m; m = m->next) if (!strcmp(m->name, name)) break;
     if (!m) { err("no member %s", name); return mkk(&t_int, 0); }
     if (m->off == 0) { n->t = m->t; n->lv = 1; return n; }
-    r = mk('+', m->t, n, mkk(&t_int, m->off));
+    if (n->op == '+' && n->at == 'u' && iscon(n->r)) r = mk('+', m->t, n->l, mkk(&t_int, n->r->v + m->off));      /* (the offsets are added) */
+    else r = mk('+', m->t, n, mkk(&t_int, m->off));
     r->at = 'u'; r->lv = 1;
     return r;
 }
@@ -1340,6 +1348,17 @@ static void gword(const char *sym, long v)
 
 static void init_obj(ty_t *t, long off);
 
+/* the address of the part at off of the local object at base (a part is not given as L base+off: that would look like another variable) */
+static node_t *local_at(ty_t *t, long base, long off)
+{
+    node_t *b = mk('L', t, NULL, NULL), *r;
+    b->v = base;
+    if (!off) { b->lv = 1; return b; }
+    r = mk('+', t, b, mkk(&t_int, off));
+    r->at = 'u'; r->lv = 1;
+    return r;
+}
+
 static void init_scalar(ty_t *t, long off)
 {
     node_t *e = rv(assign_expr());
@@ -1356,8 +1375,7 @@ static void init_scalar(ty_t *t, long off)
         } else gword(sym, v);
         ic.gpos = off + t->size;
     } else {
-        node_t *a = mk('L', t, NULL, NULL), *st;
-        a->v = ic.base + off; a->lv = 1;
+        node_t *a = local_at(t, ic.base, off), *st;
         if (isagg(t)) { st = mk('Q', t, a, e); st->v = t->size; }
         else { st = mk('A', t->k == TY_CHAR ? &t_int : t, a, cast(e, t->k == TY_CHAR ? &t_int : t)); st->mt = tl(t, 1); }
         ir_s("X "); ir_node(st); fputc('\n', irf);
@@ -1408,8 +1426,7 @@ static void init_obj(ty_t *t, long off)
             } else {
                 unsigned k;
                 for (k = 0; k < n; k++) {
-                    node_t *a = mk('L', &t_char, NULL, NULL), *st;
-                    a->v = ic.base + off + k; a->lv = 1;
+                    node_t *a = local_at(&t_char, ic.base, off + k), *st;
                     st = mk('A', &t_int, a, mkk(&t_int, (signed char)tok.s[k])); st->mt = 'c';
                     ir_s("X "); ir_node(st); fputc('\n', irf);
                 }
@@ -1463,7 +1480,9 @@ static int count_elems(void)
 /* ================================================================ variables */
 static int alloc_local(ty_t *t)
 {
-    unsigned a = talign(t), off = (cur_off + a - 1) & ~(a - 1);
+    unsigned a = talign(t), off;
+    if (t->k == TY_ARR && a < 2) a = 2;                  /* (the string functions of the library work on words when the addresses are even) */
+    off = (cur_off + a - 1) & ~(a - 1);
     cur_off = off + t->size;
     if (cur_off > max_off) max_off = cur_off;
     return off;
@@ -1509,6 +1528,13 @@ static void declare_global_var(const char *nm, ty_t *t, int sc)
     } else if (sc != SC_EXTERN) { s->tent = 1; }
 }
 
+/* the back end is told about the variables (it puts some of them in registers): V L off t / V P off t,  t as in cdef.h, o: not a number */
+static void emit_var(char kind, long off, const ty_t *t)
+{
+    fputs("V ", irf); fputc(kind, irf); fputc(' ', irf); ir_n(off); fputc(' ', irf);
+    fputc(isscalar(t) ? tl(t, 1) : 'o', irf); fputc('\n', irf);
+}
+
 /* a variable declared in a block */
 static void local_var(const char *nm, ty_t *t, int sc)
 {
@@ -1537,6 +1563,7 @@ static void local_var(const char *nm, ty_t *t, int sc)
         }
         s = new_local(nm); s->kind = SY_VAR; s->t = t;
         s->v = alloc_local(t);
+        emit_var('L', s->v, t);
         if (has_init) {
             ic.global = 0; ic.base = s->v;
             if (tok.k == '{' || t->k == TY_ARR) {            /* an aggregate: all zero first, then the given elements */
@@ -1607,19 +1634,73 @@ static void local_decl(void)
     expect(';');
 }
 
+/* asm("text") or asm("text" : outputs : inputs : clobbers), as GCC writes it:  "=r"(lvalue)  "+r"(lvalue)  "=m"(lvalue)  "r"(value)  "i"(constant)  "m"(lvalue) */
 static void asm_stmt(void)
 {
+    char *tmpl;
+    struct { char c[4]; node_t *n; ty_t *t; } ops[10];
+    int nout = 0, nin = 0, i, sect;
     next();
+    while (tok.k == K_VOLATILE || (tok.k == TK_ID && !strcmp(tok.name, "__volatile__"))) next();
     expect('(');
-    if (tok.k == TK_STR) {
-        char *p;
-        ir_s("S ");
-        for (p = tok.s; *p; p++) { if (*p == '\n') ir_s("\nS "); else fputc(*p, irf); }
-        fputc('\n', irf);
+    if (tok.k != TK_STR) { err("a string is expected in asm"); return; }
+    tmpl = xm(tok.slen + 1);
+    memcpy(tmpl, tok.s, tok.slen + 1);
+    next();
+    for (sect = 0; sect < 3 && tok.k == ':'; sect++) {
         next();
-    } else err("a string is expected in asm");
+        while (tok.k == TK_STR) {
+            if (sect == 2) { next(); if (!accept(',')) break; continue; }       /* the clobbers are not used */
+            if (nout + nin >= 10) { err("too many operands in asm"); break; }
+            {
+                char *cs = tok.s;
+                int k = 0;
+                node_t *e;
+                for (; *cs && k < 3; cs++) if (*cs == '=' || *cs == '+') ops[nout + nin].c[k++] = *cs; else if (*cs != '&') ops[nout + nin].c[k++] = *cs;
+                ops[nout + nin].c[k] = 0;
+                next();
+                expect('(');
+                e = expr();
+                expect(')');
+                if (sect == 0) {
+                    if (!e->lv) { err("an lvalue is expected for an output of asm"); e = mkk(&t_int, 0); }
+                    ops[nout].t = e->t; ops[nout].n = e; nout++;
+                } else {
+                    char c = ops[nout + nin].c[0];
+                    if (c == 'm') { ops[nout + nin].t = e->t; ops[nout + nin].n = e; }
+                    else { e = rv(e); ops[nout + nin].t = e->t; ops[nout + nin].n = e; }
+                    nin++;
+                }
+            }
+            if (!accept(',')) break;
+        }
+    }
     expect(')');
     expect(';');
+    if (!nout && !nin) {                               /* plain text */
+        char *p;
+        ir_s(in_func ? "Z " : "S ");                         /* Z: into the code of the function */
+        for (p = tmpl; *p; p++) { if (*p == '\n') ir_s(in_func ? "\nZ " : "\nS "); else fputc(*p, irf); }
+        fputc('\n', irf);
+        free(tmpl);
+        return;
+    }
+    {   /* I nout nin HEX-OF-THE-TEXT, then every operand: the constraint, (outputs: the type letter), the tree */
+        char *p;
+        fputs("I ", irf); ir_n(nout); fputc(' ', irf); ir_n(nin); fputc(' ', irf);
+        for (p = tmpl; *p; p++) { char h[4]; a9_snprintf(h, sizeof h, "%02x", (unsigned char)*p); ir_s(h); }
+        if (!*tmpl) ir_s("00");
+        for (i = 0; i < nout + nin; i++) {
+            node_t *n = ops[i].n;
+            fputc(' ', irf); ir_s(ops[i].c);
+            if (i < nout) { fputc(' ', irf); fputc(tl(ops[i].t, 1), irf); }
+            if (ops[i].c[0] == 'm' || ops[i].c[1] == 'm') { n = mk('+', ops[i].t, n, mkk(&t_int, 0)); n->at = 'u'; }       /* (the address is used: the variable stays in memory) */
+            fputc(' ', irf); ir_node(n);
+        }
+        fputc('\n', irf);
+    }
+    free(tmpl);
+    pfree(&epool);
 }
 
 static void expr_stmt(void)
@@ -1661,19 +1742,24 @@ static void stmt(void)
             def_label(b);
         } else def_label(a);
         return;
-    case K_WHILE:
+    case K_WHILE: {
+        /* the test is written after the body (it is parsed first, so it is kept): one jump per turn   J c; D top; body; D c; T cond top; D brk */
+        node_t *cnd;
         next(); expect('(');
-        a = new_label(); b = new_label();
-        def_label(a);
-        e = cond_value();
+        a = new_label(); b = new_label(); c = new_label();
+        npool = &fpool;
+        cnd = cond_value();
+        npool = &epool;
         expect(')');
-        branch('U', e, b);
-        pfree(&epool);
-        if (nloop < MAXNEST) { brk_l[nloop] = b; cnt_l[nloop] = a; nloop++; }
+        jump(c); def_label(a);
+        if (nloop < MAXNEST) { brk_l[nloop] = b; cnt_l[nloop] = c; nloop++; }
         stmt();
         nloop--;
-        jump(a); def_label(b);
+        def_label(c);
+        branch('T', cnd, a);
+        def_label(b);
         return;
+    }
     case K_DO:
         next();
         a = new_label(); b = new_label(); c = new_label();
@@ -1699,22 +1785,29 @@ static void stmt(void)
         else if (is_typename()) local_decl();
         else { expr_stmt(); expect(';'); }
         a = new_label(); b = new_label(); c = new_label();
-        def_label(a);
-        if (tok.k != ';') { e = cond_value(); branch('U', e, b); pfree(&epool); }
-        expect(';');
-        if (tok.k != ')') {                              /* the increment is parsed now and written after the body */
-            npool = &fpool;
-            inc = expr();
-            if (inc->lv) inc = rv(inc);
+        {
+            node_t *cnd = NULL;
+            int d = new_label();
+            npool = &fpool;                                /* the test and the increment are parsed now and written after the body */
+            if (tok.k != ';') cnd = cond_value();
+            expect(';');
+            if (tok.k != ')') {
+                inc = expr();
+                if (inc->lv) inc = rv(inc);
+            }
             npool = &epool;
+            expect(')');
+            if (cnd) jump(d);
+            def_label(a);
+            if (nloop < MAXNEST) { brk_l[nloop] = b; cnt_l[nloop] = c; nloop++; }
+            stmt();
+            nloop--;
+            def_label(c);
+            if (inc) ir_expr_stmt('X', inc);
+            if (cnd) { def_label(d); branch('T', cnd, a); }
+            else jump(a);
+            def_label(b);
         }
-        expect(')');
-        if (nloop < MAXNEST) { brk_l[nloop] = b; cnt_l[nloop] = c; nloop++; }
-        stmt();
-        nloop--;
-        def_label(c);
-        if (inc) ir_expr_stmt('X', inc);
-        jump(a); def_label(b);
         locals = save; cur_off = save_off;
         return;
     }
@@ -1732,6 +1825,7 @@ static void stmt(void)
         e = conv(e, is32(e->t) ? e->t : &t_int);
         vt = e->t;
         off = alloc_local(vt);
+        emit_var('L', off, vt);                              /* (the value may live in a register) */
         tmp = mk('L', vt, NULL, NULL); tmp->v = off; tmp->lv = 1;
         st = mk('A', vt, tmp, e); st->mt = tl(vt, 1);
         ir_expr_stmt('X', st);
@@ -1814,7 +1908,7 @@ static void stmt(void)
             stmt();
             return;
         }
-        if (!strcmp(tok.name, "asm") || !strcmp(tok.name, "__asm__")) { asm_stmt(); return; }
+        if (!strcmp(tok.name, "asm") || !strcmp(tok.name, "__asm__") || !strcmp(tok.name, "__asm")) { asm_stmt(); return; }
         break;
     }
     if (is_typename()) { local_decl(); return; }
@@ -1846,12 +1940,13 @@ static void func_def(sym_t *s, ty_t *ft, const char *nm)
     in_func = 1;
     locals = NULL; cur_off = max_off = 0; ulabels = NULL; nloop = 0; cur_sw = NULL;
     ret_type = ft->base;
-    ir_s("F "); ir_s(lab); fputc(' ', irf); ir_n(s->sc != SC_STATIC); fputc('\n', irf);
+    ir_s("F "); ir_s(lab); fputc(' ', irf); ir_n((s->sc != SC_STATIC) + (s->isr ? 2 : 0)); fputc('\n', irf);
     for (i = 0; i < ft->n; i++) {
         sym_t *p;
         if (!fd->pn[i][0]) { err("the parameter %d has no name", i + 1); continue; }
         p = new_local(fd->pn[i]);
         p->kind = SY_VAR; p->t = fd->pt[i]; p->param = 1; p->v = poff;
+        emit_var('P', poff, p->t);
         poff += fd->pt[i]->k == TY_LONG ? 4 : 2;
     }
     expect('{');
@@ -1865,7 +1960,7 @@ static void func_def(sym_t *s, ty_t *ft, const char *nm)
 static void ext_decl(void)
 {
     spec_t sp;
-    if (tok.k == TK_ID && (!strcmp(tok.name, "asm") || !strcmp(tok.name, "__asm__"))) { asm_stmt(); return; }
+    if (tok.k == TK_ID && (!strcmp(tok.name, "asm") || !strcmp(tok.name, "__asm__") || !strcmp(tok.name, "__asm"))) { asm_stmt(); return; }
     if (tok.k == ';') { next(); return; }
     memset(&sp, 0, sizeof sp);
     parse_spec(&sp);
@@ -1886,6 +1981,7 @@ static void ext_decl(void)
             else if (s->kind != SY_FUNC) { err("%s is declared as something else", nm); }
             if (!s->t || ((fdesc_t *)t->aux)->proto || !s->defined) s->t = t;
             if (sp.sc == SC_STATIC) s->sc = SC_STATIC;
+            if (attr_interrupt) { s->isr = 1; attr_interrupt = 0; }
             if (tok.k == '{') { func_def(s, t, nm); return; }
         } else declare_global_var(nm, t, sp.sc);
         if (!accept(',')) break;
@@ -1923,7 +2019,7 @@ int main(int argc, char **argv)
             for (s = gtab[h]; s; s = s->next)
                 if (s->kind == SY_VAR && s->tent && !s->defined) {
                     ir_s(s->sc == SC_STATIC ? "S .lcomm _" : "S .comm _"); ir_s(s->name); fputc(',', irf); ir_n(s->t->size ? s->t->size : 2);
-                    fputc(',', irf); ir_n(talign(s->t)); fputc('\n', irf);
+                    fputc(',', irf); ir_n(s->t->k == TY_ARR && talign(s->t) < 2 ? 2 : talign(s->t)); fputc('\n', irf);
                 }
     }
     if (verbose) { char m[80]; a9_snprintf(m, sizeof m, "cc1: declarations %u bytes, statements %u bytes\n", tot_perm, tot_e + tot_f); fputs(m, stderr); }
