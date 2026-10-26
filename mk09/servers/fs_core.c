@@ -20,7 +20,7 @@
 #include "fs_core.h"
 #include "mkstr.h"
 
-#define NBUF        2
+#define NBUF        8
 #define BLKBITS     9
 
 typedef struct cbuf {

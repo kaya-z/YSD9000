@@ -61,8 +61,11 @@ static u8 sd_read(u16 lo, u16 hi, u8 *p)
         st = SD_STAT;                   /* the first read says BUSY (1) */
     } while (!(st & (SD_ERROR | SD_READY)));
     if (st & SD_ERROR) return E_IO;
-    for (i = 0; i < BLKSIZE; i++)       /* DATA advances the buffer pointer, which EXEC set to 0 */
-        p[i] = SD_DATA;
+    for (i = 0; i < BLKSIZE; i += 8) {  /* DATA advances the buffer pointer, which EXEC set to 0 (eight bytes a turn: the loop costs as much as the bus) */
+        p[0] = SD_DATA; p[1] = SD_DATA; p[2] = SD_DATA; p[3] = SD_DATA;
+        p[4] = SD_DATA; p[5] = SD_DATA; p[6] = SD_DATA; p[7] = SD_DATA;
+        p += 8;
+    }
     return E_OK;
 }
 
@@ -72,8 +75,11 @@ static u8 sd_write(u16 lo, u16 hi, const u8 *p)
     u8 st;
     SD_BUFPTR_LO = 0;
     SD_BUFPTR_HI = 0;
-    for (i = 0; i < BLKSIZE; i++)
-        SD_DATA = p[i];
+    for (i = 0; i < BLKSIZE; i += 8) {
+        SD_DATA = p[0]; SD_DATA = p[1]; SD_DATA = p[2]; SD_DATA = p[3];
+        SD_DATA = p[4]; SD_DATA = p[5]; SD_DATA = p[6]; SD_DATA = p[7];
+        p += 8;
+    }
     SD_LBA(0) = (u8)lo;
     SD_LBA(1) = (u8)(lo >> 8);
     SD_LBA(2) = (u8)hi;

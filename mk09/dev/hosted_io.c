@@ -33,7 +33,9 @@ char *__morecore(unsigned int *n)
 int __lesscore(char *end, unsigned int n) { (void)end; (void)n; return 0; }
 
 FILE _std[3] = { { 0, 0, 0, 0, 0, -1 }, { 1, 1, 0, 0, 0, -1 }, { 2, 1, 0, 0, 0, -1 } };
-#define NFILES 6
+#ifndef NFILES
+#define NFILES 6                    /* (-DNFILES=n per tool: every FILE has a buffer) */
+#endif
 static FILE files[NFILES];
 
 FILE *fopen(const char *path, const char *mode)
@@ -125,7 +127,7 @@ int fgetc(FILE *f)
     if (f->rp >= f->nb) {
         r = read(f->fd, f->buf, sizeof f->buf);
         if (r <= 0) { f->nb = f->rp = 0; return EOF; }
-        f->nb = (unsigned char)r; f->rp = 0; f->kpos += r;
+        f->nb = (unsigned)r; f->rp = 0; f->kpos += r;
     }
     return f->buf[f->rp++];
 }
@@ -151,7 +153,7 @@ int fseek(FILE *f, long off, int whence)
     fflush(f);
     if (!f->wr && f->fd > 2) {                                    /* inside the bytes that were read ahead: no request to the file system */
         long cur = f->kpos - (f->nb - f->rp), tgt = whence == SEEK_SET ? off : whence == SEEK_CUR ? cur + off : -1;
-        if (tgt >= 0 && f->nb && tgt >= f->kpos - f->nb && tgt <= f->kpos) { f->rp = (unsigned char)(tgt - (f->kpos - f->nb)); f->unget = -1; return 0; }
+        if (tgt >= 0 && f->nb && tgt >= f->kpos - f->nb && tgt <= f->kpos) { f->rp = (unsigned)(tgt - (f->kpos - f->nb)); f->unget = -1; return 0; }
     }
     if (!f->wr && whence == SEEK_CUR) off -= f->nb - f->rp;      /* (the bytes that were read ahead) */
     f->unget = -1; f->nb = f->rp = 0;

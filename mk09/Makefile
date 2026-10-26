@@ -109,15 +109,28 @@ DEVINC_cc  := -Iinclude
 DEVINC    := -Idev/include -I$(TOP)/lib/include -I$(TOP)/src/common
 DEV_LIB   := $(B)/libhosted.a
 LIBC      := $(TOP)/build/lib/libc.a
-DEVHEAP_as := 13500
+# the buffer of a file (FILE.buf) of a tool: a request to the file system for every buffer
+DEVNF_cc1 := 3
+DEVNF_inl := 3
+DEVNF_cg := 4
+DEVNF_pas1 := 4
+DEVNF_as := 4
+DEVFB_as := 256
+DEVFB_ld := 512
+DEVFB_cpp := 512
+DEVFB_cc1 := 256
+DEVFB_pas1 := 512
+DEVFB_inl := 512
+DEVFB_cg := 256
+DEVHEAP_as := 13300
 DEVHEAP_ld := 16000
 DEVHEAP_ar := 1000
 DEVHEAP_cpp := 12000
 DEVOPT_cc1 := -O1
-DEVHEAP_cc1 := 8600
+DEVHEAP_cc1 := 8400
 DEVHEAP_cg := 4400
 DEVHEAP_inl := 5000
-DEVHEAP_pas1 := 8000
+DEVHEAP_pas1 := 6500
 DEVHEAP_cc := 1000
 STACK_as  := 2200
 STACK_ld  := 1800
@@ -136,9 +149,9 @@ $(B)/libhosted.a: $(B)/hosted_io.o $(B)/hosted_fmt.o $(B)/hosted_misc.o
 	rm -f $@; $(YAR) rc $@ $^
 define DEVTOOL
 $(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
-	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
+	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) $$(if $$(DEVFB_$(1)),-DFBUFSZ=$$(DEVFB_$(1))) $$(if $$(DEVNF_$(1)),-DNFILES=$$(DEVNF_$(1))) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
 $(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h dev/irtree.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
-	$(YCC) -c $(or $(DEVOPT_$(1)),$(OPT)) -Dmain=mk_main $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
+	$(YCC) -c $(or $(DEVOPT_$(1)),$(OPT)) -Dmain=mk_main $$(if $$(DEVFB_$(1)),-DFBUFSZ=$$(DEVFB_$(1))) $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)
 	$(YLD) -T $(B)/mod.ld -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT) >/dev/null

@@ -8,12 +8,16 @@
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
+#ifndef FBUFSZ
+#define FBUFSZ 128                       /* the size of the buffer of a file: a request to the file system for every buffer (-DFBUFSZ=512 per tool) */
+#endif
 typedef struct _FILE {
     int fd;
-    unsigned char wr, err, eof, nb;     /* wr: opened for writing; nb: bytes in buf (writing: to be written, reading: valid) */
+    unsigned char wr, err, eof;          /* wr: opened for writing */
+    unsigned nb;                         /* bytes in buf (writing: to be written, reading: valid) */
     int unget;                           /* -1: none */
-    unsigned char buf[128];              /* the buffer of the output or of the input */
-    unsigned char rp;                    /* reading: the next byte in buf */
+    unsigned char buf[FBUFSZ];           /* the buffer of the output or of the input */
+    unsigned rp;                         /* reading: the next byte in buf */
     long kpos;                           /* reading: the position of the file in the system (the end of buf in the file): fseek inside buf needs no request */
 } FILE;
 extern FILE _std[3];
