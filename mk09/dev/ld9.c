@@ -360,7 +360,7 @@ static void register_defs(int k)
 }
 
 /* ---------------------------------------------------------------- archives */
-typedef struct { uint32_t doff, len, noff; uint8_t nlen, used; } member_t;
+typedef struct { uint32_t doff, len, noff; char **defs; uint16_t ndefs; uint8_t nlen, used, indexed; } member_t;   /* defs: the global names that the member defines (read once: the archives are searched again and again) */
 typedef struct { const char *path; member_t *m; int n; } arch_t;
 static arch_t *archs; static int narch;
 
@@ -384,7 +384,7 @@ static void load_archive(const char *path)
         len = rd32(f);
         if (pos + 8 + nl + len > size) ldie("%s: corrupt archive", path);
         if (a->n == cap) { cap = cap ? cap * 2 : 16; a->m = xr(a->m, sizeof(member_t) * cap); }
-        a->m[a->n].noff = pos + 4; a->m[a->n].nlen = nl; a->m[a->n].doff = pos + 8 + nl; a->m[a->n].len = len; a->m[a->n].used = 0;
+        a->m[a->n].noff = pos + 4; a->m[a->n].nlen = nl; a->m[a->n].doff = pos + 8 + nl; a->m[a->n].len = len; a->m[a->n].used = 0; a->m[a->n].indexed = 0; a->m[a->n].ndefs = 0; a->m[a->n].defs = NULL;
         a->n++;
         pos += 8 + nl + len;
     }
@@ -403,23 +403,37 @@ static char *member_name(const arch_t *a, const member_t *m)
     return r;
 }
 
-/* does the member define a name that is used and not defined? */
-static int member_needed(const arch_t *a, const member_t *m)
+/* the global names that the member defines, read once */
+static void index_member(const arch_t *a, member_t *m)
 {
     obj_t o;
     char *str;
     ysym_t *v;
-    int i, need = 0;
+    int i, n = 0;
     if (scan_obj(a->path, m->doff, m->len, &o)) ldie("%s: not a YOF object", a->path);
     v = read_syms(&o, &str);
-    for (i = 0; i < o.nsym && !need; i++) {
-        gsym_t *g;
-        if (v[i].bind == BIND_LOCAL || v[i].sect == SYM_UNDEF) continue;
-        g = g_find(str + v[i].nameoff);
-        if (g && !g->defined) need = 1;
-    }
+    for (i = 0; i < o.nsym; i++) if (v[i].bind != BIND_LOCAL && v[i].sect != SYM_UNDEF) n++;
+    m->defs = n ? xm(sizeof(char *) * n) : NULL;
+    for (i = 0; i < o.nsym; i++)
+        if (v[i].bind != BIND_LOCAL && v[i].sect != SYM_UNDEF) {
+            char *nm = xm(strlen(str + v[i].nameoff) + 1);
+            strcpy(nm, str + v[i].nameoff);
+            m->defs[m->ndefs++] = nm;
+        }
+    m->indexed = 1;
     free(v); free(str); free(o.secs);
-    return need;
+}
+
+/* does the member define a name that is used and not defined? */
+static int member_needed(const arch_t *a, member_t *m)
+{
+    int i;
+    if (!m->indexed) index_member(a, m);
+    for (i = 0; i < m->ndefs; i++) {
+        gsym_t *g = g_find(m->defs[i]);
+        if (g && !g->defined) return 1;
+    }
+    return 0;
 }
 
 static void pull_archives(void)
@@ -614,10 +628,10 @@ static void make_image(void)
                 uint32_t n = is->size, done = 0;
                 if (is->out != i || (is->flags & SF_BSS) || !n) continue;
                 zeros(img, is->off - pos);
+                fseek(use_file(objs[k].path), is->dataoff, SEEK_SET);        /* (one seek: the reads that follow are in order) */
                 while (done < n) {
                     uint32_t m = n - done > sizeof buf ? sizeof buf : n - done;
                     FILE *f = use_file(objs[k].path);
-                    fseek(f, is->dataoff + done, SEEK_SET);
                     if (fread(buf, 1, m, f) != m) ldie("%s: truncated object file", objs[k].name);
                     fwrite(buf, 1, m, img);
                     done += m;
@@ -628,6 +642,38 @@ static void make_image(void)
     }
     fclose(img);
     img = NULL;
+}
+
+/* the patches of the relocations go through a page of the image (a 512 byte window: the bytes of an object are near each other, and every access to the
+ * file is a request to the file system, a sector of the card) */
+#define PGSZ 512
+static uint8_t pgbuf[PGSZ]; static long pgbase = -1; static int pglen, pgdirty;
+static void pg_flush(void)
+{
+    if (pgbase >= 0 && pgdirty) { fseek(img, pgbase, SEEK_SET); fwrite(pgbuf, 1, pglen, img); }
+    pgdirty = 0;
+}
+static void pg_load(uint32_t pos)
+{
+    long b = (long)(pos & ~(uint32_t)(PGSZ - 1));
+    if (b == pgbase) return;
+    pg_flush();
+    fseek(img, b, SEEK_SET);
+    pglen = (int)fread(pgbuf, 1, PGSZ, img);
+    pgbase = b;
+}
+static uint8_t pg_get(uint32_t pos)
+{
+    pg_load(pos);
+    if ((long)pos - pgbase >= pglen) ldie("image: read error");
+    return pgbuf[pos - pgbase];
+}
+static void pg_put(uint32_t pos, uint8_t v)
+{
+    pg_load(pos);
+    pgbuf[pos - pgbase] = v;
+    if ((long)pos - pgbase >= pglen) pglen = (int)(pos - pgbase) + 1;
+    pgdirty = 1;
 }
 
 static void apply_relocs(void)
@@ -641,6 +687,7 @@ static void apply_relocs(void)
         ysym_t *v;
         if (!o->nrel) continue;
         v = read_syms(o, &str);
+        fseek(use_file(o->path), o->reloff, SEEK_SET);                       /* (the relocations are read in order) */
         for (i = 0; i < o->nrel; i++) {
             FILE *f = use_file(o->path);
             int32_t sect, sym, addend, val, dd;
@@ -651,7 +698,6 @@ static void apply_relocs(void)
             ysym_t *y;
             int ok;
             uint8_t d[2];
-            fseek(f, o->reloff + 20u * i, SEEK_SET);
             sect = rd32(f); off = rd32(f); type = (int)rd32(f); sym = rd32(f); addend = rd32(f);
             in = &o->secs[sect];
             os = outs[in->out];
@@ -666,18 +712,18 @@ static void apply_relocs(void)
             case R_ABS16:
                 if (val < -32768 || val > 65535) lerr("%s: address %ld out of 16-bit range (%s)", o->name, (long)val, str + y->nameoff);
                 d[0] = val & 0xFF; d[1] = (val >> 8) & 0xFF;
-                fseek(img, pos, SEEK_SET); fwrite(d, 1, 2, img);
+                pg_put(pos, d[0]); pg_put(pos + 1, d[1]);
                 break;
             case R_ABS8:
                 if (val < -128 || val > 255) lerr("%s: value %ld does not fit in a byte", o->name, (long)val);
                 d[0] = val & 0xFF;
-                fseek(img, pos, SEEK_SET); fwrite(d, 1, 1, img);
+                pg_put(pos, d[0]);
                 break;
             case R_PCREL16:
                 dd = val - (int32_t)(P + 2);
                 if (dd < -32768 || dd > 32767) lerr("%s: pc-relative target out of range", o->name);
                 d[0] = dd & 0xFF; d[1] = (dd >> 8) & 0xFF;
-                fseek(img, pos, SEEK_SET); fwrite(d, 1, 2, img);
+                pg_put(pos, d[0]); pg_put(pos + 1, d[1]);
                 break;
             case R_BR9: {
                 uint16_t w;
@@ -685,12 +731,11 @@ static void apply_relocs(void)
                 if (dd & 1) lerr("%s: branch to odd address", o->name);
                 dd /= 2;
                 if (dd < -256 || dd > 255) lerr("%s: short branch out of range (use jmp)", o->name);
-                fseek(img, pos, SEEK_SET);
-                if (fread(d, 1, 2, img) != 2) ldie("image: read error");
+                d[0] = pg_get(pos); d[1] = pg_get(pos + 1);
                 w = d[0] | (d[1] << 8);
                 w = (w & ~0x1FF) | (dd & 0x1FF);
                 d[0] = w & 0xFF; d[1] = w >> 8;
-                fseek(img, pos, SEEK_SET); fwrite(d, 1, 2, img);
+                pg_put(pos, d[0]); pg_put(pos + 1, d[1]);
                 break;
             }
             default: lerr("unknown relocation type %d", type);
@@ -698,6 +743,8 @@ static void apply_relocs(void)
         }
         free(v); free(str);
     }
+    pg_flush();
+    pgbase = -1;
     fclose(img);
     img = NULL;
 }

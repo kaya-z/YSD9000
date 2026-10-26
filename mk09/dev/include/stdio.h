@@ -14,6 +14,7 @@ typedef struct _FILE {
     int unget;                           /* -1: none */
     unsigned char buf[128];              /* the buffer of the output or of the input */
     unsigned char rp;                    /* reading: the next byte in buf */
+    long kpos;                           /* reading: the position of the file in the system (the end of buf in the file): fseek inside buf needs no request */
 } FILE;
 extern FILE _std[3];
 #define stdin  (&_std[0])

@@ -23,11 +23,11 @@
  *   1.9  2026-10-26  Pascal on MK09: cc compiles .pas files (pas1, dev/pas1.c, makes the IR of cdef.h; then inl, cg, as, ld); the run time is lib/mk_pasrt.c and mk_pasnew.c in libmk.a.
  *   1.10 2026-10-26  the shell: a | b | c (the programs run one after the other through /PIPE0.TMP and /PIPE1.TMP, removed at the end).
  *   1.11 2026-10-26  more reads its standard input when it has no file name (ls | more); the keys come from the console (read(2)).
- */
+ *   1.12 2026-10-27  faster compiling on MK09 (cc of hip.pas: 77 s -> 51 s in the simulator): fseek / ftell inside the read-ahead buffer need no request to FS (hosted_io.c), ld looks up the archive members once and reads relocations in order and patches the image through a 512 byte page.\n */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.11"
+#define MK09_VERSION    "1.12"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

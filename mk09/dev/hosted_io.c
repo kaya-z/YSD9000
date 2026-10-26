@@ -52,7 +52,7 @@ FILE *fopen(const char *path, const char *mode)
     if (!f) return 0;
     fd = open(path, fl);
     if (fd < 0) return 0;
-    f->fd = fd; f->wr = plus ? 2 : mode[0] != 'r'; f->err = f->eof = f->nb = f->rp = 0; f->unget = -1;
+    f->fd = fd; f->wr = plus ? 2 : mode[0] != 'r'; f->err = f->eof = f->nb = f->rp = 0; f->unget = -1; f->kpos = 0;
     return f;
 }
 
@@ -110,6 +110,7 @@ size_t fread(void *p, size_t size, size_t n, FILE *f)
         r = read(f->fd, d + got, want);
         if (r <= 0) { if (r < 0) f->err = 1; else f->eof = 1; break; }
         got += r;
+        if (!f->wr) { f->kpos += r; f->nb = f->rp = 0; }
     }
     return (size_t)(got / size);
 }
@@ -124,7 +125,7 @@ int fgetc(FILE *f)
     if (f->rp >= f->nb) {
         r = read(f->fd, f->buf, sizeof f->buf);
         if (r <= 0) { f->nb = f->rp = 0; return EOF; }
-        f->nb = (unsigned char)r; f->rp = 0;
+        f->nb = (unsigned char)r; f->rp = 0; f->kpos += r;
     }
     return f->buf[f->rp++];
 }
@@ -148,9 +149,15 @@ int fseek(FILE *f, long off, int whence)
 {
     u16 rh, rl;
     fflush(f);
+    if (!f->wr && f->fd > 2) {                                    /* inside the bytes that were read ahead: no request to the file system */
+        long cur = f->kpos - (f->nb - f->rp), tgt = whence == SEEK_SET ? off : whence == SEEK_CUR ? cur + off : -1;
+        if (tgt >= 0 && f->nb && tgt >= f->kpos - f->nb && tgt <= f->kpos) { f->rp = (unsigned char)(tgt - (f->kpos - f->nb)); f->unget = -1; return 0; }
+    }
     if (!f->wr && whence == SEEK_CUR) off -= f->nb - f->rp;      /* (the bytes that were read ahead) */
     f->unget = -1; f->nb = f->rp = 0;
-    return seek(f->fd, (u16)(off >> 16), (u16)off, (u8)whence, &rh, &rl) < 0 ? -1 : 0;
+    if (seek(f->fd, (u16)(off >> 16), (u16)off, (u8)whence, &rh, &rl) < 0) return -1;
+    if (!f->wr) f->kpos = ((long)rh << 16) | rl;
+    return 0;
 }
 
 long ftell(FILE *f)
@@ -158,6 +165,7 @@ long ftell(FILE *f)
     u16 rh, rl;
     long pos;
     fflush(f);
+    if (!f->wr && f->fd > 2) return f->kpos - (f->nb - f->rp);
     if (seek(f->fd, 0, 0, SEEK_CUR, &rh, &rl) < 0) return -1;
     pos = ((long)rh << 16) | rl;
     if (!f->wr) pos -= f->nb - f->rp;
