@@ -99,8 +99,9 @@ OBJS_sfptest := $(B)/sfpa.o
 # ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
 # tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);
 # a program gets the memory for malloc from its own copy of hosted_io.c (the size of the static area: DEVHEAP_<tool>), the stack is STACK_<tool>.  ----
-DEVAPPS   := as ld ar cpp cc1 inl cg cc
+DEVAPPS   := as ld ar cpp cc1 pas1 inl cg cc
 DEVSRC_cc1 := dev/cc1.c
+DEVSRC_pas1 := dev/pas1.c
 DEVSRC_cc  := dev/cc.c
 DEVINC_cc  := -Iinclude
 DEVINC    := -Idev/include -I$(TOP)/lib/include -I$(TOP)/src/common
@@ -114,6 +115,7 @@ DEVOPT_cc1 := -O1
 DEVHEAP_cc1 := 8600
 DEVHEAP_cg := 4400
 DEVHEAP_inl := 5000
+DEVHEAP_pas1 := 8000
 DEVHEAP_cc := 1000
 STACK_as  := 2200
 STACK_ld  := 1800
@@ -122,6 +124,7 @@ STACK_cpp := 1800
 STACK_cc1 := 2000
 STACK_cg  := 2200
 STACK_inl := 1800
+STACK_pas1 := 3600
 STACK_cc  := 800
 $(B)/hosted_io.o: dev/hosted_io.c dev/include/stdio.h $(HDRS)
 	$(YCC) -c $(OPT) -DHEAPSZ=4000 -Iinclude -Idev/include -I$(TOP)/lib/include $< -o $@

@@ -7,9 +7,9 @@
  * ============================================================ */
 /* cc : the driver of the C compiler of MK09 (see cdef.h).
  *
- *   cc [-c] [-S] [-v] [-o out] [-Dname[=value]] [-Idir] [-s stack] file.c|file.s|file.o|file.a ...
+ *   cc [-c] [-S] [-v] [-o out] [-Dname[=value]] [-Idir] [-s stack] file.c|file.pas|file.s|file.o|file.a ...
  *
- * file.c goes through cpp (file.i), cc1 (file.ir), inl (file.iro), cg (file.s) and as (file.o); the intermediate files are removed.  Without -c the objects are
+ * file.c goes through cpp (file.i), cc1 (file.ir), inl (file.iro), cg (file.s) and as (file.o); file.pas (Pascal) through pas1 (file.ir) and the same passes from inl on; the intermediate files are removed.  Without -c the objects are
  * linked with /lib/crt0app.o, /lib/libmk.a and the run time (ld -f mx) into out (a.mx without -o).  -S stops at file.s, -c at file.o.
  * Each pass is a program of its own (in /bin) that gets its arguments in a file (@file). */
 #include "types.h"
@@ -78,15 +78,19 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-s") && i + 1 < argc) stack = atoi(argv[++i]);
         else if (a[0] == '-' && (a[1] == 'D' || a[1] == 'I' || a[1] == 'U')) { if (nopt < 20) opts[nopt++] = a; }
         else if (a[0] == '-' && a[1]) { printf("cc: unknown option %s\n", a); return 1; }
-        else if (!strcmp(extof(a), ".c") || !strcmp(extof(a), ".s")) {
+        else if (!strcmp(extof(a), ".c") || !strcmp(extof(a), ".s") || !strcmp(extof(a), ".pas")) {
             char *o = malloc(strlen(a) + 4);
             const char *x = extof(a);
             char *args[26];
             int n = 0, k;
             if (nobj >= 40) { puts("cc: too many files"); return 1; }
             with_ext(o, strlen(a) + 4, a, ".o");
-            if (!strcmp(x, ".c")) {
+            if (!strcmp(x, ".c") || !strcmp(x, ".pas")) {
                 with_ext(tmp, sizeof tmp, a, ".i"); with_ext(tmp2, sizeof tmp2, a, ".ir"); with_ext(tmp3, sizeof tmp3, a, ".s"); with_ext(tmp4, sizeof tmp4, a, ".iro");
+                if (!strcmp(x, ".pas")) {                 /* Pascal: pas1 makes the intermediate language */
+                    args[n++] = "-o"; args[n++] = tmp2; args[n++] = a;
+                    if (pass("pas1", "/cc_pas1.arg", args, n)) { remove(tmp2); return 1; }
+                } else {
                 args[n++] = "-o"; args[n++] = tmp;
                 for (k = 0; k < nopt; k++) args[n++] = opts[k];
                 args[n++] = a;
@@ -94,6 +98,7 @@ int main(int argc, char **argv)
                 n = 0; args[n++] = "-o"; args[n++] = tmp2; args[n++] = tmp;
                 if (pass("cc1", "/cc_cc1.arg", args, n)) { remove(tmp); return 1; }
                 remove(tmp);
+                }
                 n = 0; args[n++] = "-o"; args[n++] = tmp4; args[n++] = tmp2;
                 if (pass("inl", "/cc_inl.arg", args, n)) { remove(tmp2); return 1; }
                 remove(tmp2);

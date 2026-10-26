@@ -9,6 +9,7 @@
  *
  *     cpp  file.c  ->  file.i      the preprocessor (dev/cpp9.c)
  *     cc1  file.i  ->  file.ir     the front end (dev/cc1.c): declarations, types, expressions as trees; control flow as labels and jumps
+ *     pas1 file.pas -> file.ir    the front end of Pascal (dev/pas1.c) instead of cpp + cc1
  *     inl  file.ir ->  file.iro    the inliner (dev/inl9.c): small functions of the file are put into their callers (IR in, IR out)
  *     cg   file.iro ->  file.s     the back end (dev/cg9.c): the trees become YSD9000 assembly (for as)
  *     cc            the driver (dev/cc.c): runs the passes, as, and the linker

@@ -20,11 +20,12 @@
  *   1.7  2026-10-26  the code of the C compiler: register variables (r8..r14, r6/r7 in leaf functions), loop inversion, compare/branch and call results
  *                    in r0, address folding; extended asm (asm with operands), __attribute__((interrupt)).
  *   1.8  2026-10-26  the C compiler inlines small functions: inl (dev/inl9.c), a pass between cc1 and cg; dev/irtree.h (the trees) is shared by inl and cg.
+ *   1.9  2026-10-26  Pascal on MK09: cc compiles .pas files (pas1, dev/pas1.c, makes the IR of cdef.h; then inl, cg, as, ld); the run time is lib/mk_pasrt.c and mk_pasnew.c in libmk.a.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.8"
+#define MK09_VERSION    "1.9"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

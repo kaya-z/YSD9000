@@ -66,7 +66,7 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [YSD8005(HDMI テキストディスプレイ)](docs/YSD8005.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [MK09 の Pascal 使い方](docs/PASCAL.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [YSD8005(HDMI テキストディスプレイ)](docs/YSD8005.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
 
@@ -124,5 +124,6 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.6 | 2026-10-26 | MK09 の版を 1.6 に: MK09 の上で C のプログラムをコンパイルできる(`cc` = `cpp` + `cc1` + `cg` + `as` + `ld`。docs/MK09.md 0.19.0) |
 | 0.5.7 | 2026-10-26 | MK09 の版を 1.7 に: C コンパイラのコード生成を改善(レジスタ変数など。docs/MK09.md 0.20.0) |
 | 0.5.8 | 2026-10-26 | MK09 の版を 1.8 に: C コンパイラの小さい関数のインライン化(`inl`。docs/MK09.md 0.21.0) |
+| 0.5.9 | 2026-10-26 | MK09 の版を 1.9 に: MK09 の上で Pascal のプログラムをコンパイルできる(`cc` が `.pas` を受け取る。docs/MK09.md 0.22.0) |
 | 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
 | 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |

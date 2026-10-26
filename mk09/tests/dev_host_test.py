@@ -34,7 +34,7 @@ for t in ('ysd-as', 'ysd-ld', 'ysd-ar', 'ysd-cc'):
         sys.exit(0)
 work = tempfile.mkdtemp(prefix='devhost_')
 tools = {}
-for name, src in (('as', 'as9.c'), ('ld', 'ld9.c'), ('ar', 'ar9.c'), ('cpp', 'cpp9.c'), ('cc1', 'cc1.c'), ('inl', 'inl9.c'), ('cg', 'cg9.c')):
+for name, src in (('as', 'as9.c'), ('ld', 'ld9.c'), ('ar', 'ar9.c'), ('cpp', 'cpp9.c'), ('cc1', 'cc1.c'), ('inl', 'inl9.c'), ('pas1', 'pas1.c'), ('cg', 'cg9.c')):
     exe = os.path.join(work, name + '9')
     r = subprocess.run(['gcc', '-O1', '-std=gnu99', '-w', '-I' + os.path.join(TOP, 'src', 'common'), '-I' + os.path.join(MK, 'dev'), '-o', exe, os.path.join(MK, 'dev', src)],
                        capture_output=True, text=True)
@@ -175,6 +175,41 @@ if all(os.path.exists(f) for f in bare):
         if e or run(os.path.join(BIN, 'ysd-as'), '-o', os.path.join(work, 'app.o'), os.path.join(work, 'app_' + f[:-2] + '.s')).returncode:
             bad.append(f + ': ' + (e or 'as failed'))
     check(not bad, 'cc: the %d programs of mk09/apps (but faults.c, which has inline assembly) compile and assemble' % n, '\n'.join(bad))
+    # ---- Pascal (pas1, inl, cg): the programs of tests/pas run on the simulator and write what the .out file says (the input comes from the .in file)
+    bad = []
+    pdir = os.path.join(TOP, 'tests', 'pas')
+    objs = []
+    for f in ('mk_pasrt', 'mk_pasnew'):
+        o = os.path.join(work, f + '.o')
+        if run(os.path.join(BIN, 'ysd-cc'), '-c', '-O2', '-I' + os.path.join(TOP, 'lib', 'include'), os.path.join(MK, 'lib', f + '.c'), '-o', o).returncode:
+            bad.append(f + ': the run time does not compile')
+        objs.append(o)
+    stub = os.path.join(work, 'pstub.c')
+    open(stub, 'w').write('extern int mk_main(void); int main(void) { return mk_main(); }\n')
+    if run(os.path.join(BIN, 'ysd-cc'), '-c', '-O2', stub, '-o', stub + '.o').returncode:
+        bad.append('the stub does not compile')
+    pnames = sorted(f[:-4] for f in os.listdir(pdir) if f.endswith('.pas') and f.startswith('t_') and f != 't_err1.pas')
+    for n in pnames:
+        o = os.path.join(work, 'pas_' + n)
+        ok = True
+        for cmd in ([tools['pas1'], '-o', o + '.ir', os.path.join(pdir, n + '.pas')], [tools['inl'], '-o', o + '.iro', o + '.ir'], [tools['cg'], '-o', o + '.s', o + '.iro'],
+                    [os.path.join(BIN, 'ysd-as'), '-o', o + '.o', o + '.s'],
+                    [os.path.join(BIN, 'ysd-ld'), '-T', os.path.join(TOP, 'os', 'ld', 'bare.ld'), '-o', o, bare[0], o + '.o', stub + '.o'] + objs + [bare[1], bare[2]]):
+            r = run(*cmd)
+            if r.returncode:
+                bad.append('%s: %s %s' % (n, os.path.basename(cmd[0]), (r.stderr or r.stdout)[:100]))
+                ok = False
+                break
+        if not ok:
+            continue
+        inp = os.path.join(pdir, n + '.in')
+        r = run(os.path.join(BIN, 'ysd-sim'), '-q', '-c', '200000000', o + '.hex', input=open(inp).read() if os.path.exists(inp) else '')
+        want = open(os.path.join(pdir, n + '.out')).read()
+        if r.stdout.replace('\r', '') != want:
+            bad.append('%s: %r' % (n, r.stdout[:80]))
+    check(not bad, 'pas: %d programs of tests/pas (types, statements, procedures, nested procedures, records, arrays, pointers, longint, read / write) compiled by pas1 + inl + cg run and write the expected text' % len(pnames), '\n'.join(bad))
+    r = run(tools['pas1'], '-o', os.path.join(work, 'e.ir'), os.path.join(pdir, 't_err1.pas'))
+    check(r.returncode != 0 and 'j is not declared' in r.stderr and 'foo is not declared' in r.stderr, 'pas1 reports the errors of a wrong program (undeclared names, a char for an integer)', r.stderr)
 else:
     print('SKIP: the C compiler tests need build/lib (make in the top directory)')
 
