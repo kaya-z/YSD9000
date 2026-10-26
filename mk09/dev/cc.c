@@ -9,7 +9,7 @@
  *
  *   cc [-c] [-S] [-v] [-o out] [-Dname[=value]] [-Idir] [-s stack] file.c|file.s|file.o|file.a ...
  *
- * file.c goes through cpp (file.i), cc1 (file.ir), cg (file.s) and as (file.o); the intermediate files are removed.  Without -c the objects are
+ * file.c goes through cpp (file.i), cc1 (file.ir), inl (file.iro), cg (file.s) and as (file.o); the intermediate files are removed.  Without -c the objects are
  * linked with /lib/crt0app.o, /lib/libmk.a and the run time (ld -f mx) into out (a.mx without -o).  -S stops at file.s, -c at file.o.
  * Each pass is a program of its own (in /bin) that gets its arguments in a file (@file). */
 #include "types.h"
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
     char *objs[40], *opts[20], *libs[10];
     int nobj = 0, nopt = 0, nlib = 0, i, stop = 0, stack = 800;
     const char *out = NULL;
-    char tmp[100], tmp2[100], tmp3[100];
+    char tmp[100], tmp2[100], tmp3[100], tmp4[100];
     a9_args(&argc, &argv);
     opts[nopt++] = "-Dmain=mk_main";                     /* (libmk starts a program with mk_main) */
     for (i = 1; i < argc; i++) {
@@ -86,7 +86,7 @@ int main(int argc, char **argv)
             if (nobj >= 40) { puts("cc: too many files"); return 1; }
             with_ext(o, strlen(a) + 4, a, ".o");
             if (!strcmp(x, ".c")) {
-                with_ext(tmp, sizeof tmp, a, ".i"); with_ext(tmp2, sizeof tmp2, a, ".ir"); with_ext(tmp3, sizeof tmp3, a, ".s");
+                with_ext(tmp, sizeof tmp, a, ".i"); with_ext(tmp2, sizeof tmp2, a, ".ir"); with_ext(tmp3, sizeof tmp3, a, ".s"); with_ext(tmp4, sizeof tmp4, a, ".iro");
                 args[n++] = "-o"; args[n++] = tmp;
                 for (k = 0; k < nopt; k++) args[n++] = opts[k];
                 args[n++] = a;
@@ -94,9 +94,12 @@ int main(int argc, char **argv)
                 n = 0; args[n++] = "-o"; args[n++] = tmp2; args[n++] = tmp;
                 if (pass("cc1", "/cc_cc1.arg", args, n)) { remove(tmp); return 1; }
                 remove(tmp);
-                n = 0; args[n++] = "-o"; args[n++] = tmp3; args[n++] = tmp2;
-                if (pass("cg", "/cc_cg.arg", args, n)) { remove(tmp2); return 1; }
+                n = 0; args[n++] = "-o"; args[n++] = tmp4; args[n++] = tmp2;
+                if (pass("inl", "/cc_inl.arg", args, n)) { remove(tmp2); return 1; }
                 remove(tmp2);
+                n = 0; args[n++] = "-o"; args[n++] = tmp3; args[n++] = tmp4;
+                if (pass("cg", "/cc_cg.arg", args, n)) { remove(tmp4); return 1; }
+                remove(tmp4);
                 if (stop == 2) continue;
                 n = 0; args[n++] = "-o"; args[n++] = o; args[n++] = tmp3;
                 if (pass("as", "/cc_as.arg", args, n)) return 1;

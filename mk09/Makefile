@@ -99,7 +99,7 @@ OBJS_sfptest := $(B)/sfpa.o
 # ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
 # tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);
 # a program gets the memory for malloc from its own copy of hosted_io.c (the size of the static area: DEVHEAP_<tool>), the stack is STACK_<tool>.  ----
-DEVAPPS   := as ld ar cpp cc1 cg cc
+DEVAPPS   := as ld ar cpp cc1 inl cg cc
 DEVSRC_cc1 := dev/cc1.c
 DEVSRC_cc  := dev/cc.c
 DEVINC_cc  := -Iinclude
@@ -113,6 +113,7 @@ DEVHEAP_cpp := 12000
 DEVOPT_cc1 := -O1
 DEVHEAP_cc1 := 8600
 DEVHEAP_cg := 4400
+DEVHEAP_inl := 5000
 DEVHEAP_cc := 1000
 STACK_as  := 2200
 STACK_ld  := 1800
@@ -120,6 +121,7 @@ STACK_ar  := 600
 STACK_cpp := 1800
 STACK_cc1 := 2000
 STACK_cg  := 2200
+STACK_inl := 1800
 STACK_cc  := 800
 $(B)/hosted_io.o: dev/hosted_io.c dev/include/stdio.h $(HDRS)
 	$(YCC) -c $(OPT) -DHEAPSZ=4000 -Iinclude -Idev/include -I$(TOP)/lib/include $< -o $@
@@ -130,7 +132,7 @@ $(B)/libhosted.a: $(B)/hosted_io.o $(B)/hosted_fmt.o $(B)/hosted_misc.o
 define DEVTOOL
 $(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
 	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
-$(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
+$(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h dev/irtree.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
 	$(YCC) -c $(or $(DEVOPT_$(1)),$(OPT)) -Dmain=mk_main $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)

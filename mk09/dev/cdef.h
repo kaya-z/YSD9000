@@ -9,7 +9,8 @@
  *
  *     cpp  file.c  ->  file.i      the preprocessor (dev/cpp9.c)
  *     cc1  file.i  ->  file.ir     the front end (dev/cc1.c): declarations, types, expressions as trees; control flow as labels and jumps
- *     cg   file.ir ->  file.s      the back end (dev/cg9.c): the trees become YSD9000 assembly (for as)
+ *     inl  file.ir ->  file.iro    the inliner (dev/inl9.c): small functions of the file are put into their callers (IR in, IR out)
+ *     cg   file.iro ->  file.s     the back end (dev/cg9.c): the trees become YSD9000 assembly (for as)
  *     cc            the driver (dev/cc.c): runs the passes, as, and the linker
  *
  * The intermediate language (.ir) is text.  A line is a statement; an expression is a tree in prefix notation, the tokens are separated by blanks.

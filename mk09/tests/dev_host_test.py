@@ -34,7 +34,7 @@ for t in ('ysd-as', 'ysd-ld', 'ysd-ar', 'ysd-cc'):
         sys.exit(0)
 work = tempfile.mkdtemp(prefix='devhost_')
 tools = {}
-for name, src in (('as', 'as9.c'), ('ld', 'ld9.c'), ('ar', 'ar9.c'), ('cpp', 'cpp9.c'), ('cc1', 'cc1.c'), ('cg', 'cg9.c')):
+for name, src in (('as', 'as9.c'), ('ld', 'ld9.c'), ('ar', 'ar9.c'), ('cpp', 'cpp9.c'), ('cc1', 'cc1.c'), ('inl', 'inl9.c'), ('cg', 'cg9.c')):
     exe = os.path.join(work, name + '9')
     r = subprocess.run(['gcc', '-O1', '-std=gnu99', '-w', '-I' + os.path.join(TOP, 'src', 'common'), '-I' + os.path.join(MK, 'dev'), '-o', exe, os.path.join(MK, 'dev', src)],
                        capture_output=True, text=True)
@@ -138,11 +138,11 @@ r = run(tools['ar'], 'rc', os.path.join(work, 'c.a'), os.path.join(TOP, 'README.
 check(r.returncode != 0 and not os.path.exists(os.path.join(work, 'c.a')), 'ar refuses a file that is not an object and leaves no archive', r.stderr)
 
 
-# ---- the C compiler (cpp, cc1, cg): the programs of tests/c, compiled for the bare machine, run on the simulator and print PASS
+# ---- the C compiler (cpp, cc1, inl, cg): the programs of tests/c, compiled for the bare machine, run on the simulator and print PASS
 def cc9(src, out, cflags=()):
     """C file -> assembly with the three passes; returns the error text or None"""
     i, ir = out + '.i', out + '.ir'
-    for cmd in ([tools['cpp'], '-o', i] + list(cflags) + [src], [tools['cc1'], '-o', ir, i], [tools['cg'], '-o', out + '.s', ir]):
+    for cmd in ([tools['cpp'], '-o', i] + list(cflags) + [src], [tools['cc1'], '-o', ir, i], [tools['inl'], '-o', ir + 'o', ir], [tools['cg'], '-o', out + '.s', ir + 'o']):
         r = run(*cmd)
         if r.returncode:
             return (r.stderr or 'failed')[:300]
@@ -151,7 +151,7 @@ def cc9(src, out, cflags=()):
 bare = [os.path.join(TOP, 'build', 'lib', f) for f in ('crt0_bare.o', 'libbare.a', 'libc.a')]
 if all(os.path.exists(f) for f in bare):
     bad = []
-    names = ('t_ctrl', 't_arith', 't_long', 't_ptr', 't_str', 't_struct', 't_static', 't_vararg', 't_opt2', 't_misc', 't_regs', 't_strasm')
+    names = ('t_ctrl', 't_arith', 't_long', 't_ptr', 't_str', 't_struct', 't_static', 't_vararg', 't_opt2', 't_misc', 't_regs', 't_strasm', 't_inline')
     for n in names:
         o = os.path.join(work, 'cc_' + n)
         e = cc9(os.path.join(TOP, 'tests', 'c', n + '.c'), o, ['-I' + os.path.join(TOP, 'lib', 'include'), '-I' + os.path.join(TOP, 'tests', 'c')])
@@ -164,7 +164,7 @@ if all(os.path.exists(f) for f in bare):
         r = run(os.path.join(BIN, 'ysd-sim'), '-q', '-c', '200000000', o + '.hex')
         if r.stdout.strip() != 'PASS':
             bad.append('%s: %s' % (n, (r.stdout or r.stderr).strip()[:80]))
-    check(not bad, 'cc: %d programs of tests/c (control flow, arithmetic, long, pointers, strings, structs, static data, varargs ...) compiled by cpp + cc1 + cg run and print PASS' % len(names), '\n'.join(bad))
+    check(not bad, 'cc: %d programs of tests/c (control flow, arithmetic, long, pointers, strings, structs, static data, varargs ...) compiled by cpp + cc1 + inl + cg run and print PASS' % len(names), '\n'.join(bad))
     bad = []
     n = 0
     for f in sorted(os.listdir(os.path.join(MK, 'apps'))):

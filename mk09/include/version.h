@@ -19,11 +19,12 @@
  *   1.6  2026-10-26  the C compiler on MK09: cc (driver), cpp, cc1, cg (dev/cpp9.c, cc1.c, cg9.c); /INC.
  *   1.7  2026-10-26  the code of the C compiler: register variables (r8..r14, r6/r7 in leaf functions), loop inversion, compare/branch and call results
  *                    in r0, address folding; extended asm (asm with operands), __attribute__((interrupt)).
+ *   1.8  2026-10-26  the C compiler inlines small functions: inl (dev/inl9.c), a pass between cc1 and cg; dev/irtree.h (the trees) is shared by inl and cg.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.7"
+#define MK09_VERSION    "1.8"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

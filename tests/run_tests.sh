@@ -552,7 +552,7 @@ else
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
 if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 >>build/fpga.make.log 2>&1; then
-    for t in isa_test:674 t_arith t_asm t_ctrl t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
+    for t in isa_test:674 t_arith t_asm t_ctrl t_inline t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         r=$(sh fpga/sim/cmp_trace.sh build/$t.hex $n 2>&1)
         echo "$r" | grep -q "traces identical" && ok "fpga: RTL = simulator, instruction trace of $t ($(echo "$r" | sed 's/.*(\([0-9]*\) instr.*/\1/') instructions)" || bad "fpga: trace $t" "$r"
