@@ -27,11 +27,13 @@
  *                    (FBUFSZ, NFILES per tool), DISK moves the bytes of a sector eight at a time.
  *   1.14 2026-10-27  the speed-ups of MK09 1.4 / 1.5 of the MC6809 kernel (new-sbc09) in this kernel: one-pass pick(), the send hint of ipc_recv, a message is copied through one window mapping and five words
  *                    (arch_msg_*); arch_space_switch loads only the map entries that differ.  Message round trip 3900 -> 3240 us.  The kernel has 4 pages (K_PAGES; the boot image is 112 sectors).
+ *   1.15 2026-10-27  BASIC 1.2 (and the register allocation of ysd-cc spills by cost): FOR / NEXT with a step of 1 or -1 on whole numbers add to the bits of the variable and compare the words (no call of f_add / f_cmp), NEXT returns to the statement after the colon,
+ *                    an IF finds its ELSE once, GOTO / GOSUB / THEN n remember the line, "variable <op> variable or number" is one operation.  The loops of disk/bas/bfor.bas take 35% less, bif.bas 26% less.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.14"
+#define MK09_VERSION    "1.15"
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

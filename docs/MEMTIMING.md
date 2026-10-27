@@ -67,14 +67,14 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 
 (40 項目すべてで、RTL との差は 2 クロック以内。テスト `tests/run_tests.sh` の「memory-cycle timing」)
 
-**Dhrystone(100 回)**: 先読みなしの RTL(`soc_ps0`)463,913 クロック(862 Dhrystones/s)、`-mem tn9k.tim` で 463,913 クロック(**完全に一致**)、ISA モデル 252,316 クロック(1,585 Dhrystones/s)。(`TSTZ` を入れる前は 487,213 / 267,416 クロック。`TSTZ` は比較命令と同じに数える: `e.cmp`)(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
+**Dhrystone(100 回)**: 先読みなしの RTL(`soc_ps0`)460,625 クロック(868 Dhrystones/s)、`-mem tn9k.tim` で 460,625 クロック(**完全に一致**)、ISA モデル 250,523 クロック(1,597 Dhrystones/s)。(`ysd-cc` のレジスタ割り当てを変える前は 463,913 / 252,316 クロック、`TSTZ` を入れる前は 487,213 / 267,416 クロック。`TSTZ` は比較命令と同じに数える: `e.cmp`)(CPU の状態を併合する前の RTL は 640,469 クロック = 625 Dhrystones/s、バスの握手を速くする前は 830,760 クロック = 483 Dhrystones/s)
 
 ### 先読みのある CPU(ボードの CPU。`soc_ps`)
 CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワードを先に読む(`docs/PIPELINE.md` の「実施: A」)。`tn9k.tim` では書き表せない(取り出しが隠れる量が命令ごとに違う)ので、値は RTL の測定を固定してある(`tests/mem/mtime_rtl_pf.expected` `dhry100_rtl_pf.expected`)。シミュレータの見積りは `fpga/timing/study/prefetch.tim`(`prefetch = 1`)。
 
 | | RTL(先読みあり) | 先読みなし | `study/prefetch.tim` の見積り |
 |---|--:|--:|--:|
-| Dhrystone(100 回) | 398,298 クロック(1,004 D/s) | 463,913 | 381,974(RTL より 4% 少ない) |
+| Dhrystone(100 回) | 394,010 クロック(1,015 D/s) | 460,625 | 378,284(RTL より 4% 少ない) |
 | `add r1,r2`(ROM から) | 4 | 6 | |
 | `mov r1,[abs]`(ROM のデータ) | 13 | 15 | |
 | `st r1,[abs]` | 12 | 12 | |
@@ -115,3 +115,4 @@ CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワ�
 | 0.6.0 | 2026-10-23 | `psram_if` の読み先(`SEQ`)。`soc_ps0` はそれも外す。`mtime_rtl_pf.expected` を更新 |
 | 0.7.0 | 2026-10-24 | `TSTZ`(ISA 0.3.0)で `strcpy` `strcmp` が軽くなった: Dhrystone(RTL)先読みなし 487,213 → 463,913、先読みあり 418,698 → 398,298 クロック。ISA モデル 267,416 → 252,316 |
 | 0.8.0 | 2026-10-27 | 「実機との比較」を追加(MK09 の `ipcbench`:`-mem` なし 3240、`-mem` あり 9410、実機 6660 μs。`tn9k.tim` は先読みなしの値なので実機より遅く出る) |
+| 0.9.0 | 2026-10-27 | `ysd-cc` のレジスタ割り当て(使用回数の少ない区間から追い出す)で Dhrystone のコードが変わったので、RTL の値を取り直した: 先読みなし 463,913 → 460,625、先読みあり 398,298 → 394,010 クロック(`-mem` と RTL の一致は変わらない)。ISA モデル 252,316 → 250,523 |

@@ -25,6 +25,7 @@ typedef struct {
     int slot;                   /* spill slot id or -1 */
     bool cross;                 /* live across a call/clobbering instruction */
     bool multidef;              /* defined by an instruction with several results */
+    int w;                      /* the cost of keeping it in memory: the uses and definitions, a loop makes them count 4 times as much for each level */
 } interval_t;
 
 static ir_func_t *F;
@@ -108,6 +109,11 @@ static void allocate_registers(ir_func_t *f, interval_t **out_iv, int *out_n)
             }
         }
     }
+    /* loop depth of the blocks: a jump back from block b to block s <= b makes the blocks s .. b one level deeper */
+    int *bdepth = xcalloc(nb + 1, sizeof(int));
+    for (int b = 0; b < nb; b++)
+        for (int s = 0; s < blk[b].nsucc; s++)
+            if (blk[b].succ[s] <= b) for (int x = blk[b].succ[s]; x <= b; x++) if (bdepth[x] < 3) bdepth[x]++;
     /* intervals */
     interval_t *iv = xcalloc(nv + 1, sizeof(interval_t));
     for (int v = 0; v < nv; v++) { iv[v].vreg = v; iv[v].start = 1 << 30; iv[v].end = -1; iv[v].reg = -1; iv[v].slot = -1; }
@@ -115,8 +121,9 @@ static void allocate_registers(ir_func_t *f, interval_t **out_iv, int *out_n)
     for (int k = 0; k < ni; k++) {
         int u[64], d[8];
         int nu = ir_uses(ins[k], u, 64), nd = ir_defs(ins[k], d, 8);
-        for (int j = 0; j < nu; j++) TOUCH(u[j], k);
-        for (int j = 0; j < nd; j++) { TOUCH(d[j], k); if (ins[k]->op == IR_CALL || ins[k]->op == IR_ASM) iv[d[j]].multidef = true; }
+        int wk = 1 << (2 * bdepth[blk_of[k]]);
+        for (int j = 0; j < nu; j++) { TOUCH(u[j], k); iv[u[j]].w += wk; }
+        for (int j = 0; j < nd; j++) { iv[d[j]].w += wk; TOUCH(d[j], k); if (ins[k]->op == IR_CALL || ins[k]->op == IR_ASM) iv[d[j]].multidef = true; }
         if (ins[k]->op == IR_MEMCPY || ins[k]->op == IR_MEMZERO || ins[k]->op == IR_ASM) for (int j = 0; j < nu; j++) TOUCH(u[j], k + 1);
     }
     for (int b = 0; b < nb; b++)
@@ -159,13 +166,13 @@ static void allocate_registers(ir_func_t *f, interval_t **out_iv, int *out_n)
             pick = pr;
         }
         if (pick < 0) {
-            /* spill the active interval (compatible register) with the furthest end, or cur */
+            /* spill the interval (cur, or an active one whose register fits) that is cheapest to keep in memory; the one that ends last if the costs are equal */
             int best = -1;
             for (int a = 0; a < nact; a++) {
                 if (cur->cross && active[a]->reg < FIRST_CALLEE) continue;
-                if (best < 0 || active[a]->end > active[best]->end) best = a;
+                if (best < 0 || active[a]->w < active[best]->w || (active[a]->w == active[best]->w && active[a]->end > active[best]->end)) best = a;
             }
-            if (best >= 0 && active[best]->end > cur->end) {
+            if (best >= 0 && (active[best]->w < cur->w || (active[best]->w == cur->w && active[best]->end > cur->end))) {
                 interval_t *v = active[best];
                 pick = v->reg;
                 v->reg = -1;

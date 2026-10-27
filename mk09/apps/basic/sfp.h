@@ -176,19 +176,12 @@ static f32 f_div(f32 a, f32 b)
 static f32 f_sub(f32 a, f32 b) { return f_add(a, f_neg(b)); }
 
 /* -1, 0, 1 */
+/* comparison: the bit patterns of the floats are in the order of the numbers if the negative ones are turned around (a zero, also a denormal, is 0) */
+#define F_KEY(a)  ((a) & 0x7F800000UL ? ((a) & F_SIGN ? -(s32)((a) & 0x7FFFFFFFUL) : (s32)(a)) : 0L)
 static int f_cmp(f32 a, f32 b)
 {
-    u8 sa, sb;
-    if (!F_EXP(a)) a = 0;
-    if (!F_EXP(b)) b = 0;
-    if (a == b) return 0;
-    sa = (u8)(a >> 31);
-    sb = (u8)(b >> 31);
-    if (!a) return sb ? 1 : -1;
-    if (!b) return sa ? -1 : 1;
-    if (sa != sb) return sa ? -1 : 1;
-    if (sa) return a > b ? -1 : 1;
-    return a > b ? 1 : -1;
+    s32 x = F_KEY(a), y = F_KEY(b);
+    return x < y ? -1 : x > y;
 }
 
 #ifndef SFP_ASM_AM
