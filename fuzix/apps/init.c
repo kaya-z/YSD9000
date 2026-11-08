@@ -1,11 +1,12 @@
 /* ============================================================
  * YSD9000_poc  fuzix/apps/init.c
- * Version : 0.1.0
- * Date    : 2026-10-09
+ * Version : 0.2.0
+ * Date    : 2026-11-08
  * History :
+ *   0.2.0  2026-11-08  The terminal runs getty (login: / password) instead of the shell; the shell is the fallback.
  *   0.1.0  2026-10-09  Initial release (FUZIX port).
  * ============================================================ */
-/* A small /init: open the console, run /etc/rc-less boot, then keep a shell on /dev/tty1. */
+/* A small /init: open the console, run /etc/rc-less boot, then keep a login on /dev/tty1 (getty -> login -> the shell of the user). */
 #include <unistd.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -86,13 +87,15 @@ int main(int argc, char **argv)
 			open("/dev/tty1", O_RDWR);
 			dup(0);
 			dup(0);
+			execl("/bin/getty", "getty", "/dev/tty1", (char *)0);		/* the login prompt: getty, then login, then the shell of the user */
+			say("init: cannot run /bin/getty, starting /bin/sh\n");
 			execl("/bin/sh", "sh", (char *)0);
 			say("init: cannot run /bin/sh\n");
 			_exit(1);
 		}
 		while (wait(&status) != pid)
 			;
-		say("init: shell exited, restarting\n");
+		say("init: the session ended, restarting\n");
 	}
 	return 0;
 }

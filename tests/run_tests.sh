@@ -479,55 +479,59 @@ echo "== FUZIX on the YSD9000_poc (needs the FUZIX sources: make fuzix-src)"
 if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&1; then
     B=build/fuzix
     fz() { bin/ysd-sim -q -S $B/fuzix.img -i "$1" -R 40000000 -c ${2:-600000000} build/os/kernel.hex 2>&1; }
-    printf 'echo hello world\ncat /etc/motd\necho test > /tmp/x\ncat /tmp/x\nls /\necho piped | cat\nls /bin | wc\nps\nhalt\n' > $B/t1.txt
+    printf 'root\necho hello world\ncat /etc/motd\necho test > /tmp/x\ncat /tmp/x\nls /\necho piped | cat\nls /bin | wc\nps\nhalt\n' > $B/t1.txt
     out=$(fz $B/t1.txt)
     echo "$out" | grep -q "^FUZIX version" && echo "$out" | grep -q "Mounting root fs (root_dev=0, ro): OK" && ok "fuzix: kernel boots from the SD card and mounts the RAM-disk root" || bad "fuzix: boot" "$out"
     echo "$out" | grep -q "/ is read-write" && ok "fuzix: init remounts the root read-write" || bad "fuzix: remount" "$out"
-    echo "$out" | grep -q "^hello world" && echo "$out" | grep -q "Welcome to FUZIX" && echo "$out" | grep -q "# test" && ok "fuzix: V7 shell: echo, cat, redirection into the RAM disk" || bad "fuzix: shell" "$out"
+    echo "$out" | grep -q "^# hello world" && echo "$out" | grep -q "Welcome to FUZIX" && echo "$out" | grep -q "# test" && ok "fuzix: V7 shell: echo, cat, redirection into the RAM disk" || bad "fuzix: shell" "$out"
     echo "$out" | grep -q "^ *1 *tty1 00:00:0[0-9] /init" && echo "$out" | grep -q "^ *[0-9]* *tty1 00:00:0[0-9] ps" && ok "fuzix: ps shows the process names and sane times (the library proc.h matches the kernel p_tab)" || bad "fuzix: ps" "$out"
     out55=$(bin/ysd-sim -q -I 55 -S $B/fuzix.img -i $B/t1.txt -R 40000000 -c 600000000 build/os/kernel.hex 2>&1)
-    echo "$out55" | grep -q "^hello world" && ! echo "$out55" | grep -q "KERNEL FAULT" && ok "fuzix: boots and runs with the RAM filled with 55 (the board's RAM holds garbage at power-up; udata must be cleared)" || bad "fuzix: RAM fill" "$out55"
+    echo "$out55" | grep -q "^# hello world" && ! echo "$out55" | grep -q "KERNEL FAULT" && ok "fuzix: boots and runs with the RAM filled with 55 (the board's RAM holds garbage at power-up; udata must be cleared)" || bad "fuzix: RAM fill" "$out55"
     echo "$out" | grep -q "^# piped" && ok "fuzix: pipe between two processes" || bad "fuzix: pipe" "$out"
-    printf 'forktest\nhalt\n' > $B/t2.txt
+    printf 'root\nforktest\nhalt\n' > $B/t2.txt
     out=$(fz $B/t2.txt)
     echo "$out" | grep -q "child 1 exited with 10" && echo "$out" | grep -q "child 1 exited with 12" && echo "$out" | grep -q "pipe: through the pipe" && echo "$out" | grep -q "forktest done" && ok "fuzix: fork, wait, exit codes, pipe, malloc" || bad "fuzix: forktest" "$out"
-    printf 'sigtest\nhalt\n' > $B/t3.txt
+    printf 'root\nsigtest\nhalt\n' > $B/t3.txt
     out=$(fz $B/t3.txt 800000000)
     echo "$out" | grep -q "handler ran, signal 10" && echo "$out" | grep -q "alarm: 14" && echo "$out" | grep -q "child killed, status 9" && ok "fuzix: signal handler, alarm, SIGKILL of a spinning child (pre-emption)" || bad "fuzix: sigtest (handlers)" "$out"
     echo "$out" | grep -q "child faulted, status b" && echo "$out" | grep -q "child divided by zero, status 8" && echo "$out" | grep -q "sigtest done" && ok "fuzix: page fault -> SIGSEGV, divide by zero -> SIGFPE" || bad "fuzix: sigtest (faults)" "$out"
-    printf 'sleep 100\n\003echo after-ctrl-c\nhalt\n' > $B/t4.txt
+    printf 'root\nsleep 100\n\003echo after-ctrl-c\nhalt\n' > $B/t4.txt
     out=$(fz $B/t4.txt)
     echo "$out" | grep -q "after-ctrl-c" && ok "fuzix: Ctrl-C interrupts a running command" || bad "fuzix: ctrl-c" "$out"
+    # login: getty asks for the name, login checks /etc/passwd (a wrong name is refused, a user with an empty password logs in as himself, ^D ends the session and init starts getty again)
+    printf 'root\recho bob::100:100:bob:/tmp:/bin/sh >> /etc/passwd\r\004nosuchuser\rpw\rbob\rpwd\rps\r\004root\rhalt\r' > $B/t13.txt
+    out=$(bin/ysd-sim -q -S $B/fuzix.img -i $B/t13.txt -R 40000000 -c 900000000 build/os/kernel.hex 2>&1 | tr -d "\r")
+    [ "$(echo "$out" | grep -c "^YSD9000_poc FUZIX")" -ge 3 ] && echo "$out" | grep -q "Login incorrect" && echo "$out" | grep -q "init: the session ended, restarting" && echo "$out" | grep -q "^\$ /tmp" && echo "$out" | grep -q "^\$ *PID *TTY" && ok "fuzix: getty / login: the issue and the prompt, a wrong name is refused, a user logs in (his home, his prompt), ^D ends the session and getty starts again" || bad "fuzix: login" "$(echo "$out" | tail -30)"
     # the SD card as /dev/hd1 (mounted on /mnt by init): read only on the YSD8003, read/write on the YSD8003A (docs/FUZIX.md)
-    printf 'cat /mnt/doc/README\recho x > /mnt/f.txt\rhalt\r' > $B/t5.txt
+    printf 'root\rcat /mnt/doc/README\recho x > /mnt/f.txt\rhalt\r' > $B/t5.txt
     out=$(fz $B/t5.txt)
     echo "$out" | grep -q "hd1: SD card, 2M from sector 2048, read only" && echo "$out" | grep -q "init: /mnt is the SD card (read only)" && echo "$out" | grep -q "file system of the SD card" && echo "$out" | grep -q "cannot create" && ok "fuzix: /dev/hd1 on the YSD8003: the SD file system mounts read only, files can be read, not created" || bad "fuzix: sd read only" "$out"
-    printf 'echo AAAA > /f1\recho BBBB > /f2\rmkdir /d\rcp /etc/motd /d/m\rcat /f1 /f2\rcat /d/m\rhalt\r' > $B/t6.txt
+    printf 'root\recho AAAA > /f1\recho BBBB > /f2\rmkdir /d\rcp /etc/motd /d/m\rcat /f1 /f2\rcat /d/m\rhalt\r' > $B/t6.txt
     out=$(fz $B/t6.txt)
     echo "$out" | grep -q "# AAAA" && echo "$out" | grep -q "^BBBB" && echo "$out" | grep -q "# Welcome to FUZIX" && ! echo "$out" | grep -q "cannot\|bad disk inode\|corrupt" && ok "fuzix: several files, a directory and a copy on the RAM disk (kernel bss stays below C000)" || bad "fuzix: file creation" "$out"
     cp $B/fuzix.img $B/w.img
-    printf 'echo hello > /mnt/f.txt\rmkdir /mnt/d\rcp /mnt/doc/README /mnt/d/r2\rcat /mnt/f.txt\rsync\rhalt\r' > $B/t7.txt
+    printf 'root\recho hello > /mnt/f.txt\rmkdir /mnt/d\rcp /mnt/doc/README /mnt/d/r2\rcat /mnt/f.txt\rsync\rhalt\r' > $B/t7.txt
     out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/w.img -i $B/t7.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "init: /mnt is the SD card (read-write)" && echo "$out" | grep -q "# hello" && ok "fuzix: /dev/hd1 on the YSD8003A: files and a directory are created on the card" || bad "fuzix: sd write" "$out"
-    printf 'cat /mnt/f.txt\rcat /mnt/d/r2\rhalt\r' > $B/t8.txt
+    printf 'root\rcat /mnt/f.txt\rcat /mnt/d/r2\rhalt\r' > $B/t8.txt
     out=$(bin/ysd-sim -q -sd 8003a -S $B/w.img -i $B/t8.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | tr -d "\r" | grep -q "hello$" && echo "$out" | grep -q "file system of the SD card" && ok "fuzix: the files written to the card are there after a restart (fsck cleans the file system first)" || bad "fuzix: sd read back" "$out"
     cp $B/fuzix.img $B/w2.img
-    printf 'echo bye > /mnt/s.txt\rshutdown\r' > $B/t10.txt
+    printf 'root\recho bye > /mnt/s.txt\rshutdown\r' > $B/t10.txt
     # reboot: the system resets itself (YSD8F00 RESET) and boots again; padding lines keep the input going until the second boot is at its prompt
-    { printf 'reboot\n'; yes '' | head -n 3000; printf 'ls /bin\nhalt\n'; } > $B/t12.txt
+    { printf 'root\nreboot\n'; yes '' | head -n 3000; printf 'root\nls /bin\nhalt\n'; } > $B/t12.txt
     out=$(bin/ysd-sim -q -P 40000 -S $B/fuzix.img -i $B/t12.txt -R 40000000 -c 500000000 build/os/kernel.hex 2>&1 | tr -d "\r")
     [ "$(echo "$out" | grep -c "^FUZIX version")" = "2" ] && echo "$out" | grep -q "Halted\." && ok "fuzix: reboot resets the system, it boots again and works (ls, halt)" || bad "fuzix: reboot" "$(echo "$out" | tail -8)"
     out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/w2.img -i $B/t10.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "Halted\." && ok "fuzix: shutdown (also halt) unmounts the card and stops the machine" || bad "fuzix: shutdown" "$out"
-    printf 'cat /mnt/s.txt\rhalt\r' > $B/t11.txt
+    printf 'root\rcat /mnt/s.txt\rhalt\r' > $B/t11.txt
     out=$(bin/ysd-sim -q -sd 8003a -S $B/w2.img -i $B/t11.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | tr -d "\r" | grep -q "bye$" && ! echo "$out" | grep -q "not cleanly unmounted" && ok "fuzix: after shutdown the card is clean (no fsck) and the file is there" || bad "fuzix: shutdown clean" "$out"
     out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/w.img -i $B/t5.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "init: /mnt is the SD card (read only)" && ok "fuzix: a write protected card is mounted read only" || bad "fuzix: sd write protected" "$out"
     # a card that is not a FUZIX file system (here: the superblock of the FUZIX area is zero) is left alone, even by the writing controller
     cp $B/fuzix.img $B/foreign.img; dd if=/dev/zero of=$B/foreign.img bs=512 seek=2049 count=1 conv=notrunc 2>/dev/null; cp $B/foreign.img $B/foreign0.img
-    printf 'ls /mnt\rhalt\r' > $B/t9.txt
+    printf 'root\rls /mnt\rhalt\r' > $B/t9.txt
     out=$(bin/ysd-sim -q -sd 8003a -sdw -S $B/foreign.img -i $B/t9.txt -R 40000000 -c 800000000 build/os/kernel.hex 2>&1)
     echo "$out" | grep -q "init: the SD card has no FUZIX file system (left alone)" && cmp -s $B/foreign.img $B/foreign0.img && ok "fuzix: a card without a FUZIX file system is not fsck-ed or changed by the writing controller" || bad "fuzix: foreign card" "$out"
 else

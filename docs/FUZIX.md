@@ -8,7 +8,7 @@ make fuzix-src       # 本家のソースを取得(1 回)
 make fuzix-image     # build/fuzix/fuzix.img (SD カードイメージ) を作る
 make run-fuzix       # シミュレータで起動(キーボード入力は標準入力)
 ```
-起動すると `init` がルート(RAM ディスク)を読み書き可能にして V7 `sh` を動かす(`#` プロンプト)。`halt`(または `shutdown`)でシミュレータが終了する。`reboot` はシステムをリセットして、もう一度起動する(YSD8F00 RESET)。`make test` には FUZIX の項目があり、ソースが未取得なら SKIP する。
+起動すると `init` がルート(RAM ディスク)を読み書き可能にして、SD を整えて `/mnt` にマウントし、端末に **`getty` → `login` → ユーザのシェル**を動かす(`login:` が出る。root は `/etc/passwd` でパスワードが空なので、`root` と打つだけで入れ、V7 `sh` の `#` プロンプトになる。ほかのユーザは `$`)。シェルを Ctrl-D で終えると、`init` が `getty` を起動し直す。`halt`(または `shutdown`)でシミュレータが終了する。`reboot` はシステムをリセットして、もう一度起動する(YSD8F00 RESET)。`make test` には FUZIX の項目があり、ソースが未取得なら SKIP する。
 
 ## 構成
 | 場所 | 内容 |
@@ -17,7 +17,7 @@ make run-fuzix       # シミュレータで起動(キーボード入力は標�
 | `fuzix/kernel/platform/` | `config.h`、`ysd.s`(ベクタ、起動、例外入口、コンテキスト切替、fork、exec)、`ysdtrap.c`(システムコール、例外、割込み、シグナル、ユーザメモリ)、`ysdmm.c`(メモリ管理)、`devtty.c`(UART)、`devrd.c`(RAM ディスク)、`devices.c`、`libc.c` |
 | `fuzix/lib/` | `crt0.s`、`setjmp.s`、`user.ld`、`include/`(stdarg 等)、`libsrcs.txt`(libc のソース一覧) |
 | `fuzix/tools/` | `syscall_ysd9000.c`(システムコールスタブの生成)、`mkfuzixbin.c`(`ysd-mkfuzixbin`: FUZIX 実行形式のヘッダ付け) |
-| `fuzix/apps/` | `init.c`、テスト用 `hello` `sigtest` `forktest` |
+| `fuzix/apps/` | `init.c`、`getty.c`、`login.c`、テスト用 `hello` `sigtest` `forktest` |
 | `fuzix/rootfs/etc/` | ルートに入れる `/etc` のファイル |
 | `fuzix/fuzix.mk` | ビルド規則(`Makefile` から include) |
 
@@ -78,6 +78,14 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 - 先行入力(貼り付け)は約 130 文字まで。それを超えると欠ける(下の「コンソール入力の上限と改善の余地」)。
 - 性能・サイクルはシミュレータの見積りモデル上の値(`ISA.md` §9.0)。
 
+## ログイン(`getty` と `login`)
+FUZIX 本家の `init`(`Applications/util/init.c`)は `getty` と `login` を中に持っているが、この移植の `init` は SD の `fsck` やマウントなど起動の仕事が別にあるので、**`getty` と `login` を別のプログラム(`fuzix/apps/getty.c`、`login.c`)にして**、`init` の最後で `getty` を動かす。
+- `init`: 子プロセスが新しいセッション(`setsid`)で `/dev/tty1` を標準入出力にして `/bin/getty /dev/tty1` を `exec` する。終わったら(`login` の失敗、シェルの終了)、`session ended, restarting` と言って起動し直す。`/bin/getty` が無いときは `/bin/sh` に落ちる。
+- `getty`: `/etc/issue`(あれば)とホスト名を出し、`login: ` を表示して名前を読み、`/bin/login 名前` を動かす。空行は無視、EOF(Ctrl-D)で終わる。
+- `login`: `getpwnam`、パスワードがあれば `getpass` + `crypt`(先頭 2 文字が salt)。間違いなら `Login incorrect` と言って 1 秒待ち、終わる(`init` が `getty` を起動し直す)。成功したら、端末の持ち主と gid / uid を設定し、`PATH` `HOME` `SHELL` `LOGNAME` を作り、`umask 022`、ホームへ `chdir`、`/etc/motd` を出し、シェルを `-sh`(ログインシェル)として動かす。utmp は使わない。
+- ユーザの追加は `/etc/passwd`(ルートのファイルシステム。`fuzix/rootfs/etc/passwd` から作るので、RAM ディスクの変更は再起動で消える)に行を足す。**パスワードは `crypt` の形で書く**(`passwd` コマンドは無い)。
+- 試験: `tests/run_tests.sh` の FUZIX の項目(入力の先頭に `root` を足した。`getty` / `login` の試験: 名前の拒否、ユーザのログイン、Ctrl-D での再起動)。
+
 ## 変更履歴
 | 版 | 日付 | 内容 |
 |---|---|---|
@@ -91,3 +99,4 @@ FUZIX の libc(`Library/libs`)を `ysd-cc` でそのままコンパイルする(
 | 0.3.3 | 2026-10-18 | 送信待ちの間(`tty_putc`、`kputchar`)と、プロセスのメモリのコピー(1 KB ずつに分けた `ysd_copy1k`)の間に、受信 FIFO を空にする(`ysd_rx_service`)。`-O2` でカーネルが速くなって、受信割り込み中のエコーが送信 FIFO に詰まり、入力を取りこぼしたため。`-O2` でビルド(既定) |
 | 0.3.4 | 2026-10-18 | `-O2` 版を実機で確認(起動、コマンド、貼り付け、`shutdown`)。コンソール入力の上限(約 130 文字)と改善の余地を記録 |
 | 0.4.0 | 2026-10-18 | `reboot` がシステムリセットで再起動する(YSD8F00 RESET)。`shutdown`/`halt`/`reboot` は 1 つのプログラム。試験は `halt` で終わる |
+| 0.5.0 | 2026-11-08 | **`getty` と `login`** を移植し、`init` が端末に `login:` を出すようにした(`fuzix/apps/getty.c` `login.c`、`/etc/issue`)。シェルを Ctrl-D で終えると `getty` が起動し直す。試験の入力に `root` を足し、`getty` / `login` の試験を追加 |
