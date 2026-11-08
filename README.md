@@ -6,7 +6,7 @@
 
 | ディレクトリ | 内容 |
 |---|---|
-| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / CACHE.md(キャッシュの検討) / PIPELINE.md(パイプライン化の検討) / PROGRESS.md |
+| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / CACHE.md(キャッシュの検討) / PIPELINE.md(パイプライン化の検討) / STRINSN.md(文字列処理命令の検討) / PROGRESS.md |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
@@ -131,5 +131,6 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.13 | 2026-10-27 | MK09 の版を 1.13 に: コンパイルがさらに速くなった(hip.pas 41 秒。docs/MK09.md 0.26.0) |
 | 0.5.14 | 2026-10-27 | MK09 の版を 1.14 に: 本家 MC6809 版の高速化(pick、送信者ヒント、メッセージコピー)を取り込んだ。メッセージの往復 3900 → 3240 μs(docs/MK09.md 0.27.0) |
 | 0.5.15 | 2026-10-27 | MK09 の版を 1.15、BASIC を 1.2 に: FOR / NEXT / IF の最適化(FOR / NEXT の 1 周が約 1600 → 約 1000 クロック。docs/MK09.md 0.28.0) |
-| 0.4.11 | 2026-10-23 | MK09 のライブラリの文字列関数を手書きアセンブラに。`shutdown` で `MK09: system halted` を表示。RAM の書込みの先渡し(`ysd_soc.v` 0.3.0) |
-| 0.4.12 | 2026-10-23 | MK09 1.1(sim09 から): `prog &` / `kill` / `mem`、PM の中のメモリ管理サーバ(`servers/mm.c`)。日本語ワープロ `jwp`(SKK 変換つき、`docs/JWP.md`)を MK09 に移した |
+| 0.5.16 | 2026-10-27 | MEMTIMING 0.8.0: MK09 の `ipcbench` を実機と `ysd-sim`(`-mem` あり・なし)で比較。ysd-cc のレジスタ割り当てを修正(スピルはコスト最小の区間から。インタプリタの pc / sp をレジスタに保つ)、`STACK_cg` 3600(実機で cg のスタックがあふれた) |
+| 0.5.17 | 2026-11-06 | 文字列処理命令の検討(`docs/STRINSN.md` 0.3.0、`fpga/study/strinsn`): LDZ と SCPY / SCMP / SLEN を RTL とシミュレータの複製で試作して測定した。現状のプロセッサには反映しない |
+| 0.5.18 | 2026-11-08 | FUZIX 0.5.0: `getty` と `login` を移植し、`init` が `/dev/tty1` で `getty` を動かして終了後に再起動する(実機で `login:` を確認。`docs/FUZIX.md`) |
