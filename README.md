@@ -134,3 +134,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.16 | 2026-10-27 | MEMTIMING 0.8.0: MK09 の `ipcbench` を実機と `ysd-sim`(`-mem` あり・なし)で比較。ysd-cc のレジスタ割り当てを修正(スピルはコスト最小の区間から。インタプリタの pc / sp をレジスタに保つ)、`STACK_cg` 3600(実機で cg のスタックがあふれた) |
 | 0.5.17 | 2026-11-06 | 文字列処理命令の検討(`docs/STRINSN.md` 0.3.0、`fpga/study/strinsn`): LDZ と SCPY / SCMP / SLEN を RTL とシミュレータの複製で試作して測定した。現状のプロセッサには反映しない |
 | 0.5.18 | 2026-11-08 | FUZIX 0.5.0: `getty` と `login` を移植し、`init` が `/dev/tty1` で `getty` を動かして終了後に再起動する(実機で `login:` を確認。`docs/FUZIX.md`) |
+| 0.5.19 | 2026-11-09 | FUZIX 0.5.1: `/etc/issue` を本家のバナーに、`getty` が名前の制御文字を除く(`docs/FUZIX.md`) |

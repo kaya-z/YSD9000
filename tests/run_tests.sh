@@ -501,7 +501,7 @@ if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&
     # login: getty asks for the name, login checks /etc/passwd (a wrong name is refused, a user with an empty password logs in as himself, ^D ends the session and init starts getty again)
     printf 'root\recho bob::100:100:bob:/tmp:/bin/sh >> /etc/passwd\r\004nosuchuser\rpw\rbob\rpwd\rps\r\004root\rhalt\r' > $B/t13.txt
     out=$(bin/ysd-sim -q -S $B/fuzix.img -i $B/t13.txt -R 40000000 -c 900000000 build/os/kernel.hex 2>&1 | tr -d "\r")
-    [ "$(echo "$out" | grep -c "^YSD9000_poc FUZIX")" -ge 3 ] && echo "$out" | grep -q "Login incorrect" && echo "$out" | grep -q "init: the session ended, restarting" && echo "$out" | grep -q "^\$ /tmp" && echo "$out" | grep -q "^\$ *PID *TTY" && ok "fuzix: getty / login: the issue and the prompt, a wrong name is refused, a user logs in (his home, his prompt), ^D ends the session and getty starts again" || bad "fuzix: login" "$(echo "$out" | tail -30)"
+    [ "$(echo "$out" | grep -c "Welcome to Fuzix$")" -ge 3 ] && echo "$out" | grep -q "Login incorrect" && echo "$out" | grep -q "init: the session ended, restarting" && echo "$out" | grep -q "^\$ /tmp" && echo "$out" | grep -q "^\$ *PID *TTY" && ok "fuzix: getty / login: the issue and the prompt, a wrong name is refused, a user logs in (his home, his prompt), ^D ends the session and getty starts again" || bad "fuzix: login" "$(echo "$out" | tail -30)"
     # the SD card as /dev/hd1 (mounted on /mnt by init): read only on the YSD8003, read/write on the YSD8003A (docs/FUZIX.md)
     printf 'root\rcat /mnt/doc/README\recho x > /mnt/f.txt\rhalt\r' > $B/t5.txt
     out=$(fz $B/t5.txt)

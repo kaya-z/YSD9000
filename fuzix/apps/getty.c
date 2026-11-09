@@ -1,9 +1,10 @@
 /* ============================================================
  * YSD9000_poc  fuzix/apps/getty.c
- * Version : 0.1.0
- * Date    : 2026-11-08
+ * Version : 0.2.0
+ * Date    : 2026-11-09
  * History :
  *   0.1.0  2026-11-08  Initial release.
+ *   0.2.0  2026-11-09  The name keeps printable characters only (BS / DEL erase); /etc/issue is the FUZIX banner.
  * ============================================================ */
 /* getty: the login prompt of the YSD9000 FUZIX.  init makes the terminal the standard input / output / error of getty (a new session) and runs
  *     /bin/getty /dev/tty1
@@ -52,8 +53,23 @@ int main(int argc, char **argv)
 			return 0;			/* the end of the file */
 		if (n < 0)
 			continue;			/* (a signal) */
-		while (n > 0 && (name[n - 1] == '\n' || name[n - 1] == '\r'))
-			n--;
+		/* keep the printable characters only (line noise and stray control characters on the serial line made "root" fail); BS / DEL erase */
+		{
+			int i, m = 0;
+
+			for (i = 0; i < n; i++) {
+				unsigned char c = (unsigned char)name[i];
+
+				if (c == 8 || c == 127) {
+					if (m)
+						m--;
+				} else if (c > ' ' && c < 127)
+					name[m++] = c;
+				else if (c == ' ' && m)
+					break;
+			}
+			n = m;
+		}
 		name[n] = 0;
 		if (n == 0)
 			continue;

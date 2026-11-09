@@ -100,3 +100,4 @@ FUZIX 本家の `init`(`Applications/util/init.c`)は `getty` と `login` を中
 | 0.3.4 | 2026-10-18 | `-O2` 版を実機で確認(起動、コマンド、貼り付け、`shutdown`)。コンソール入力の上限(約 130 文字)と改善の余地を記録 |
 | 0.4.0 | 2026-10-18 | `reboot` がシステムリセットで再起動する(YSD8F00 RESET)。`shutdown`/`halt`/`reboot` は 1 つのプログラム。試験は `halt` で終わる |
 | 0.5.0 | 2026-11-08 | **`getty` と `login`** を移植し、`init` が端末に `login:` を出すようにした(`fuzix/apps/getty.c` `login.c`、`/etc/issue`)。シェルを Ctrl-D で終えると `getty` が起動し直す。試験の入力に `root` を足し、`getty` / `login` の試験を追加 |
+| 0.5.1 | 2026-11-09 | `/etc/issue` を FUZIX 本家(sim09 版)のバナー(`Fuzix 0.5` / `Welcome to Fuzix`)に。`getty` は名前の印字可能文字だけを使う(BS / DEL は消去。回線のノイズや制御文字で `root` が通らないことがあったため) |
