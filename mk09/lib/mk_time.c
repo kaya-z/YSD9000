@@ -23,3 +23,15 @@ int gettime(u16 *date, u16 *time)
     return 0;
 }
 
+
+int settime(u16 date, u16 time)
+{
+    msg_t m;
+    u8 y = date >> 9, mo = (date >> 5) & 15, d = date & 31, mi = (time >> 5) & 63, sec = (time & 31) << 1, len = (u8)(30 + ((mo ^ (mo >> 3)) & 1));
+    if (mo == 2) len = (y & 3) ? 28 : 29;
+    if (mo < 1 || mo > 12 || d < 1 || d > len || (time >> 11) > 23 || mi > 59 || sec > 58) return -E_INVAL;
+    m.op = FS_STIME;
+    m.a = date;
+    m.b = time;
+    return mk_rpc(TID_FS, &m, 0);
+}

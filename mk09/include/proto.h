@@ -62,6 +62,7 @@
 #define FS_FSTAT    16      /* a = handle -> c:b = size, a = attr */
 #define FS_CHOWN    17      /* a = handle, b = new owner tid (PM) */
 #define FS_TIME     18      /* -> a = date, b = time (FAT format) */
+#define FS_STIME    19      /* a = date, b = time (FAT format, 2 s): set the clock */
 
 #define FO_READ     0x01
 #define FO_WRITE    0x02

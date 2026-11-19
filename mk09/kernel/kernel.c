@@ -65,6 +65,7 @@ static u8  cur;                 /* the running task */
 u8  slice;                      /* ticks left of its time slice (entry.s: the timer fast path) */
 static u8  resched;             /* something may have changed: the scheduler has to look at all tasks */
 u16 ticks;                      /* (entry.s) */
+u16 tickhi;                     /* the high word of the tick count: ticks and tickhi are the 32 bit uptime (entry.s adds the carry) */
 /* what the timer fast path (entry.s, xs_irq0) needs; k_schedule fills it in at the end of every kernel event: the tick can be counted in the interrupt
  * entry when the task is a user task that stays (nobody sleeps, no hook, the stack is in its region) and, when its time slice is used up, nobody else is READY */
 u8  fp_ok, fp_alone, fp_hook, fp_hcnt;   /* fp_hook: a task wants the tick; fp_hcnt: ticks until it gets it (every HOOKDIV-th tick takes the full path) */
@@ -388,7 +389,7 @@ void k_irq(struct frame *f)
     u8 i;
     tasks[cur].sp = (u16)f;
     if (!bsp_timer_fired()) return;
-    ticks++;
+    if (!++ticks) tickhi++;
     tasks[cur].cpu++;
     if (slice && !--slice) resched = 1;
     sleep_any = 0;
@@ -560,6 +561,7 @@ void k_swi(struct frame *f)
         }
         break;
     case SYS_TICKS:   sval = ticks; r = E_OK; break;
+    case SYS_TICKHI:  sval = tickhi; r = E_OK; break;
     case SYS_YIELD:   slice = 0; resched = 1; r = E_OK; break;
     case SYS_SELF:    sval = me; r = E_OK; break;
     case SYS_EXIT:    task_exit(me, SC_B(f)); r = BLOCKED; break;

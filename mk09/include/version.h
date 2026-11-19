@@ -1,7 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 YUKARI Semiconductor Devices */
 /*
- * version.h - the version of MK09 (shown at boot and by `ver`; the documents carry the same number)
+ * version.h - the versions of MK09 (shown at boot and by `ver`; the documents carry the same numbers)
+ *
+ * There are two versions (as in the MC6809 MK09 since its 1.38):
+ *   the SYSTEM version (MK09_VERSION): raised when anything changes in the commands, the applications or the kernel (the servers, the libraries and the
+ *       tools belong to the system; a change of the documents only does not raise it).  It carries on from the first version of MK09.
+ *   the KERNEL version (MK09_KERNEL_VERSION): raised only when the kernel changes (kernel/, arch/ysd9000, bsp/ysd9000/bsp.c, include/sysnum.h: tasks,
+ *       messages, interrupts, the system calls).  A change of the kernel raises both versions.
+ * The kernel version of every system version (made when the versions were split, 1.16): 1.0 for 1.0, 1.1 for 1.1, 1.2 for 1.2, 1.3 for 1.3,
+ * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock).
+ * Between these the kernel did not change.
+ *
+ * The history of the system version:
  *
  *   1.0  2026-10-15  first version (kernel, TTY / DISK / FS / PM, shell)
  *   1.1  2026-10-23  as MK09 1.1 of sim09: several programs at the same time (`prog &`, kill, mem), console owner
@@ -29,11 +40,18 @@
  *                    (arch_msg_*); arch_space_switch loads only the map entries that differ.  Message round trip 3900 -> 3240 us.  The kernel has 4 pages (K_PAGES; the boot image is 112 sectors).
  *   1.15 2026-10-27  BASIC 1.2 (and the register allocation of ysd-cc spills by cost): FOR / NEXT with a step of 1 or -1 on whole numbers add to the bits of the variable and compare the words (no call of f_add / f_cmp), NEXT returns to the statement after the colon,
  *                    an IF finds its ELSE once, GOTO / GOSUB / THEN n remember the line, "variable <op> variable or number" is one operation.  The loops of disk/bas/bfor.bas take 35% less, bif.bas 26% less.
+ *   1.16 2026-11-19  taken over from the MC6809 MK09 (1.30, 1.36, 1.37, 1.40 and the jwp of 11-16): BASIC 1.3 (^C breaks a running program: ?Break in n,
+ *                    back to Ok), the shell: ^C drops the rest of a script and of a pipeline, more 1.1 (usage instead of waiting for keys), the command time,
+ *                    jwp: SKK in the registration and search prompts (recursive dictionary registration, 3 levels).  The versions are split into the
+ *                    system version and the kernel version (the kernel is 1.5).
+ *   1.17 2026-11-19  the clock can be set: `date -s YYYY-MM-DD [HH:MM[:SS]]` (FS_STIME, bsp/ysd9000/rtc.c); the clock counts the ticks from the build date
+ *                    or from the date set.  The kernel keeps a 32 bit uptime (SYS_TICKHI, entry.s carries into tickhi): kernel 1.6.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.15"
+#define MK09_VERSION    "1.17"           /* the system version */
+#define MK09_KERNEL_VERSION "1.6"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

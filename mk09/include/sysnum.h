@@ -25,5 +25,6 @@
 #define SYS_POWER       22
 #define SYS_XBLK        23      /* YSD9000: the RAM block store behind the disk (DISK only) */
 #define SYS_RXGET       24      /* YSD9000: take the characters the receiver interrupt has queued (TTY only) */
+#define SYS_TICKHI      26      /* YSD9000: the high word of the 32 bit uptime in ticks (SYS_TICKS is the low word) */
 #define SYS_REBOOT      25      /* YSD9000: reset the system (PM only): YSD8F00 RESET */
 #endif

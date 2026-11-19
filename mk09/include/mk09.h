@@ -95,6 +95,7 @@ u8  mk_copyfrom(u8 client, u16 off, void *dst, u16 n); /* read the client's gran
 u8  mk_copyto(u8 client, u16 off, const void *src, u16 n); /* write the client's grant */
 void mk_sleep(u16 ticks);                   /* sleep (ticks of 1/TICK_HZ s)   */
 u16  mk_ticks(void);                        /* uptime in ticks, low 16 bits   */
+u16  mk_tickhi(void);                       /* uptime in ticks, high 16 bits  */
 void mk_yield(void);
 void mk_exit(u8 code);                      /* never returns                  */
 u8  mk_self(void);                          /* own task id                    */

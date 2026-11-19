@@ -40,6 +40,11 @@ void fsx_now(u16 *date, u16 *time)
     bsp_now_fat(date, time);
 }
 
+void fsx_set_now(u16 date, u16 time)
+{
+    bsp_set_fat(date, time);
+}
+
 /* fetch the path argument (b = address, c = length incl. NUL) of a request */
 static char path[2 * MAXPATH];          /* the path (or two, for rename) of the request being served */
 static dirent_t de;
@@ -159,6 +164,10 @@ int main(void)
             break;
         case FS_CHOWN:
             r.op = fs_chown((u8)m.a, (u8)m.b);
+            break;
+        case FS_STIME:
+            fsx_set_now(m.a, m.b);
+            r.op = E_OK;
             break;
         case FS_TIME:
             fsx_now(&date, &r.b);

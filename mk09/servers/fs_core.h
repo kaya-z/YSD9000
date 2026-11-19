@@ -23,6 +23,7 @@ u8   fsx_get(u8 client, u16 off, void *dst, u16 n);
 u8   fsx_put(u8 client, u16 off, const void *src, u16 n);
 /* the time in FAT format */
 void fsx_now(u16 *date, u16 *time);
+void fsx_set_now(u16 date, u16 time);
 
 extern u16 fs_part_hi, fs_part_lo;     /* first block of the partition (set by fs_mount) */
 

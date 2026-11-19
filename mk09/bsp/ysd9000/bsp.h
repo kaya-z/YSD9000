@@ -51,5 +51,6 @@ void bsp_putc(char c);           /* polled console output (kernel panic) */
 
 /* for the servers */
 void bsp_now_fat(u16 *date, u16 *time);   /* the clock in the FAT format */
+void bsp_set_fat(u16 date, u16 time);   /* set the clock (FAT format) */
 
 #endif

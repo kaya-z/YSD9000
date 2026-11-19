@@ -32,6 +32,7 @@ stubs = {
     'mk_tload':  ('SYS_TLOAD', args(1, 2, 3, 4), '        ret\n'),
     'mk_sleep':  ('SYS_SLEEP', args(2), '        ret\n'),
     'mk_ticks':  ('SYS_TICKS', '', '        mov   r0,r1\n        ret\n'),
+    'mk_tickhi': ('SYS_TICKHI', '', '        mov   r0,r1\n        ret\n'),
     'mk_yield':  ('SYS_YIELD', '', '        ret\n'),
     'mk_exit':   ('SYS_EXIT',  args(1), '1:      bra   1b\n'),
     'mk_self':   ('SYS_SELF',  '', '        mov   r0,r1\n        ret\n'),

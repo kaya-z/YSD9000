@@ -176,6 +176,9 @@ t_dec:  dec   r1
         mov   r0,[_ticks]
         add   r0,#1
         st    r0,[_ticks]
+        mov   r1,[_tickhi]               ; the carry of the 16 bit tick count goes to the high word (the clock of the system, SYS_TICKHI)
+        adc   r1,#0
+        st    r1,[_tickhi]
         mov   r1,[_fp_cpu]               ; tasks[cur].cpu++
         mov   r0,[r1]
         add   r0,#1

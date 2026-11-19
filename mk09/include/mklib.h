@@ -56,6 +56,7 @@ int  spawn_bg(const char *block, u16 len, u16 in_h, u16 out_h);  /* the same, bu
 int  kill(u8 tid);                                            /* stop a program started by PM (not the shell) */
 int  meminfo(u16 *total, u16 *freep, u16 *largest, u16 *procs);  /* frames of 4 KB (the pool for programs); programs running */
 int  gettime(u16 *date, u16 *time);                           /* FAT format */
+int  settime(u16 date, u16 time);                             /* set the clock (FAT format); 0, or a negative error (-E_INVAL: not a date) */
 void shutdown(void);
 void reboot(void);                  /* reset the system (YSD8F00 RESET): it boots again from the card */
 

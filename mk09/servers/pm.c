@@ -311,7 +311,7 @@ int main(void)
     msg_t m;
     u16 d;
 
-    say("MK09 " MK09_VERSION "\r\nMK09: kernel  TTY DISK FS PM MM started\r\n");
+    say("MK09 " MK09_VERSION "\r\nMK09: kernel " MK09_KERNEL_VERSION "  TTY DISK FS PM MM started\r\n");
     d = fs_call(FS_SYNC, 0, 0, 0, 0, &m);             /* the first FS call mounts the volume */
     say(d ? "MK09: no volume (FAT16) on the card\r\n" : "MK09: disk    SD card ready\r\nMK09: fs      FAT16 mounted\r\n");
     {                                                 /* the memory manager is a task of its own: ask it, so that the line says that it answers */

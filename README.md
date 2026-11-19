@@ -135,3 +135,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.17 | 2026-11-06 | 文字列処理命令の検討(`docs/STRINSN.md` 0.3.0、`fpga/study/strinsn`): LDZ と SCPY / SCMP / SLEN を RTL とシミュレータの複製で試作して測定した。現状のプロセッサには反映しない |
 | 0.5.18 | 2026-11-08 | FUZIX 0.5.0: `getty` と `login` を移植し、`init` が `/dev/tty1` で `getty` を動かして終了後に再起動する(実機で `login:` を確認。`docs/FUZIX.md`) |
 | 0.5.19 | 2026-11-09 | FUZIX 0.5.1: `/etc/issue` を本家のバナーに、`getty` が名前の制御文字を除く(`docs/FUZIX.md`) |
+| 0.5.20 | 2026-11-19 | MK09 の版を 1.16(本家 MC6809 版から BASIC 1.3 の `^C`、シェルの `^C`、`more`、`time`、`jwp` の辞書登録。版をシステムとカーネルに分けた)、1.17(`date -s` で時計を合わせる、カーネル 1.6: 32 ビットの稼働時間)に(docs/MK09.md 0.29.0 / 0.30.0、`docs/MK09_UPSTREAM.md`) |
