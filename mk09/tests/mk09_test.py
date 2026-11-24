@@ -365,6 +365,34 @@ w.send('shutdown\r')
 w.close()
 shutil.rmtree(work, ignore_errors=True)
 
+# ---- a volume of 128MB with a file of 36MB, copied to 72MB (the limits were 32MB for both: block numbers of 16 bit; MK09 1.18)
+import random
+sys.path.insert(0, os.path.join(MK, 'tools'))
+import fatget as fatget_big                                           # noqa: E402
+work = tempfile.mkdtemp(prefix='mk09b_')
+bigdata = random.Random(6).randbytes(36 * 1024 * 1024 + 777)
+tree = os.path.join(work, 'tree')
+shutil.copytree(os.path.join(MK, 'build', 'tree'), tree, ignore=shutil.ignore_patterns('skk'))
+open(os.path.join(tree, 'huge.bin'), 'wb').write(bigdata)
+bimg = os.path.join(work, 'big.img')
+subprocess.run([sys.executable, '-X', 'utf8', os.path.join(MK, 'tools', 'mkdisk.py'), '-o', bimg, '--boot', os.path.join(MK, 'build', 'boot.img'),
+                '--map', os.path.join(MK, 'build', 'kernel.map'), '--size-mb', '128', tree], check=True, stdout=subprocess.DEVNULL)
+shutil.rmtree(tree)
+w = Sim(img=bimg, extra=['-sd', '8003a', '-sdw'])
+boot_sim(w)
+o = w.cmd('cp /huge.bin /huge2.bin', 3000) + w.cmd('ls /') + w.cmd('df')
+check('HUGE2.BIN' in o and re.search(r'cluster 4096 bytes, \d+ clusters, \d+ free \(\d+ [KM]B free of 12\d MB\)', o) is not None,
+      'a volume of 128MB: ls shows the copy of the 36MB file, df the size of the volume (in MB)', o[-500:])
+w.send('shutdown\r')
+w.close()
+data = open(bimg, 'rb').read()
+check(fatget_big.fat_read(data, '/huge.bin') == bigdata and fatget_big.fat_read(data, '/huge2.bin') == bigdata, 'cp copies a file of 36MB (more than 32MB) intact on a volume of 128MB')
+vol = os.path.join(work, 'vol.img')
+open(vol, 'wb').write(data[2048 * 512:])
+fs = subprocess.run(['fsck.fat', '-n', vol], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, LC_ALL='C'))
+check(fs.returncode == 0, 'fsck.fat finds the volume of 128MB consistent', fs.stdout.decode('latin-1'))
+shutil.rmtree(work, ignore_errors=True)
+
 # ---- the development tools on MK09 (dev/as9.c, ld9.c, ar9.c: as, ld, ar in /BIN): the files they write are compared with those of the cross tools
 sys.path.insert(0, os.path.join(MK, 'tools'))
 import yofnorm, fatget                                                  # noqa: E402

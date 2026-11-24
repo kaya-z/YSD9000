@@ -203,10 +203,22 @@ DISK_MB ?= 16
 $(B)/mk09.img: $(B)/boot.img $(B)/tree.stamp $(B)/kernel.bin tools/mkdisk.py
 	$(PYTHON) tools/mkdisk.py -o $@ --boot $(B)/boot.img --map $(B)/kernel.map --size-mb $(DISK_MB) $(TREE)
 
+# the host test of the file system code (random operations against a model; the volume is checked with fsck.fat; volumes of up to 600000 blocks, files of 80 MB)
+$(B)/fs_host: tests/fs_host.c servers/fs_core.c servers/fs_core.h
+	gcc -DMK_HOST -O1 -Wall -Wno-unused -Iinclude -Iservers -Iarch/ysd9000 -o $@ tests/fs_host.c servers/fs_core.c
+
+fstest: $(B)/fs_host $(B)/mk09.img
+	for seed in 1 2 3; do cp $(B)/mk09.img $(B)/fs_t.img; $(B)/fs_host $(B)/fs_t.img random $$seed 500 || exit 1; \
+	  dd if=$(B)/fs_t.img of=$(B)/fs_v.img bs=512 skip=2048 2>/dev/null; fsck.fat -n $(B)/fs_v.img >/dev/null || exit 1; done; \
+	rm -f $(B)/fs_t.img $(B)/fs_v.img; \
+	for cfg in "1 30000 0" "16 300000 40" "64 600000 80"; do set -- $$cfg; rm -f $(B)/fs_b.img; mkfs.fat -F 16 -S 512 -s $$1 -C $(B)/fs_b.img $$2 >/dev/null || exit 1; \
+	  $(B)/fs_host $(B)/fs_b.img random 4 400 || exit 1; [ $$3 = 0 ] || $(B)/fs_host $(B)/fs_b.img big $$3 || exit 1; fsck.fat -n $(B)/fs_b.img >/dev/null || exit 1; done; \
+	rm -f $(B)/fs_b.img; echo "fstest: ok"
+
 run: all
 	$(YSIM) -S $(B)/mk09.img $(TOP)/build/os/kernel.hex
 
 clean:
 	rm -rf $(B)
 
-.PHONY: all run clean
+.PHONY: all run clean fstest

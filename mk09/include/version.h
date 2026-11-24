@@ -46,11 +46,13 @@
  *                    system version and the kernel version (the kernel is 1.5).
  *   1.17 2026-11-19  the clock can be set: `date -s YYYY-MM-DD [HH:MM[:SS]]` (FS_STIME, bsp/ysd9000/rtc.c); the clock counts the ticks from the build date
  *                    or from the date set.  The kernel keeps a 32 bit uptime (SYS_TICKHI, entry.s carries into tickhi): kernel 1.6.
+ *   1.18 2026-11-25  the file system up to 2GB (FAT16), as in the MC6809 MK09 1.33: a volume and a file are no longer limited to 32MB (the block number in the FS
+ *                    is a pair of 16 bit words; the volume has clusters of up to 64 blocks; mkdisk chooses them); df shows MB; tests/fs_host.c and `make fstest`.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.17"           /* the system version */
+#define MK09_VERSION    "1.18"           /* the system version */
 #define MK09_KERNEL_VERSION "1.6"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
