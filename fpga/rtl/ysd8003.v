@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8003.v
-// Version : 0.2.2
+// Version : 0.2.3
 // Date    : 2026-11-26
 // History :
+//   0.2.3  2026-11-26  c_ocr is reset in the command FSM only (it had two drivers: Gowin synthesis error EX2000, found on the board by the Tang Nano 9K check)
 //   0.2.2  2026-11-26  YSD8003A only (WRITE_EN = 1; the YSD8003 is unchanged): (1) initialisation ends with CMD58: OCR bit 31 (power-up done) and bit 30 (CCS) must both be 1, else INIT error (a byte addressed SDSC v2 card would write
 //                      another block); (2) EXEC takes WRITE_SETUP at once (exec_wr): a SD_CMD written while the EXEC is pended during the initialisation no longer changes it.
 //   0.1.0  2026-10-12  Initial release.
@@ -85,7 +86,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     wire       sp_free = !sp_busy && !sp_start;
     always @(posedge clk) begin
         c_done <= 1'b0; cs_start <= 1'b0;
-        if (!rst_n) begin cst <= C_IDLE; c_idx <= 4'd0; c_nb <= 4'd0; c_r1 <= 8'hFF; c_cs_hi <= 1'b1; end
+        if (!rst_n) begin cst <= C_IDLE; c_idx <= 4'd0; c_nb <= 4'd0; c_r1 <= 8'hFF; c_cs_hi <= 1'b1; c_ocr <= 2'b00; end   // (c_ocr has this one driver)
         else case (cst)
             C_IDLE: if (c_go) begin c_cs_hi <= 1'b0; c_idx <= 4'd0; cst <= C_TX; end
             C_TX: if (sp_free) begin
@@ -154,7 +155,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     always @(posedge clk) begin
         irq_pulse <= 1'b0; m_start <= 1'b0; buf_eng_wr <= 1'b0; c_go <= 1'b0;
         if (!rst_n) begin
-            wr_pend <= 1'b0; op_write <= 1'b0; exec_wr <= 1'b0; c_ocr <= 2'b00; errcode <= 4'd0;
+            wr_pend <= 1'b0; op_write <= 1'b0; exec_wr <= 1'b0; errcode <= 4'd0;
             cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
             init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
             ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; wd <= 32'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
