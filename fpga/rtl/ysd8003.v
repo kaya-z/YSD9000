@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8003.v
-// Version : 0.2.1
-// Date    : 2026-10-17
+// Version : 0.2.2
+// Date    : 2026-11-26
 // History :
+//   0.2.2  2026-11-26  YSD8003A only (WRITE_EN = 1; the YSD8003 is unchanged): (1) initialisation ends with CMD58: OCR bit 31 (power-up done) and bit 30 (CCS) must both be 1, else INIT error (a byte addressed SDSC v2 card would write
+//                      another block); (2) EXEC takes WRITE_SETUP at once (exec_wr): a SD_CMD written while the EXEC is pended during the initialisation no longer changes it.
 //   0.1.0  2026-10-12  Initial release.
 //   0.2.1  2026-10-17  time-outs in clocks (INIT_TMO 2 s, EXEC_TMO 0.5 s, programming wait 250 ms; parameter CLK_HZ) instead of counts of bytes and tries
 //   0.2.0  2026-10-17  YSD8003A: block write (WRITE_SETUP + EXEC = CMD24), SD_ERRCODE (+1), SD_ID (+D); WRITE_EN = 0 gives the YSD8003.
@@ -49,6 +51,8 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     reg        busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight;
     reg        want_exec;                        // an EXEC waits for the main FSM
     reg        wr_pend, op_write;                // WRITE_SETUP given / the transfer is a write
+    reg        exec_wr;                          // the accepted EXEC is a write (WRITE_SETUP taken at the EXEC, not when it starts)
+    reg  [1:0] c_ocr;                            // OCR bit 31 (power-up done) and 30 (CCS) of the last command with a 4 byte answer (CMD58)
     reg [3:0]  errcode;                          // SD_ERRCODE
     reg [7:0]  sbuf [0:511];
     reg [7:0]  sbuf_rd;
@@ -101,6 +105,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             C_R7: if (sp_free) begin cs_tx <= 8'hFF; cs_start <= 1'b1; cst <= C_R7W; end
             C_R7W: if (sp_free && !cs_start) begin
                 c_nb <= c_nb + 4'd1;
+                if (c_nb == 4'd0) c_ocr <= sp_rx[7:6];
                 cst <= (c_nb == 4'd3) ? C_TAIL : C_R7;
             end
             C_TAIL: if (c_keep) cst <= C_END;
@@ -126,7 +131,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                M_APPR = 5'd7, M_ACMD = 5'd8, M_ACMDR = 5'd9, M_IDLE = 5'd10, M_READ = 5'd11, M_READR = 5'd12, M_TOKEN = 5'd13,
                M_DATA = 5'd14, M_CRC = 5'd15,
                M_WRITE = 5'd16, M_WRITER = 5'd17, M_WGAP = 5'd18, M_WTOK = 5'd19, M_WDATA = 5'd20, M_WCRC = 5'd21,
-               M_WRESP = 5'd22, M_WBUSY = 5'd23;
+               M_WRESP = 5'd22, M_WBUSY = 5'd23, M_CMD58 = 5'd24, M_CMD58R = 5'd25;
     reg [4:0]  ms;
     reg [23:0] tmo;                              // the power-up wait
     reg [31:0] wd;                               // watchdog of the phase (init, a transfer, the programming wait of a write)
@@ -149,7 +154,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     always @(posedge clk) begin
         irq_pulse <= 1'b0; m_start <= 1'b0; buf_eng_wr <= 1'b0; c_go <= 1'b0;
         if (!rst_n) begin
-            wr_pend <= 1'b0; op_write <= 1'b0; errcode <= 4'd0;
+            wr_pend <= 1'b0; op_write <= 1'b0; exec_wr <= 1'b0; c_ocr <= 2'b00; errcode <= 4'd0;
             cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
             init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
             ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; wd <= 32'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
@@ -166,6 +171,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                     if (wdata == 8'd1) wr_pend <= WRITE_EN;                                      // WRITE_SETUP
                     if (wdata == 8'd2 && !in_flight && !exec_pending && !want_exec) begin       // EXEC
                         busy_latch <= 1'b1; stat_bits <= 2'b00; bufptr <= 9'd0; errcode <= 4'd0;
+                        exec_wr <= wr_pend && WRITE_EN; wr_pend <= 1'b0;                          // WRITE_SETUP is used up by this EXEC
                         if (init_active) begin exec_pending <= 1'b1; exec_active <= 1'b1; end
                         else begin exec_active <= 1'b0; want_exec <= 1'b1; end
                     end
@@ -201,18 +207,27 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             M_APPR: if (c_done) ms <= M_ACMD;
             M_ACMD: begin c_num <= 6'd41; c_arg <= 32'h40000000; c_crc <= 8'h77; c_r7 <= 1'b0; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_ACMDR; end
             M_ACMDR: if (c_done) begin
-                if (c_r1 == 8'h00) begin
+                if (c_r1 == 8'h00 && WRITE_EN) ms <= M_CMD58;                              // ready: (YSD8003A only) read the OCR
+                else if (c_r1 == 8'h00) begin                                            // YSD8003: as before, no CMD58
                     init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV; ms <= M_IDLE;
                     if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
-                end else if (c_r1 == 8'h01) begin ms <= M_APP; end                       // until INIT_TMO
+                end
+                else if (c_r1 == 8'h01) begin ms <= M_APP; end                           // until INIT_TMO
                 else begin ms <= M_IDLE; fail_init(); end
+            end
+            M_CMD58: begin c_num <= 6'd58; c_arg <= 32'd0; c_crc <= 8'hFD; c_r7 <= 1'b1; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_CMD58R; end
+            M_CMD58R: if (c_done) begin
+                if (c_r1 == 8'h00 && c_ocr == 2'b11) begin                                // powered up and CCS = 1: block addressing (SDHC / SDXC)
+                    init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV; ms <= M_IDLE;
+                    if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
+                end else begin ms <= M_IDLE; fail_init(); end                            // CMD58 refused, or a byte addressed SDSC card
             end
             M_IDLE: if (want_exec) begin
                 want_exec <= 1'b0;
-                op_write <= wr_pend && WRITE_EN; wr_pend <= 1'b0;                             // WRITE_SETUP is used up by this EXEC
+                op_write <= exec_wr;
                 if (!init_ok) begin stat_bits <= 2'b01; errcode <= 4'd1; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
-                else if (WRITE_EN && wr_pend && wp) begin stat_bits <= 2'b01; errcode <= 4'd8; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
-                else begin in_flight <= 1'b1; wd <= 32'd0; ms <= (wr_pend && WRITE_EN) ? M_WRITE : M_READ; end
+                else if (WRITE_EN && exec_wr && wp) begin stat_bits <= 2'b01; errcode <= 4'd8; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
+                else begin in_flight <= 1'b1; wd <= 32'd0; ms <= exec_wr ? M_WRITE : M_READ; end
             end
             M_READ: begin blk <= 1'b1; c_num <= 6'd17; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_READR; end
             M_READR: if (c_done) begin

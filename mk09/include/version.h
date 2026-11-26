@@ -9,7 +9,7 @@
  *   the KERNEL version (MK09_KERNEL_VERSION): raised only when the kernel changes (kernel/, arch/ysd9000, bsp/ysd9000/bsp.c, include/sysnum.h: tasks,
  *       messages, interrupts, the system calls).  A change of the kernel raises both versions.
  * The kernel version of every system version (made when the versions were split, 1.16): 1.0 for 1.0, 1.1 for 1.1, 1.2 for 1.2, 1.3 for 1.3,
- * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock).
+ * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock), 1.7 for 1.19 (the storage interrupt: asynchronous disk).
  * Between these the kernel did not change.
  *
  * The history of the system version:
@@ -48,12 +48,16 @@
  *                    or from the date set.  The kernel keeps a 32 bit uptime (SYS_TICKHI, entry.s carries into tickhi): kernel 1.6.
  *   1.18 2026-11-25  the file system up to 2GB (FAT16), as in the MC6809 MK09 1.33: a volume and a file are no longer limited to 32MB (the block number in the FS
  *                    is a pair of 16 bit words; the volume has clusters of up to 64 blocks; mkdisk chooses them); df shows MB; tests/fs_host.c and `make fstest`.
+ *   1.19 2026-11-25  the disk server sleeps while the storage controller works (as the MC6809 MK09 1.32, with the interrupt that the YSD8003 / YSD8003A already have:
+ *                    SD_IRQCTRL bit 0 -> YSD8004 bit 1 -> IRQ1; no change of the hardware): after EXEC it waits for NFY_DISK (mk_recv(TID_HW), notifications only) instead of
+ *                    reading SD_STAT in a loop, so the other tasks run during the transfer.  The kernel: xs_irq1 takes INTC bit 1 (sd_flag, k_irq1 / k_rxcheck notify the disk
+ *                    server), ipc_recv / notify know TID_HW as the source to wait for.  Kernel 1.7.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.18"           /* the system version */
-#define MK09_KERNEL_VERSION "1.6"        /* the kernel version */
+#define MK09_VERSION    "1.19"           /* the system version */
+#define MK09_KERNEL_VERSION "1.7"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

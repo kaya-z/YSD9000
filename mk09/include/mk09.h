@@ -51,6 +51,7 @@ typedef struct msg {
 #define NFY_EXIT    0x0002  /* a task has exited (to PM)                     */
 #define NFY_INT     0x0004  /* interrupt key (^C) typed on the console (PM)  */
 #define NFY_RX      0x0010  /* the console receiver has data (to the console server, from the interrupt) */
+#define NFY_DISK    0x0020  /* the storage controller finished a command (to the disk server, from the interrupt) */
 #define NFY_USER    0x0008  /* free for user protocols                       */
 
 /* ---- status / error codes ------------------------------------------ */

@@ -195,6 +195,12 @@ t_slow: popm  #7
         .align 2
 xs_irq1:
         pushm #7                         ; r0, r1, r2
+        ldb   r0,[0xFCB2]                ; YSD8004 IRQ_STAT bit 1: the storage controller finished a command
+        and   r0,#2
+        jeq   rx_loop
+        stb   r0,[0xFCB2]                ; (r0 = 2) clear the latch of the storage pulse
+        mov   r0,#1
+        st    r0,[_sd_flag]              ; the disk server is told (from a task: k_irq1, from the kernel: k_rxcheck)
 rx_loop:
         mov   r0,#1
         stb   r0,[0xFCB2]                ; YSD8004 IRQ_STAT: clear the RX pulse
@@ -220,7 +226,7 @@ rx_full:mov   r1,[_rx_drop]
         bra   rx_loop
 rx_done:mov   r0,[_rx_head]
         cmp   r0,[_rx_tail]
-        jeq   rx_ret                     ; the ring is empty
+        jeq   sd_chk                     ; the ring is empty
         mov   r0,[sp+8]                  ; the PSW the interrupt saved: from a task or from the kernel?
         and   r0,#0x100
         jne   rx_user
@@ -228,9 +234,17 @@ rx_done:mov   r0,[_rx_head]
         st    r0,[_rx_flag]              ; from the kernel: the end of the event takes care of it
 rx_ret: popm  #7
         reti
+sd_chk: mov   r0,[_sd_flag]               ; a storage interrupt to pass on?
+        tst   r0,r0
+        jeq   rx_ret
+        mov   r0,[sp+8]
+        and   r0,#0x100
+        jeq   rx_ret                     ; from the kernel: k_rxcheck at the end of the event
+        popm  #7
+        bra   xs_irq1_full               ; from a task: k_irq1 tells the disk server
 rx_user:mov   r0,[_rx_notified]            ; from a task: the console server is told once, until it has taken the characters
         tst   r0,r0
-        jne   rx_ret
+        jne   sd_chk
         mov   r0,#1
         st    r0,[_rx_notified]
         popm  #7                         ; the full entry (k_irq1)

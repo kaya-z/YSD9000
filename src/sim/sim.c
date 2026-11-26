@@ -403,6 +403,7 @@ static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
  * writes the sector to the image file. */
 #define STOR_BASE      0xFFCA0
 #define SD_INIT_OK_CLK 6872
+#define SD_INIT_OK_CLK_A (SD_INIT_OK_CLK + 224)             /* YSD8003A: + CMD58 (the initialisation ends with CMD58; the OCR must have CCS = 1) */
 #define SD_INIT_NO_CLK 4100
 #define SD_READ_CLK    (16 * (6 + 2 + 2 + 512 + 2) + 20)
 #define SD_ERR_CLK     (16 * (6 + 10) + 20)
@@ -415,6 +416,7 @@ static struct {
     uint32_t lba;
     uint16_t bufptr;                          /* 9 bit */
     int busy_latch, init_active, init_ok, exec_pending, exec_active, in_flight, exec_err;
+    int exec_wr;                              /* 8003A: the accepted EXEC is a write (WRITE_SETUP is taken at the EXEC) */
     int wr_pend, op_write, errcode;           /* 8003A: WRITE_SETUP given / the transfer in flight is a write / SD_ERRCODE */
     uint64_t init_end, exec_end;
     uint8_t buf[512];
@@ -422,6 +424,7 @@ static struct {
 static uint8_t *disk_img; static size_t disk_len; static uint32_t disk_sectors;
 static int stor_pulse;
 static uint64_t sd_reads, sd_errors, sd_writes;
+static int opt_sd_sc;                                       /* -sdsc: a byte addressed SDSC card (OCR CCS = 0): the initialisation fails (INIT error) */
 static int opt_sd_a, opt_sd_wr, opt_sd_ro;                  /* -sd 8003a, -sdw (persist writes), -sdro (write protected) */
 static const char *sd_path;
 static int sd_bad_lba = -1, sd_bad_code;                    /* -sdbad LBA:CODE: a write to that block fails with CODE (5, 6 or 7) */
@@ -429,8 +432,7 @@ static int sd_bad_lba = -1, sd_bad_code;                    /* -sdbad LBA:CODE: 
 static void sd_start_exec(void)
 {
     int ok = disk_img && sd.init_ok && sd.lba < disk_sectors;
-    sd.op_write = opt_sd_a && sd.wr_pend;                   /* WRITE_SETUP is used up by this EXEC */
-    sd.wr_pend = 0;
+    sd.op_write = sd.exec_wr;
     sd.errcode = SE_NONE;
     if (!ok) sd.errcode = (disk_img && sd.init_ok) ? SE_RANGE : SE_INIT;
     else if (sd.op_write && opt_sd_ro) { ok = 0; sd.errcode = SE_WPROT; }
@@ -487,6 +489,7 @@ static void sd_exec(void)
 {
     if (sd.in_flight || sd.exec_pending) return;
     sd.busy_latch = 1; sd.stat = 0; sd.bufptr = 0; sd.errcode = SE_NONE;
+    sd.exec_wr = opt_sd_a && sd.wr_pend; sd.wr_pend = 0;     /* WRITE_SETUP is used up by this EXEC (taken now: SD_CMD written while the EXEC is pended changes nothing) */
     if (sd.init_active) { sd.exec_pending = 1; sd.exec_active = 1; }
     else { sd.exec_active = 0; sd_start_exec(); }           /* U-13: no wait-state on a direct EXEC */
 }
@@ -1510,6 +1513,7 @@ static void usage(void)
         "  -sd MODEL   storage controller: 8003 (default; read only, as the RTL v0.7) or 8003a (with block write, docs/YSD8003A.md)\n"
         "  -sdw        8003a: also write the changed sectors to the -S file (default: the changes are lost at exit)\n"
         "  -sdro       8003a: the card is write protected (writes end in ERROR, SD_ERRCODE 8)\n"
+        "  -sdsc       8003a: the card is a byte addressed SDSC card (OCR CCS = 0): the initialisation ends in ERROR (SD_ERRCODE 1), as the RTL does after CMD58\n"
         "  -sdbad L:C  8003a: a write to block L fails with SD_ERRCODE C (5 CRC rejected, 6 write error, 7 card stays busy)\n"
         "  -fifo MODE  UART FIFOs: both (default, 16 stages RX and TX), rx, tx, none (single-byte UART of YSD8001 v0.4)\n"
         "  -F          lossless UART input: wait for RX_READY=0 before each frame (default: overrun drops the character, as the RTL)\n"
@@ -1541,7 +1545,7 @@ static void soft_reset(void)
     memset(&sd, 0, sizeof sd);
     sd.stat = 4; sd.init_active = 1;
     memcpy(sd.buf, keep, sizeof keep);
-    if (disk_img) { sd.init_ok = 1; sd.init_end = cycles + SD_INIT_OK_CLK; } else sd.init_end = cycles + SD_INIT_NO_CLK;
+    if (disk_img) { sd.init_ok = !(opt_sd_sc && opt_sd_a); sd.init_end = cycles + (opt_sd_a ? SD_INIT_OK_CLK_A : SD_INIT_OK_CLK); } else sd.init_end = cycles + SD_INIT_NO_CLK;
     stor_pulse = 0;
     hd_init();
     pc = rd16(0, 0, 0);
@@ -1593,6 +1597,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "-sdw")) opt_sd_wr = 1;
         else if (!strcmp(a, "-sdro")) opt_sd_ro = 1;
+        else if (!strcmp(a, "-sdsc")) opt_sd_sc = 1;
         else if (!strcmp(a, "-sdbad") && i + 1 < argc) {
             unsigned l, c;
             if (sscanf(argv[++i], "%u:%u", &l, &c) != 2 || c < SE_WCRC || c > SE_WBUSY) die("-sdbad expects LBA:CODE (CODE 5, 6 or 7)");
@@ -1636,7 +1641,7 @@ int main(int argc, char **argv)
         disk_img = (uint8_t *)read_file(sdfile, &n);
         if (!disk_img) die("cannot read SD image %s", sdfile);
         disk_len = n; disk_sectors = (uint32_t)(n / 512); sd_path = sdfile;
-        sd.init_ok = 1; sd.init_end = SD_INIT_OK_CLK;
+        sd.init_ok = !(opt_sd_sc && opt_sd_a); sd.init_end = opt_sd_a ? SD_INIT_OK_CLK_A : SD_INIT_OK_CLK;
     } else sd.init_end = SD_INIT_NO_CLK;                    /* no card: initialisation ends in ERROR */
     memset(sd.buf, opt_fill < 0 ? 0 : opt_fill, sizeof sd.buf);
     if (infile) { size_t n; in_buf = (uint8_t *)read_file(infile, &n); if (!in_buf) die("cannot read %s", infile); in_len = n; }

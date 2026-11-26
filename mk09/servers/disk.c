@@ -47,6 +47,22 @@ static u16 ovl_find(u16 lo, u16 hi, u8 make)
     return 0xFFFF;
 }
 
+/* wait for the end of the command that EXEC started.  The controller pulses INTC bit 1 when it is done (SD_IRQCTRL bit 0, set in main), the kernel
+ * notifies this task (NFY_DISK) and it wakes up: the other tasks run during the transfer (2 ms for a block, more for a write) instead of
+ * this task spinning on SD_STAT.  mk_recv(TID_HW) takes notifications only: a request of a client stays where it is until the reply.
+ * (The first read of SD_STAT after EXEC says BUSY: the loop reads it again.  If the notification
+ * came early or twice, the loop just waits for READY / ERROR.) */
+static u8 sd_wait(void)
+{
+    msg_t n;
+    u8 st;
+    mk_recv(TID_HW, &n);                /* (no read of SD_STAT before the interrupt: in flight a read of it can hold the bus) */
+    do {
+        st = SD_STAT;
+    } while (!(st & (SD_ERROR | SD_READY)));
+    return st;
+}
+
 static u8 sd_read(u16 lo, u16 hi, u8 *p)
 {
     u16 i;
@@ -57,9 +73,7 @@ static u8 sd_read(u16 lo, u16 hi, u8 *p)
     SD_LBA(3) = (u8)(hi >> 8);
     SD_CMD = 0;                         /* READ_SETUP */
     SD_CMD = 2;                         /* EXEC */
-    do {
-        st = SD_STAT;                   /* the first read says BUSY (1) */
-    } while (!(st & (SD_ERROR | SD_READY)));
+    st = sd_wait();
     if (st & SD_ERROR) return E_IO;
     for (i = 0; i < BLKSIZE; i += 8) {  /* DATA advances the buffer pointer, which EXEC set to 0 (eight bytes a turn: the loop costs as much as the bus) */
         p[0] = SD_DATA; p[1] = SD_DATA; p[2] = SD_DATA; p[3] = SD_DATA;
@@ -86,9 +100,7 @@ static u8 sd_write(u16 lo, u16 hi, const u8 *p)
     SD_LBA(3) = (u8)(hi >> 8);
     SD_CMD = 1;                         /* WRITE_SETUP (for the next EXEC only) */
     SD_CMD = 2;                         /* EXEC */
-    do {
-        st = SD_STAT;
-    } while (!(st & (SD_ERROR | SD_READY)));
+    st = sd_wait();
     return (st & SD_ERROR) ? E_IO : E_OK;
 }
 
@@ -100,6 +112,7 @@ int main(void)
 
     for (i = 0; i < OVL_N; i++) ovl_hi[i] = OVL_EMPTY;
     hw_write = SD_ID & 1;
+    SD_IRQCTRL = 1;                     /* IRQ_EN: an interrupt at the end of every command (sd_wait) */
     for (;;) {
         if (mk_recv(TID_ANY, &m)) continue;
         if (m.src == TID_HW) continue;

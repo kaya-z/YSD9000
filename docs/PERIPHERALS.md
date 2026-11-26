@@ -57,7 +57,7 @@ SD カード(SPI モード、SDHC/SDXC のみ)のブロックリーダ。512 バ
 使い方: `LBA` を設定 → `SD_CMD=0` → `SD_CMD=2`(EXEC)→ `SD_STAT` を読んで `READY`/`ERROR` を待つ(1 回目の読出しは BUSY を返してラッチを落とす。以降は転送中は 0、完了で 4、失敗で 2)→ `SD_DATA` を 512 回読む。IRQ_EN=1 なら完了時に 1 クロックのパルスが INTC の `IRQ_STAT` bit1 へ入る(IRQ1)。
 - **カードの初期化**: リセット後に自動で始まる(CMD0/CMD8/ACMD41。MMIO には現れない)。初期化中の EXEC は保留され、完了後に実行される。このとき `SD_STAT` の読出しは `ready_o` を下げて CPU を待たせ(案D の wait-state)、完了後の値(READY/ERROR)を返す。初期化に失敗すると(カード無し等)`SD_STAT=ERROR` になる。
 - **RTL の既知の制約をそのままモデル化している**(sim_impl_policy 原則0): ① **EXEC は常に読出し**(WRITE_SETUP は保持されるだけ。書込み機能は無く、D-1)② 初期化完了後の直接 EXEC では wait-state が働かない(U-13)③ データ CRC16 は検査しない(D-7)。書込みは未実装なので、ソフトは WRITE_SETUP を使わないこと。
-- **シミュレータ**: カードは `ysd-sim -S image` のホストファイル(512 バイト単位、SDHC 相当)。見積りタイミング: 初期化 6872 クロック(RTL 実測)/カード無しは 4100 クロックで ERROR、1 ブロック読出し 8404 クロック(SCK 2 MHz)、失敗 276 クロック(`ISA.md` §9.0 の見積り)。カード無し・範囲外の LBA は ERROR。
+- **シミュレータ**: カードは `ysd-sim -S image` のホストファイル(512 バイト単位、SDHC 相当)。見積りタイミング: 初期化 6872 クロック(YSD8003A は CMD58 を足して 7096。`docs/YSD8003A.md` §3.1。RTL 実測)/カード無しは 4100 クロックで ERROR、1 ブロック読出し 8404 クロック(SCK 2 MHz)、失敗 276 クロック(`ISA.md` §9.0 の見積り)。カード無し・範囲外の LBA は ERROR。
 
 ### YSD8003A(書込み付き。`docs/YSD8003A.md`)
 YSD8003 に 1 ブロックの書込み(`SD_CMD=1` WRITE_SETUP + `SD_CMD=2` EXEC = CMD24)と、`SD_ERRCODE`(FFCA1、失敗の理由)、`SD_ID`(FFCAD、bit0 書込み可 / bit1 書込み禁止)を足したもの。YSD8003 のソフトはそのまま動く。シミュレータは `ysd-sim -sd 8003a`(既定は `-sd 8003`)。FPGA の RTL は未実装。
@@ -104,3 +104,4 @@ FFF04(バイト書込み): `A4` = ブートローダが OS に制御を渡した
 | 0.1.0 | 2026-10-17 | YSD8005(HDMI テキストディスプレイ)を追加。YSD8001〜YSD8004 の仕様との適合確認(`tests/periph/`)。RTL の 2 件を修正(UART 受信の BAUD ラッチ、SD のタイムアウトをクロック基準に) |
 | 0.2.0 | 2026-10-18 | YSD8F00 に FFF04(OSRUN)と FFF06(RESET: ソフトリセット)を記載。適合確認に `p8f00.c`(リセットが UART の送信を待ち、CPU・サイクルカウンタ・周辺を戻し、RAM を残す)。シミュレータ(`soft_reset`)と RTL(`ysd_soc.v`)に実装 |
 | 0.3.0 | 2026-10-19 | YSD8005: 漢字(UTF-8、EUC-JP、Shift_JIS の復号と 2 桁の漢字)、STATUS bit2 KANJI(`docs/YSD8005.md` v0.2) |
+| 0.3.1 | 2026-11-26 | YSD8003A の初期化に CMD58 を足したので、見積りの初期化が 6872 → 7096 クロック(YSD8003 は 6872 のまま。`docs/YSD8003A.md` 0.6) |

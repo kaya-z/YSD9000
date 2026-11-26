@@ -27,7 +27,7 @@ struct Sd {
     int bits = 0; uint8_t rx_sh = 0, tx_cur = 0xFF; int tx_bit = 0;
     std::deque<uint8_t> txq;
     uint8_t frame[6]; int fl = 0;
-    bool app = false; int acmd_tries = 0; bool ready = false;
+    bool app = false; int acmd_tries = 0; bool ready = false; bool sdsc = false;   // sdsc: a byte addressed SDSC card (OCR CCS = 0, -sdsc)
     int miso = 1;
     // block write (CMD24): 0 idle, 1 waiting for the token, 2 receiving 512 data + 2 CRC bytes
     int wst = 0; uint32_t wlba = 0; std::vector<uint8_t> wbuf; int bad_lba = -1, bad_resp = 0x0B, busy_bytes = 40; bool persist = false; const char *path = NULL;
@@ -63,6 +63,7 @@ struct Sd {
             if (++acmd_tries >= 3) ready = true;
             txq.push_back(ready ? 0x00 : 0x01);
         }
+        else if (cmd == 58) { txq.push_back(ready ? 0x00 : 0x01); txq.push_back(sdsc ? 0x80 : 0xC0); txq.push_back(0); txq.push_back(0); txq.push_back(0); }   // OCR: powered up, CCS = 1 (SDHC) or 0 (-sdsc)
         else if (cmd == 17) {
             if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
             else {
@@ -99,6 +100,7 @@ int main(int argc, char **argv)
     uint64_t maxclk = 400000000ull, rx_delay = 0, rx_pace = 0;
     unsigned bit_arg = 60, gap_bits = 2;                // -b: bit time of the UART (BAUD_RST+1 of the build), -g: idle bits between received characters
     int lat = 12; bool trace = false, quiet = false, dbgsd = false, ackmode = false, showdots = false; int acks = 0;
+    bool sdsc_opt = false;
     long stuck_addr = -1; const char *kanji_file = NULL, *sdf = NULL, *inf = NULL, *screen_file = NULL, *tmds_file = NULL; bool wr_persist = false; int bad_arg = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
@@ -110,6 +112,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-X") && i + 1 < argc) stuck_addr = strtol(argv[++i], NULL, 0);     // a RAM cell with bit 0 of the byte stuck at 1 (tests the memory test of the boot ROM)
         else if (!strcmp(argv[i], "-K") && i + 1 < argc) kanji_file = argv[++i];      // the kanji image (fpga/data/kanji.bin): served to the HDMI screen as the PSRAM above the RAM is on the board
         else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames   // write the YSD8005 screen at exit
+        else if (!strcmp(argv[i], "-sdsc")) sdsc_opt = true;     // the card answers CMD58 with CCS = 0
         else if (!strcmp(argv[i], "-W")) wr_persist = true;      // write the changed sectors to the -S file
         else if (!strcmp(argv[i], "-bad") && i + 1 < argc) bad_arg = atoi(argv[++i]);    // a write to this block gets the data response CRC error
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) rx_delay = strtoull(argv[++i], NULL, 0);
@@ -127,7 +130,7 @@ int main(int argc, char **argv)
 
     Vysd_soc *t = new Vysd_soc;
     Sd sd;
-    sd.persist = wr_persist; sd.path = sdf; sd.bad_lba = bad_arg;
+    sd.sdsc = sdsc_opt; sd.persist = wr_persist; sd.path = sdf; sd.bad_lba = bad_arg;
     t->rst_n = 0; t->ram_ack = 0; t->ram_rdata = 0; t->uart_rxd = 1; t->sd_miso = 1;
     t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1;
     std::vector<uint8_t> kanji;                          // the kanji image, read by the decoder (x1) and the glyph engine (x2) of the YSD8005 as words of the PSRAM

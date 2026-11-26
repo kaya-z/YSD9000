@@ -82,6 +82,7 @@ static u16 sval;                /* the value result (X) of the system call being
 u8 rx_ring[256];
 volatile u16 rx_head, rx_tail;  /* the interrupt writes at rx_head, SYS_RXGET reads at rx_tail */
 volatile u16 rx_drop;           /* characters lost because the ring was full */
+volatile u16 sd_flag;           /* the storage controller finished a command (IRQ1, INTC bit 1): tell the disk server (entry.s sets it, k_irq1 / k_rxcheck take it) */
 volatile u8 rx_flag;            /* the interrupt found data while the kernel was running: tell the console server before the next task runs */
 volatile u16 rx_notified;       /* the console server has been told about data and has not looked at the ring since: the interrupt from a task
                                  * need not take the long way again (one character per 4170 clocks would keep the CPU busy with entries) */
@@ -165,7 +166,7 @@ static u8 ipc_recv(u8 me, u8 from, u16 ubuf)
     u8 i;
 
     if (!uok(r, ubuf, MSG_SIZE)) return E_FAULT;
-    if (from == TID_ANY && r->nbits) {
+    if ((from == TID_ANY || from == TID_HW) && r->nbits) {        /* (TID_HW: only notifications: the disk server waits for its interrupt and takes no request meanwhile) */
         msg_t m;
         m.src = TID_HW;
         m.op = OP_NOTIFY;
@@ -174,6 +175,12 @@ static u8 ipc_recv(u8 me, u8 from, u16 ubuf)
         r->nbits = 0;
         arch_msg_to_user(me, ubuf, &m);
         return E_OK;
+    }
+    if (from == TID_HW) {                       /* nothing to take: sleep until a notification comes */
+        r->state = TS_RECV;
+        r->peer = TID_HW;
+        r->ubuf = ubuf;
+        return BLOCKED;
     }
     if (sendhint) {                             /* (nobody blocked in a send: no need to look at the tasks) */
     u8 seen = 0;
@@ -211,7 +218,7 @@ static u8 notify(u8 dst, u16 bits)
     d = &tasks[dst];
     if (d->state == TS_FREE || d->state == TS_NEW) return E_NOTASK;
     if (d->state == TS_ZOMBIE) return E_DEAD;
-    if (d->state == TS_RECV && d->peer == TID_ANY) {
+    if (d->state == TS_RECV && (d->peer == TID_ANY || d->peer == TID_HW)) {
         msg_t m;
         m.src = TID_HW;
         m.op = OP_NOTIFY;
@@ -406,13 +413,21 @@ void k_irq(struct frame *f)
 void k_irq1(struct frame *f)
 {
     tasks[cur].sp = (u16)f;
-    if (tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);
+    if (sd_flag) {
+        sd_flag = 0;
+        if (tasks[TID_DISK].state != TS_FREE) notify(TID_DISK, NFY_DISK);
+    }
+    if (rx_head != rx_tail && tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);
     check_stack(f);
 }
 
 /* at the end of every kernel event (interrupts off): the receiver interrupt came while the kernel was running */
 void k_rxcheck(void)
 {
+    if (sd_flag) {
+        sd_flag = 0;
+        if (tasks[TID_DISK].state != TS_FREE) notify(TID_DISK, NFY_DISK);
+    }
     if (rx_flag) {
         rx_flag = 0;
         if (tasks[TID_TTY].state != TS_FREE) notify(TID_TTY, NFY_RX);

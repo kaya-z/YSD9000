@@ -28,7 +28,7 @@ struct Sd {
     int bits = 0; uint8_t rx_sh = 0, tx_cur = 0xFF; int tx_bit = 0;
     std::deque<uint8_t> txq;
     uint8_t frame[6]; int fl = 0;
-    bool app = false; int acmd_tries = 0; bool ready = false;
+    bool app = false; int acmd_tries = 0; bool ready = false; bool sdsc = false;
     int miso = 1;
     // block write (CMD24): 0 idle, 1 waiting for the token, 2 receiving 512 data + 2 CRC bytes
     int wst = 0; uint32_t wlba = 0; std::vector<uint8_t> wbuf; int bad_lba = -1, bad_resp = 0x0B, busy_bytes = 40; bool persist = false; const char *path = NULL;
@@ -64,6 +64,7 @@ struct Sd {
             if (++acmd_tries >= 3) ready = true;
             txq.push_back(ready ? 0x00 : 0x01);
         }
+        else if (cmd == 58) { txq.push_back(ready ? 0x00 : 0x01); txq.push_back(sdsc ? 0x80 : 0xC0); txq.push_back(0); txq.push_back(0); txq.push_back(0); }   // OCR: powered up, CCS = 1 (SDHC) or 0 (-sdsc)
         else if (cmd == 17) {
             if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
             else {

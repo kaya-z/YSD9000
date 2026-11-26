@@ -189,6 +189,9 @@ out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out
 out=$(bin/ysd-sim -q -sd 8003a -I A5 -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A, -I A5" || bad "t_sd8003a -I A5" "$out"
 out=$(bin/ysd-sim -q -sd 8003a -sdro -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: write protected card (SD_ID bit1): write -> ERROR code 8, reads work" || bad "t_sd8003a -sdro" "$out"
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 (default model): SD_ID and SD_ERRCODE read 0, no write" || bad "t_sd8003a on 8003" "$out"
+make build/t_sd8003a_p.hex build/t_sd8003a_sc.hex >/dev/null 2>&1
+out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a_p.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: a pended write stays a write when READ_SETUP is written after the EXEC (WRITE_SETUP taken at the EXEC)" || bad "t_sd8003a_p" "$out"
+out=$(bin/ysd-sim -q -sd 8003a -sdsc -S $B/pat8.img build/t_sd8003a_sc.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: a byte addressed SDSC card: INIT error (SD_ERRCODE 1), no write is possible" || bad "t_sd8003a_sc 8003A" "$out"
 for c in 5 6 7; do
     out=$(bin/ysd-sim -q -sd 8003a -sdbad 6:$c -S $B/pat8.img build/t_sd8003a_f.hex 2>&1 | tr '\n' ' ')
     want="code=$c clocks=short PASS "; [ $c = 7 ] && want="code=7 clocks=long PASS "
@@ -568,6 +571,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(rv p8001 -R 2000 -i build/sd/in20.txt); echo "$out" | grep -q "p8001: PASS" && ok "conformance YSD8001 (RTL): same program as the simulator" || bad "p8001 (RTL)" "$out"
     out=$(rv p8002); echo "$out" | grep -q "p8002: PASS" && ok "conformance YSD8002 (RTL)" || bad "p8002 (RTL)" "$out"
     out=$(rv p8003 -S build/sd/pat8.img); echo "$out" | grep -q "p8003: PASS" && ok "conformance YSD8003 (RTL)" || bad "p8003 (RTL)" "$out"
+    for t in t_sd8003a_p t_sd8003a_sc; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
+    out=$(rv t_sd8003a_p -S build/sd/pat8.img); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "1 block writes" && ok "YSD8003A (RTL): a pended write stays a write when READ_SETUP is written after the EXEC" || bad "t_sd8003a_p (RTL)" "$out"
+    out=$(rv t_sd8003a_sc -S build/sd/pat8.img -sdsc); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "sd_fail 1" && ok "YSD8003A (RTL): CMD58 with CCS = 0 (byte addressed SDSC card) fails the initialisation" || bad "t_sd8003a_sc (RTL)" "$out"
     out=$(rv p8004); echo "$out" | grep -q "p8004: PASS" && ok "conformance YSD8004 (RTL)" || bad "p8004 (RTL)" "$out"
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem

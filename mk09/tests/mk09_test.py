@@ -99,7 +99,7 @@ s = Sim()
 boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
 
 # ---- boot, the shell and the programs
-check(s.buf.find('MK09: kernel 1.6  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
+check(s.buf.find('MK09: kernel 1.7  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
 o = s.cmd('ls /')
 check(re.search(r'BIN/\s+DEV/\s+DOC/\s+ETC/\s+INC/\s+LIB/', o) is not None, 'ls / shows the directories of the volume', o)
 o = s.cmd('ls /bin')
@@ -364,6 +364,27 @@ check('RO.TXT' not in w.cmd('ls /'), 'nothing is created on a write protected ca
 w.send('shutdown\r')
 w.close()
 shutil.rmtree(work, ignore_errors=True)
+
+# ---- the disk server sleeps until the interrupt of the storage controller (MK09 1.19): a program that computes all the time (spin &) does not slow down
+# a file copy.  With the disk server spinning on SD_STAT (1.18) the copy of /bin/jwp.mx took 8.7 s next to spin and 4.9 s alone; now 5.3 s next to spin.
+aimg = os.path.join(tempfile.mkdtemp(prefix='mk09a_'), 'async.img')
+shutil.copy(IMG, aimg)
+w = Sim(img=aimg, extra=['-sd', '8003a', '-sdw'])
+boot_sim(w)
+w.send('spin &\r')
+time.sleep(2)
+w.send('time cp /bin/jwp.mx /x.tmp\r')
+o = w.expect(r'real\s+\d+m\d+\.\d\ds', 300) or ''
+m = re.search(r'real\s+(\d+)m(\d+)\.(\d\d)s', o)
+t = int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3)) / 100.0 if m else 999
+check(m is not None and t < 7.0, 'async disk: a file copy next to a program that spins takes %.2f s (< 7 s; with the disk server spinning on the card it took 8.7 s)' % t, o)
+w.send('shutdown\r')
+w.close()
+sys.path.insert(0, os.path.join(MK, 'tools'))
+import fatget as fatget_async                                         # noqa: E402
+data = open(aimg, 'rb').read()
+check(fatget_async.fat_read(data, '/x.tmp') == fatget_async.fat_read(data, '/bin/jwp.mx') != b'', 'async disk: the copy (written to the card while spin was running) is the same as the file')
+shutil.rmtree(os.path.dirname(aimg), ignore_errors=True)
 
 # ---- a volume of 128MB with a file of 36MB, copied to 72MB (the limits were 32MB for both: block numbers of 16 bit; MK09 1.18)
 import random

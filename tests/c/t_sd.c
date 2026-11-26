@@ -50,7 +50,7 @@ int main(void)
     s = SD_STAT;
     dt = __cyclo() - t0;
     CHECK(s == SD_READY);
-    CHECK(dt > 14000 && dt < 16000);                            /* 6872 (init) + 8404 (block read) estimate */
+    CHECK(dt > 14000 && dt < 16000);                            /* 7096 (init, with CMD58) + 8404 (block read) estimate */
     CHECK(SD_BUF_PTR == 0);
     CHECK(check_sector(2) == 0);
     CHECK(SD_BUF_PTR == 0);                                     /* 512 reads wrap to 0 */

@@ -31,6 +31,7 @@
 #define SD_CMD          IO8(0xFCA0)
 #define SD_ERRCODE      IO8(0xFCA1)             /* YSD8003A */
 #define SD_STAT         IO8(0xFCA2)
+#define SD_IRQCTRL      IO8(0xFCAC)             /* bit0 IRQ_EN: a pulse to the INTC (bit 1) when a command ends (done or error) */
 #define SD_LBA(n)       IO8(0xFCA4 + (n))       /* n = 0..3 (low byte first) */
 #define SD_BUFPTR_LO    IO8(0xFCA8)
 #define SD_BUFPTR_HI    IO8(0xFCA9)

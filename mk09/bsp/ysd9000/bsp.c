@@ -12,7 +12,7 @@ void bsp_timer_start(void)
     TMR_PERIOD_HI = (u8)(p >> 16);
     TMR_PERIOD_TOP = (u8)(p >> 24);
     TMR_TCR = 0x23;                 /* enable, interrupt enable, acknowledge and arm */
-    INTC_MASK = 0x06;               /* IRQ1 carries the UART receiver only (bit 0); the storage controller does not interrupt */
+    INTC_MASK = 0x04;               /* IRQ1 carries the UART receiver (bit 0) and the end of a storage command (bit 1, the disk server); the TX level (bit 2) stays masked */
 }
 
 /* IRQ0: the timer.  Acknowledge it (and arm it again) */
