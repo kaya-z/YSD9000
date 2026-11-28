@@ -4,15 +4,17 @@
 // Date    : 2026-11-28
 // History :
 //   0.1.0  2026-11-28  Initial release (Tang Nano 20K, with the HDMI screen).
+//   0.2.0  2026-11-28  Parameter OPEN: the row of a bank stays open after an access (a hit needs no ACTIVATE: 5 clocks instead of 7; another row of the bank: PRECHARGE + ACTIVATE: 10); the refresh precharges all banks first.
 // ============================================================
 // The 32 bit SDR SDRAM of the Tang Nano 20K as the "controller" of the PSRAM arbiter (ysd_psram_arb.v): the interface of the PSRAM controller of the Tang Nano 9K
 // (vendor/psram): rd / wr are one-clock pulses with addr (a byte address, 22 bits = 4 MB of the 8 MB), din and bw (byte write: the byte is din[7:0] for an even
 // address, din[15:8] for an odd one), busy is high from the clock after the pulse until the access is done (and during the initialisation), dout is the 16 bit word at the
 // address (the even byte in the low half) when busy falls.  One access = one RAS-CAS cycle with auto precharge (burst length 1, CAS latency 2): 7 clocks;
-// a pulse that comes while a refresh runs is kept.  Address: a = addr[21:2] (20 bits): column a[7:0], bank a[9:8], row a[19:10]; the half is addr[1].
+// a pulse that comes while a refresh runs is kept.  OPEN = 1: the rows stay open (no auto precharge): a hit is 5 clocks, a miss with another row open 10.  Address: a = addr[21:2] (20 bits): column a[7:0], bank a[9:8] ^ the folded row bits, row a[19:10]; the half is addr[1].
 module sdram_ctl #(
     parameter INIT_CLKS = 13500,        // 200 us at 67.5 MHz
-    parameter REF_CLKS  = 440           // one auto refresh every 6.5 us at 67.5 MHz
+    parameter REF_CLKS  = 440,          // one auto refresh every 6.5 us at 67.5 MHz
+    parameter OPEN      = 1             // 1: open rows (the refresh closes them); 0: every access is ACTIVATE, READ / WRITE with auto precharge
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -49,10 +51,26 @@ module sdram_ctl #(
     reg [21:0] a_r;
     reg [15:0] d_r;
     wire [19:0] wa = a_r[21:2];
+    reg [3:0]  open_b;                      // bank b has an open row
+    reg [9:0]  orow [0:3];
+    wire [1:0] ab = a_r[11:10] ^ a_r[13:12] ^ a_r[15:14] ^ a_r[17:16] ^ a_r[19:18] ^ a_r[21:20];   // the bank: bits 11:10 (a row of 1 KB per bank: the banks interleave) XOR the pairs of row bits (code and data in different frames fall into different banks)
+    wire       hit = OPEN && open_b[ab] && (orow[ab] == a_r[21:12]);
+    wire       anyopen = |open_b;
+    // READ / WRITE of the request in a_r (the row is open): the column in A[7:0], A10 = 1 (auto precharge) only without OPEN
+    task rw_cmd;
+        begin
+            sd_ba <= ab; sd_a <= {OPEN ? 1'b0 : 1'b1, 2'b00, wa[7:0]};
+            if (we_r) begin
+                cmd <= C_WRITE; dq_oe <= 1'b1;
+                dq_o <= by_r ? {4{a_r[0] ? d_r[15:8] : d_r[7:0]}} : {2{d_r}};
+                sd_dqm <= by_r ? ~(4'b0001 << a_r[1:0]) : (a_r[1] ? 4'b0011 : 4'b1100);
+            end else cmd <= C_READ;
+        end
+    endtask
     always @(posedge clk) begin
         cmd <= C_NOP; sd_dqm <= 4'b0000; dq_oe <= 1'b0;
         if (!rst_n) begin
-            st <= S_INIT; w <= INIT_CLKS; step <= 3'd0; refdue <= 1'b0; rcnt <= 9'd0; busy <= 1'b1; req_p <= 1'b0;
+            open_b <= 4'b0000; st <= S_INIT; w <= INIT_CLKS; step <= 3'd0; refdue <= 1'b0; rcnt <= 9'd0; busy <= 1'b1; req_p <= 1'b0;
             sd_a <= 11'd0; sd_ba <= 2'd0; dq_o <= 32'd0;
         end else begin
             if (rcnt == REF_CLKS - 1) begin rcnt <= 9'd0; refdue <= 1'b1; end else rcnt <= rcnt + 9'd1;
@@ -70,22 +88,20 @@ module sdram_ctl #(
                 end
                 S_WAIT: if (w == 14'd0) st <= nxt; else w <= w - 14'd1;
                 S_IDLE: begin
-                    if (refdue) begin cmd <= C_REF; refdue <= 1'b0; st <= S_WAIT; w <= 14'd6; nxt <= S_IDLE; end
+                    if (refdue && anyopen) begin cmd <= C_PRE; sd_a <= 11'h400; sd_ba <= 2'd0; open_b <= 4'b0000; st <= S_WAIT; w <= 14'd2; nxt <= S_IDLE; end   // PRECHARGE ALL, then the refresh
+                    else if (refdue) begin cmd <= C_REF; refdue <= 1'b0; st <= S_WAIT; w <= 14'd6; nxt <= S_IDLE; end
                     else if (req_p) begin
-                        cmd <= C_ACT; sd_ba <= a_r[11:10]; sd_a <= a_r[21:12];
-                        st <= S_RCD;
+                        if (hit) begin rw_cmd; st <= S_W1; end                                   // the row is open: READ / WRITE at once
+                        else if (OPEN && open_b[ab]) begin cmd <= C_PRE; sd_ba <= ab; sd_a <= 11'd0; open_b[ab] <= 1'b0; st <= S_WAIT; w <= 14'd2; nxt <= S_IDLE; end   // another row: close it first
+                        else begin
+                            cmd <= C_ACT; sd_ba <= ab; sd_a <= a_r[21:12];
+                            if (OPEN) begin open_b[ab] <= 1'b1; orow[ab] <= a_r[21:12]; end
+                            st <= S_RCD;
+                        end
                     end
                 end
                 S_RCD: st <= S_RW;
-                S_RW: begin
-                    sd_ba <= wa[9:8]; sd_a <= {1'b1, 2'b00, wa[7:0]};
-                    if (we_r) begin
-                        cmd <= C_WRITE; dq_oe <= 1'b1;
-                        dq_o <= by_r ? {4{a_r[0] ? d_r[15:8] : d_r[7:0]}} : {2{d_r}};
-                        sd_dqm <= by_r ? ~(4'b0001 << a_r[1:0]) : (a_r[1] ? 4'b0011 : 4'b1100);
-                    end else cmd <= C_READ;
-                    st <= S_W1;
-                end
+                S_RW: begin rw_cmd; st <= S_W1; end
                 S_W1: st <= S_W2;
                 S_W2: st <= S_W3;
                 S_W3: st <= S_FIN;

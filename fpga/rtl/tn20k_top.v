@@ -1,9 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/tn20k_top.v
-// Version : 0.2.1
+// Version : 0.2.2
 // Date    : 2026-11-28
 // History :
 //   0.2.1  2026-11-28  The HDMI pairs are true LVDS (TLVDS_OBUF, LVDS25), the pixel clock divider has CALIB 1 and the PLL DEVICE GW2AR-18C: as in the matenro system, whose HDMI picture was seen on a monitor on this board.
+//   0.2.2  2026-11-28  The reset key S1 (pin 88).
 //   0.2.0  2026-11-28  The HDMI screen (YSD8005) with the kanji image from the SPI flash: psram_if + the arbiter + sdram_ctl share the SDRAM between the CPU, the screen and the loader (`TN20K_HDMI = 1, the default); `TN20K_HDMI 0: the stage 1 machine (sdram_if, no screen).
 //   0.1.0  2026-11-28  Initial release: the machine of the Tang Nano 9K (33.75 MHz build) on the Tang Nano 20K, with the YSD8007 NPU; RAM in the SDRAM of the package; no HDMI screen yet.
 // ============================================================
@@ -12,12 +13,13 @@
 // SD card in SPI mode, the YSD8007 NPU (16 block RAMs).  LEDs (on = 1, the board's LEDs are low-active):
 //   0 alive (blinks)  1 SYSTEM READY (PLL locked, reset released, SDRAM initialised)  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started  5 stopped (exit port, HALT or double fault)
 // HDMI screen (YSD8005): 640 x 480 text, the kanji image is copied from the SPI flash (0x100000, as on the 9K: openFPGALoader -o 1048576) to the SDRAM at 0x200000 after the reset.
-// Not here: a reset button (the polarity of the keys S1 / S2 is not checked).
+// The key S1 (pin 88, high when pressed: matenro's board test) resets the CPU and the SoC (the SDRAM, its controller and the kanji image stay).
 `include "tn20k_cfg.vh"
 `include "ysd8005_kanji.vh"
 module tn20k_top (
     input  wire        sys_clk,
     input  wire        uart_rx,
+    input  wire        s1,
     output wire        uart_tx,
     output wire [5:0]  led,
     output wire        sd_clk,
@@ -73,7 +75,13 @@ module tn20k_top (
     reg  [1:0]  sdr_ready_s = 2'b00;                 // into the CPU clock domain
     always @(posedge clk) sdr_ready_s <= {sdr_ready_s[0], sdr_ready67};
     wire sys_ready = rst_ok & sdr_ready_s[1];        // the SoC is held in reset until the SDRAM has been initialised
-    wire rst_n = sys_ready;
+    reg [1:0]  s1_s = 2'b00;                         // the reset key S1: synchronised, and the reset is held for 2 ms after it is released (the contact bounces)
+    reg [16:0] s1_h = 17'd0;
+    always @(posedge clk) begin
+        s1_s <= {s1_s[0], s1};
+        if (s1_s[1]) s1_h <= 17'd0; else if (!s1_h[16]) s1_h <= s1_h + 17'd1;
+    end
+    wire rst_n = sys_ready & s1_h[16];
 
     wire        dq_oe;
     wire [31:0] dq_o;
@@ -116,7 +124,10 @@ module tn20k_top (
             .m1_req(x1_req), .m1_addr(x1_addr), .m1_ack(x1_ack), .m1_rdata(x1_rdata),
             .m2_req(x2_req), .m2_addr(x2_addr), .m2_ack(x2_ack), .m2_rdata(x2_rdata),
             .m3_req(m3_req), .m3_addr(m3_addr), .m3_din(m3_din), .m3_ack(m3_ack));
-        sdram_ctl ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
+`ifndef SDRAM_OPEN
+ `define SDRAM_OPEN 1'b1
+`endif
+        sdram_ctl #(.OPEN(`SDRAM_OPEN)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
                        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                        .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
         // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)

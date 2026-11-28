@@ -14,6 +14,7 @@
 #   fpga/scripts/build20k.sh [IDE_DIR]
 # The boot ROM image is build/fpga33/kernel_fpga.hex (`make build/fpga33/kernel_fpga.hex`: the SORA kernel with the UART-boot loader).
 # Result: build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs (the kanji image: openFPGALoader -b tangnano20k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin, after the bitstream with -f)      program it with:  openFPGALoader -c ft2232 FILE (docs/FPGA20K.md 4.1)
+# SDRAM_OPEN=0: the SDRAM controller of the HDMI build without open rows (build/fpga/tn20k_c0..., for comparing the speed).
 # DBG=1: a debug build (build/fpga/tn20k_dbg...): the UART line prints "PC=XXXX F=XXXX" 4 times a second (the CPU's PC, flags) instead of the console (ysd_dbgtx.v).
 # HDMI=0: without the screen (the SoC's RAM port straight on the SDRAM; build/fpga/tn20k_nh/impl/pnr/ysd9000_tn20k_nh.fs).
 # SDRAM_PSDA (1010 default = 225 degrees: the middle of the range 112.5 - 337.5 degrees that is error free on the board (docs/FPGA20K.md 4.2); 16 values, 22.5 degrees per step): the phase of the SDRAM clock pin against the controller clock (22.5 degrees per step of the PLL's PSDA).
@@ -25,9 +26,10 @@ SUF=; HD=1
 DB=0
 if [ "${HDMI:-1}" = 0 ]; then SUF=_nh; HD=0; fi
 if [ "${DBG:-0}" = 1 ]; then SUF=${SUF}_dbg; DB=1; fi
+if [ "${SDRAM_OPEN:-1}" = 0 ]; then SUF=${SUF}_c0; fi
 B=$ROOT/build/fpga/tn20k$SUF
 mkdir -p "$B"
-printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n" > "$B/tn20k_cfg.vh"
+printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n\`define SDRAM_OPEN 1'b${SDRAM_OPEN:-1}\n" > "$B/tn20k_cfg.vh"
 [ $HD = 1 ] && printf "\`define TN20K_HDMI\n" >> "$B/tn20k_cfg.vh"
 [ $DB = 1 ] && printf "\`define TN20K_DBG\n" >> "$B/tn20k_cfg.vh"
 python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga33/kernel_fpga.hex" "$B/bootrom.mem" --fold

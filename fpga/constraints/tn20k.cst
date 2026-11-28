@@ -8,6 +8,9 @@ IO_LOC "uart_tx" 69;
 IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
 IO_LOC "uart_rx" 70;
 IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+// the key S1 (high when pressed): the reset
+IO_LOC "s1" 88;
+IO_PORT "s1" IO_TYPE=LVCMOS33 PULL_MODE=DOWN;
 // LEDs (low = on)
 IO_LOC "led[0]" 15;
 IO_LOC "led[1]" 16;

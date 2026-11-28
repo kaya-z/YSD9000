@@ -18,7 +18,7 @@ for P in ${PHASES:-0000 0100 1000 1100}; do
 B=$ROOT/build/fpga/tn20k_test_$P
 mkdir -p "$B"
 printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b$P\n" > "$B/tn20k_cfg.vh"
-grep -v "sd_" "$HERE/constraints/tn20k.cst" > "$B/pins.cst"      # (the SD pins are not in this design)
+grep -v "sd_\|\"s1\"" "$HERE/constraints/tn20k.cst" > "$B/pins.cst"      # (the SD pins are not in this design)
 cp "$HERE/constraints/tn20k.sdc" "$B/timing.sdc"
 cat > "$B/build.tcl" <<TCL
 set_device -name GW2AR-18C GW2AR-LV18QN88C8/I7
