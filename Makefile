@@ -196,13 +196,16 @@ $(BUILD)/pat3k.bin: $(YMKDISK)
 	@mkdir -p $(BUILD)
 	$(YMKDISK) -o $@ -p 6
 SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) $(BASICFILES) \
-          -a /bin/digits=$(BUILD)/uc/digits.yxe -a /data/digits.bin=$(BUILD)/demo/digits.bin \
+          -a /bin/digits=$(BUILD)/uc/digits.yxe -a /data/digits.bin=$(BUILD)/demo/digits.bin -a /bin/lm=$(BUILD)/uc/lm.yxe -a /data/lm.bin=$(BUILD)/demo/lm.bin \
           -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
-SDDEPS  = $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+SDDEPS  = $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(BUILD)/demo/lm.bin $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
 # the NPU digit demo (os/user/digits.c): the weights are trained on the PC (numpy; about 40 s)
 $(BUILD)/demo/digits.bin: tools/npu_digits.py
 	@mkdir -p $(BUILD)/demo
-	python3 tools/npu_digits.py -o $@ --epochs 12 > $(BUILD)/demo/digits.log
+	python3 tools/npu_digits.py -o $@ --epochs 24 --per 40 > $(BUILD)/demo/digits.log
+$(BUILD)/demo/lm.bin: tools/npu_lm.py tools/lm_corpus.txt
+	@mkdir -p $(BUILD)/demo
+	python3 tools/npu_lm.py -o $@ > $(BUILD)/demo/lm.log
 $(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
 	$(YMKDISK) -o $@ $(SDFILES)
 $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDEPS)

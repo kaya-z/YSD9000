@@ -4,13 +4,15 @@
  * Date    : 2026-11-28
  * History :
  *   0.1.0  2026-11-28  Initial release.
+ *   0.2.0  2026-11-28  The screen of the board has 80 x 25 characters (0.1.0 assumed 30 rows: the lower part was written over the last row): a 14 x 14 board
+ *                      (every cell is 2 x 2 pixels of the network's 28 x 28 input, drawn with the full width square of the font), the confidence of the ten
+ *                      digits as bars, the clocks of the NPU and of the CPU below.
  * ============================================================ */
-/* /bin/digits: the handwritten digit demo of the YSD8007 NPU.  Draw a digit on the 28 x 28 board with the keys, press Enter: the NPU reads it
+/* /bin/digits: the handwritten digit demo of the YSD8007 NPU.  Draw a digit on the 14 x 14 board with the keys, press Enter: the NPU reads it
  * (784 -> 32 -> 10, INT8: two GEMV and an ARGMAX) and the same network is computed by the CPU for the comparison of the clocks.
  * The weights are /data/digits.bin (tools/npu_digits.py, trained on the PC).  Needs the NPU window (F_NPU: the process server gives it to
- * this program by its name) and the screen (80 x 30, UTF-8, ANSI) on the console.
- *   arrows / hjkl / wasd  move      space  pen up / down      x  toggle the pixel      t  thick pen      c  clear
- *   n  the next sample digit        Enter  recognise          q  quit                                                           */
+ * this program by its name) and the screen (80 x 25, UTF-8, ANSI) on the console.
+ *   arrows / hjkl / wasd  move      space  pen up / down      x  toggle the cell      c  clear      n  the next sample digit      Enter  recognise      q  quit */
 #include <stdio.h>
 #include <string.h>
 #include "ysdos.h"
@@ -19,6 +21,7 @@
 #define NIN 784
 #define H1  32
 #define NOUT 10
+#define BW  14                              /* the board: 14 x 14 cells, every cell is 2 x 2 pixels of the 28 x 28 image */
 #define L_A1  0x0000u                       /* NPU local memory map */
 #define L_A2  0x6200u
 #define L_X   0x6400u
@@ -27,14 +30,14 @@
 #define L_B1  0x6780u
 #define L_B2  0x6800u
 
-static unsigned char img[NIN];              /* the board: 0 or 127 */
+static unsigned char img[NIN];              /* the image of the network: 0 or 127 */
+static unsigned char board[BW][BW];         /* the board: 0 or 1 */
 static signed char   w1[H1 * NIN];          /* the weights in the RAM (the CPU's own computation) */
 static signed char   w2[NOUT * H1];
 static long          b1[H1], b2[NOUT];
-static unsigned long samp_off;               /* where the sample digits start in the file */
 static unsigned      exp_tab[64];
 static int           sh1, sh2, nsamp;
-static unsigned char buf[512];
+static unsigned long samp_off;              /* where the sample digits start in the file */
 
 static void putn(unsigned long v)           /* an unsigned number */
 {
@@ -43,8 +46,10 @@ static void putn(unsigned long v)           /* an unsigned number */
     while (v) { t[i++] = (char)('0' + (int)(v % 10)); v /= 10; }
     while (i) putchar(t[--i]);
 }
+static void ps(const char *s) { while (*s) putchar(*s++); }
 static void at(int r, int c) { putchar(27); putchar('['); putn((unsigned)r); putchar(';'); putn((unsigned)c); putchar('H'); }
-static void sgr(int n) { putchar(27); putchar('['); putn((unsigned)n); putchar('m'); }
+static void sgr(const char *s) { putchar(27); putchar('['); ps(s); putchar('m'); }
+static void spaces(int n) { while (n-- > 0) putchar(' '); }
 
 /* ---- the file of the weights */
 static int rd(unsigned long off, void *p, unsigned n)
@@ -75,7 +80,6 @@ static int load(void)
     int i;
     if (rd(0, h, 16) || memcmp(h, "DGT1", 4)) return -1;
     sh1 = (int)u16(h + 4); sh2 = (int)u16(h + 6); nsamp = (int)u16(h + 8);
-    if (nsamp > 20) nsamp = 20;
     if (rd(16, t, 128)) return -1;
     for (i = 0; i < 64; i++) exp_tab[i] = u16(t + 2 * i);
     if (rd(o, w1, sizeof w1)) return -1;
@@ -107,7 +111,7 @@ static int gemv(unsigned a, unsigned x, unsigned y, unsigned rows, unsigned cols
 }
 
 static signed char score[NOUT];
-static unsigned long npu_total, npu_core;
+static unsigned long npu_total, npu_core, cpu_clk;
 
 static int npu_recognise(void)
 {
@@ -132,7 +136,6 @@ static int npu_recognise(void)
 
 /* ---- the same network on the CPU */
 static signed char hid[H1];
-static unsigned long cpu_clk;
 static int cpu_recognise(void)
 {
     signed char cs[NOUT];
@@ -158,72 +161,85 @@ static int cpu_recognise(void)
     return best;
 }
 
-/* ---- the screen: the board is 28 rows; a pixel is a full width cell of 2 columns */
-static int cx = 14, cy = 14, pen, thick;
+/* ---- the screen (80 x 25): the board at the left (14 rows of 14 cells, a cell is a full width square of 2 columns), the bars at the right */
+static int cx = 7, cy = 7, pen;
 static void cell(int x, int y, int cur)
 {
-    at(y + 1, 3 + 2 * x);
-    if (cur) sgr(43); else if (img[y * 28 + x]) sgr(47); else sgr(40);
-    if (!cur && !img[y * 28 + x]) { sgr(37); putchar(' '); putchar('.'); } else { putchar(' '); putchar(' '); }
-    sgr(0);
+    at(4 + y, 4 + 2 * x);
+    if (cur) { sgr("1;33"); ps(board[y][x] ? "■" : "□"); }
+    else if (board[y][x]) { sgr("1;37"); ps("■"); }
+    else { sgr("34"); ps("・"); }
+    sgr("0");
 }
-static void redraw(void)
+static void to_image(void)
 {
     int x, y;
-    sgr(0); putchar(27); putchar('['); putchar('2'); putchar('J');
-    for (y = 0; y < 28; y++) for (x = 0; x < 28; x++) cell(x, y, x == cx && y == cy);
+    memset(img, 0, sizeof img);
+    for (y = 0; y < BW; y++) for (x = 0; x < BW; x++) if (board[y][x]) {
+        img[(2 * y) * 28 + 2 * x] = img[(2 * y) * 28 + 2 * x + 1] = img[(2 * y + 1) * 28 + 2 * x] = img[(2 * y + 1) * 28 + 2 * x + 1] = 127;
+    }
 }
-static void set(int x, int y)
+static void draw_board(void)
 {
-    if (x < 0 || y < 0 || x > 27 || y > 27) return;
-    img[y * 28 + x] = 127; cell(x, y, 0);
+    int x, y;
+    for (y = 0; y < BW; y++) for (x = 0; x < BW; x++) cell(x, y, x == cx && y == cy);
 }
-static void stamp(void)
+static void pen_line(void)
 {
-    set(cx, cy);
-    if (thick) { set(cx + 1, cy); set(cx, cy + 1); set(cx + 1, cy + 1); }
+    at(18, 3); spaces(40); at(18, 3);
+    if (pen) { sgr("1;32"); ps("ペン: 下げ（動くと描く）"); } else { sgr("1;30"); ps("ペン: 上げ（スペースで描き始める）"); }
+    sgr("0"); spaces(2);
 }
+static void panel(void)
+{
+    sgr("0"); putchar(27); ps("[2J");
+    at(1, 1); sgr("1;37;44"); ps(" YSD8007 NPU   手書き数字認識（784 → 32 → 10）"); spaces(27); sgr("0");
+    at(3, 3); sgr("36"); ps("描く"); sgr("0");
+    at(3, 36); sgr("36"); ps("判定（確信度）"); sgr("0");
+    at(23, 3); ps("移動: 矢印 / hjkl / wasd   ペン: スペース   反転: x");
+    at(24, 3); ps("消す: c    手本: n    判定: Enter    終了: q");
+    draw_board(); pen_line();
+}
+static void clear_result(void)
+{
+    int i;
+    for (i = 0; i < NOUT; i++) { at(4 + i, 36); spaces(42); }
+    at(15, 36); spaces(42);
+    for (i = 19; i <= 21; i++) { at(i, 3); spaces(76); }
+}
+static void result(int npu, int cpu)
+{
+    unsigned sum = 0, i, p[NOUT];
+    int mx = score[npu];
+    for (i = 0; i < NOUT; i++) { int d = mx - score[i]; sum += d > 63 ? 0 : exp_tab[d]; }
+    for (i = 0; i < NOUT; i++) { int d = mx - score[i]; p[i] = sum ? (unsigned)(((unsigned long)(d > 63 ? 0 : exp_tab[d]) * 100UL) / sum) : 0; }
+    for (i = 0; i < NOUT; i++) {
+        unsigned n = p[i] * 18 / 100, k;
+        at(4 + (int)i, 36); sgr((int)i == npu ? "1;33" : "0"); putn(i);
+        at(4 + (int)i, 38); if (p[i] < 10) putchar(' '); if (p[i] < 100) putchar(' '); putn(p[i]); putchar('%');
+        at(4 + (int)i, 44); sgr((int)i == npu ? "1;32" : "34");
+        for (k = 0; k < 18; k++) ps(k < n ? "■" : "　");
+        sgr("0");
+    }
+    at(15, 36); sgr("1;33"); ps("答え: "); putn((unsigned)npu); sgr("0"); ps(cpu == npu ? "   （CPU も同じ答え）" : "   （CPU と答えが違う！）");
+    at(19, 3); sgr("36"); ps("NPU"); sgr("0"); ps("  "); putn(npu_core); ps(" クロック   ← 25,408 回の積和（784×32 + 32×10）");
+    at(20, 3); sgr("36"); ps("CPU"); sgr("0"); ps("  "); putn(cpu_clk); ps(" クロック   ← 同じ計算をソフトウェアで");
+    at(21, 3); sgr("1;33"); ps("NPU は CPU の約 "); putn(npu_core ? cpu_clk / npu_core : 0); ps(" 倍速い"); sgr("0");
+    ps("（盤面を送る時間を入れても約 "); putn(npu_total ? cpu_clk / npu_total : 0); ps(" 倍）");
+}
+
+static void put_cell(int x, int y) { board[y][x] = 1; cell(x, y, x == cx && y == cy); }
 static void move(int dx, int dy)
 {
     int ox = cx, oy = cy;
     cx += dx; cy += dy;
-    if (cx < 0) cx = 0; if (cx > 27) cx = 27; if (cy < 0) cy = 0; if (cy > 27) cy = 27;
+    if (cx < 0) cx = 0;
+    if (cx >= BW) cx = BW - 1;
+    if (cy < 0) cy = 0;
+    if (cy >= BW) cy = BW - 1;
+    if (pen) board[cy][cx] = 1;
     cell(ox, oy, 0);
-    if (pen) stamp();
     cell(cx, cy, 1);
-}
-static void panel(void)
-{
-    at(1, 62);  puts("YSD8007 NPU");
-    at(2, 62);  puts("digit demo");
-    at(4, 62);  puts("arrows hjkl wasd");
-    at(5, 62);  puts("space  pen");
-    at(6, 62);  puts("x  pixel");
-    at(7, 62);  puts("t  thick pen");
-    at(8, 62);  puts("c  clear");
-    at(9, 62);  puts("n  sample");
-    at(10, 62); puts("Enter  judge");
-    at(11, 62); puts("q  quit");
-}
-static void status(void)
-{
-    at(13, 62); puts(pen ? "pen: down " : "pen: up   ");
-    at(14, 62); puts(thick ? "thick     " : "thin      ");
-}
-static void result(int npu, int cpu)
-{
-    unsigned sum = 0, pct, i;
-    int mx = score[npu];
-    for (i = 0; i < NOUT; i++) { int d = mx - score[i]; sum += d > 63 ? 0 : exp_tab[d]; }
-    pct = sum ? (unsigned)((25600UL) / sum) : 0;
-    at(16, 62); puts("answer:           ");
-    at(16, 70); putn((unsigned)npu); puts("  ("); putn(pct); puts("%)  ");
-    at(18, 62); puts("NPU compute   "); at(19, 62); putn(npu_core); puts(" clk    ");
-    at(20, 62); puts("NPU with I/O  "); at(21, 62); putn(npu_total); puts(" clk    ");
-    at(23, 62); puts("CPU only      "); at(24, 62); putn(cpu_clk); puts(" clk    ");
-    at(26, 62); puts("x "); putn(npu_core ? cpu_clk / npu_core : 0); puts(" (compute)    ");
-    at(27, 62); puts("x "); putn(npu_total ? cpu_clk / npu_total : 0); puts(" (with I/O)    ");
-    at(28, 62); puts(cpu == npu ? "CPU = NPU      " : "CPU != NPU !!  ");
 }
 
 int main(void)
@@ -231,8 +247,7 @@ int main(void)
     puts("digits: loading /data/digits.bin ...");
     if (load()) { puts("digits: cannot read /data/digits.bin (tools/npu_digits.py)"); return 1; }
     if (NPU_ID != 0x8007) { puts("digits: no NPU (the NPU window needs F_NPU)"); return 2; }
-    redraw(); panel(); status();
-    cell(cx, cy, 1);
+    panel();
     for (;;) {
         int c = getchar();
         if (c == 27) {
@@ -244,26 +259,34 @@ int main(void)
         else if (c == 'l' || c == 'd') move(1, 0);
         else if (c == 'k' || c == 'w') move(0, -1);
         else if (c == 'j' || c == 's') move(0, 1);
-        else if (c == ' ') { pen = !pen; if (pen) stamp(); status(); cell(cx, cy, 1); }
-        else if (c == 'x') { img[cy * 28 + cx] = img[cy * 28 + cx] ? 0 : 127; cell(cx, cy, 1); }
-        else if (c == 't') { thick = !thick; status(); }
-        else if (c == 'c') { memset(img, 0, sizeof img); redraw(); panel(); status(); cell(cx, cy, 1); }
+        else if (c == ' ') { pen = !pen; if (pen) put_cell(cx, cy); pen_line(); }
+        else if (c == 'x') { board[cy][cx] = !board[cy][cx]; cell(cx, cy, 1); }
+        else if (c == 'c') { memset(board, 0, sizeof board); clear_result(); draw_board(); }
         else if (c == 'n') {
             static int ns;
-            if (rd(samp_off + (unsigned long)(ns % nsamp) * (NIN + 1), img, NIN)) { at(29, 1); puts("digits: sample read error"); continue; }
+            unsigned char s[NIN];
+            int x, y;
+            if (rd(samp_off + (unsigned long)(ns % nsamp) * (NIN + 1), s, NIN)) { at(25, 1); puts("digits: sample read error"); continue; }
             ns++;
-            redraw(); panel(); status(); cell(cx, cy, 1);
+            for (y = 0; y < BW; y++) for (x = 0; x < BW; x++) {
+                int m = s[(2 * y) * 28 + 2 * x] | s[(2 * y) * 28 + 2 * x + 1] | s[(2 * y + 1) * 28 + 2 * x] | s[(2 * y + 1) * 28 + 2 * x + 1];
+                board[y][x] = m > 63;
+            }
+            clear_result(); draw_board();
         }
         else if (c == '\r' || c == '\n') {
             unsigned long t0;
-            int npu = npu_recognise(), cpu;
-            if (npu < 0) { at(16, 62); puts("NPU error      "); continue; }
+            int npu, cpu;
+            to_image();
+            at(15, 36); sgr("1;33"); ps("判定中..."); sgr("0");
+            npu = npu_recognise();
+            if (npu < 0) { at(15, 36); ps("NPU エラー          "); continue; }
             t0 = ysd_cycles();
             cpu = cpu_recognise();
             cpu_clk = ysd_cycles() - t0;
             result(npu, cpu);
         }
     }
-    at(29, 1); sgr(0); puts("digits: bye");
+    at(25, 1); sgr("0"); puts("digits: bye");
     return 0;
 }

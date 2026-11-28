@@ -558,7 +558,10 @@ echo "== NPU digit demo (os/user/digits.c: the NPU window F_NPU, weights /data/d
 B=build/digits; mkdir -p $B
 printf 'run /bin/digits\nn\n\nq\nshutdown\n' > $B/in.txt
 out=$(bin/ysd-sim -q -F -P 20000 -R 12000000 -sd 8003a -S build/disk.img -i $B/in.txt -c 4000000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
-echo "$out" | grep -q "CPU = NPU" && echo "$out" | grep -q "3569" && echo "$out" | grep -q "digits: bye" && ok "sora: the digit demo runs from the card with the NPU window (F_NPU by its name), the NPU and the CPU give the same answer, the NPU takes 3569 clocks" || bad "sora: digits demo" "$(echo "$out" | tail -12)"
+echo "$out" | grep -q "CPU も同じ答え" && echo "$out" | grep -q "3569" && echo "$out" | grep -q "digits: bye" && ok "sora: the digit demo runs from the card with the NPU window (F_NPU by its name), the NPU and the CPU give the same answer, the NPU takes 3569 clocks" || bad "sora: digits demo" "$(echo "$out" | tail -12)"
+python3 -c "import sys; sys.stdout.write('run /bin/lm\\r' + '2' * 60 + 'q\\rshutdown\\r')" > $B/lm_in.txt
+out=$(bin/ysd-sim -q -F -P 400000 -R 12000000 -sd 8003a -S build/disk.img -i $B/lm_in.txt -c 800000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
+echo "$out" | grep -q "6618" && echo "$out" | grep -q "lm: bye" && [ "$(echo "$out" | grep -ao '学習済み\|新作' | wc -l)" -ge 8 ] && ok "sora: the language model demo (/bin/lm) writes lines, the NPU takes 6618 clocks per character" || bad "sora: lm demo" "$(echo "$out" | tail -12)"
 echo "== MK09 microkernel on the YSD9000_poc (mk09/, docs/MK09.md)"
 if make mk09 >build/mk09.make.log 2>&1; then
     out=$(python3 mk09/tests/mk09_test.py 2>&1)

@@ -31,7 +31,8 @@ static const struct { const char *name; unsigned flags; } policy[] = {       /* 
     { 0, 0 }
 };
 static const struct { const char *name; unsigned flags; } sd_policy[] = {    /* privileges of programs from the card, by the file name (the last component of the path) */
-    { "digits", F_NPU },        /* the NPU demo: the NPU window only */
+    { "digits", F_NPU },        /* the NPU demos: the NPU window only */
+    { "lm", F_NPU },
     { 0, 0 }
 };
 static const char *alias[][2] = { { "dhrystone", "dhry" }, { 0, 0 } };      /* ROM program names are at most 8 characters */

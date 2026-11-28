@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # ============================================================
 # YSD9000_poc  tools/npu_digits.py
-# Version : 0.1.1
+# Version : 0.2.0
 # Date    : 2026-11-28
 # History :
 #   0.1.0  2026-11-28  Initial release.
 #   0.1.1  2026-11-28  The sample digits are the clearest example of each digit (the largest margin).
+#   0.2.0  2026-11-28  The board of the demo is 14 x 14 (every cell 2 x 2 pixels): 60% of the training pictures are coarse like that.
 # ============================================================
 # The handwritten digit demo of the YSD8007 NPU: trains a 784-32-10 network on the PC (numpy only), quantises it to INT8 exactly as the NPU computes
 # it (GEMV: INT32 accumulate, bias, rounding right shift, ReLU, saturation) and writes the weight file for the board (/data/digits.bin).
@@ -47,7 +48,7 @@ def font_files():
             pass
     return out
 
-def render(ft, ch, rng):
+def render(ft, ch, rng, coarse=None):
     """one 28 x 28 image (float 0..1) of the digit ch in the font ft with random geometry"""
     S = 64
     im = Image.new('L', (S, S), 0)
@@ -75,12 +76,17 @@ def render(ft, ch, rng):
     if r < 0.35: out = out.filter(ImageFilter.MaxFilter(3))             # thick strokes (a pen that draws 2 cells wide)
     elif r < 0.5: out = out.filter(ImageFilter.GaussianBlur(0.8))
     a = np.asarray(out, dtype=np.float32) / 255.0
+    if coarse is None: coarse = rng.random() < 0.6
+    if coarse:                                                           # the 14 x 14 board of the demo: every cell is 2 x 2 pixels, on or off
+        c14 = a.reshape(14, 2, 14, 2).max(axis=(1, 3))
+        a = np.kron((c14 > rng.uniform(0.3, 0.6)).astype(np.float32), np.ones((2, 2), np.float32))
+        return a
     if rng.random() < 0.4:                                               # the board's drawing: cells are on or off
         a = (a > rng.uniform(0.25, 0.6)).astype(np.float32)
     a = a + np.array([rng.gauss(0, 0.03) for _ in range(784)], dtype=np.float32).reshape(28, 28) * (rng.random() < 0.5)
     return np.clip(a, 0, 1)
 
-def make(fonts, per, seed):
+def make(fonts, per, seed, coarse=None):
     rng = random.Random(seed)
     X, Y = [], []
     for f in fonts:
@@ -88,7 +94,7 @@ def make(fonts, per, seed):
         except Exception: continue
         for dgt in range(10):
             for _ in range(per):
-                a = render(ft, str(dgt), rng)
+                a = render(ft, str(dgt), rng, coarse)
                 if a is not None:
                     X.append(a.reshape(-1)); Y.append(dgt)
     return np.array(X, dtype=np.float32), np.array(Y, dtype=np.int64)
@@ -162,12 +168,15 @@ def main():
     fv, ft = fonts[:nv], fonts[nv:]
     print('%d fonts: %d for training, %d held out' % (len(fonts), len(ft), len(fv)))
     X, Y = make(ft, a.per, a.seed); Xv, Yv = make(fv, 6, a.seed + 1)
+    Xc, Yc = make(fv, 4, a.seed + 2, True)                              # held-out fonts, only the coarse 14 x 14 pictures
     print('training images %d, held-out images %d' % (len(X), len(Xv)))
     W1, b1, W2, b2 = train(X, Y, Xv, Yv, a.epochs, a.seed)
     q = quantise(W1, b1, W2, b2, X[:6000])
     W1q, b1q, W2q, b2q, sh1, sh2, ls = q
     ok = sum(infer(W1q, b1q, W2q, b2q, sh1, sh2, Xv[i].reshape(-1))[1] == Yv[i] for i in range(len(Xv)))
     print('INT8 (NPU arithmetic) accuracy on held-out fonts: %.2f%%   (shifts %d %d, score scale %.4f)' % (100 * ok / len(Xv), sh1, sh2, ls))
+    okc = sum(infer(W1q, b1q, W2q, b2q, sh1, sh2, Xc[i].reshape(-1))[1] == Yc[i] for i in range(len(Xc)))
+    print('INT8 accuracy on the coarse 14 x 14 pictures of held-out fonts: %.2f%%' % (100 * okc / len(Xc)))
     # samples for the board: one clean digit per class from the held-out fonts, then a few more
     rng = random.Random(a.seed + 7)
     samp = []
