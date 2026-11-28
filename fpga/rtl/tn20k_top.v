@@ -1,17 +1,19 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/tn20k_top.v
-// Version : 0.1.0
+// Version : 0.2.0
 // Date    : 2026-11-28
 // History :
+//   0.2.0  2026-11-28  The HDMI screen (YSD8005) with the kanji image from the SPI flash: psram_if + the arbiter + sdram_ctl share the SDRAM between the CPU, the screen and the loader (`TN20K_HDMI = 1, the default); `TN20K_HDMI 0: the stage 1 machine (sdram_if, no screen).
 //   0.1.0  2026-11-28  Initial release: the machine of the Tang Nano 9K (33.75 MHz build) on the Tang Nano 20K, with the YSD8007 NPU; RAM in the SDRAM of the package; no HDMI screen yet.
 // ============================================================
 // Sipeed Tang Nano 20K (GW2AR-LV18QN88C8/I7): the YSD9000_poc machine.  27 MHz crystal -> 67.5 MHz (SDRAM controller) and 33.75 MHz (CPU, SoC).
 // RAM 512 KB in the 32 bit SDR SDRAM of the package (sdram_if.v), boot ROM / boot RAM in block RAM, console = the USB serial port of the BL616 (9600 8N1),
 // SD card in SPI mode, the YSD8007 NPU (16 block RAMs).  LEDs (on = 1, the board's LEDs are low-active):
 //   0 alive (blinks)  1 SYSTEM READY (PLL locked, reset released, SDRAM initialised)  2 SD card ready (steady) / initialisation failed (blinking)  3 SD busy / init  4 OS started  5 stopped (exit port, HALT or double fault)
-// Not here yet: the HDMI screen (YSD8005; the 20K has the connector and the 13 block RAMs it needs: the SoC parameter HDMI = 1 and a share of the SDRAM for its readers),
-// a reset button (the polarity of the keys S1 / S2 is not checked).
+// HDMI screen (YSD8005): 640 x 480 text, the kanji image is copied from the SPI flash (0x100000, as on the 9K: openFPGALoader -o 1048576) to the SDRAM at 0x200000 after the reset.
+// Not here: a reset button (the polarity of the keys S1 / S2 is not checked).
 `include "tn20k_cfg.vh"
+`include "ysd8005_kanji.vh"
 module tn20k_top (
     input  wire        sys_clk,
     input  wire        uart_rx,
@@ -21,6 +23,16 @@ module tn20k_top (
     output wire        sd_mosi,
     input  wire        sd_miso,
     output wire        sd_cs,
+`ifdef TN20K_HDMI
+    output wire        tmds_clk_p,           // YSD8005 HDMI (DVI) output
+    output wire        tmds_clk_n,
+    output wire [2:0]  tmds_d_p,
+    output wire [2:0]  tmds_d_n,
+    output wire        flash_csb,            // the SPI flash of the board (MSPI pins, GPIO after the configuration): the kanji image of the HDMI screen
+    output wire        flash_clk,
+    output wire        flash_mosi,
+    input  wire        flash_miso,
+`endif
     // the SDRAM in the package (the pins are fixed by the device: no LOC)
     output wire        O_sdram_clk,
     output wire        O_sdram_cke,
@@ -33,6 +45,11 @@ module tn20k_top (
     output wire [1:0]  O_sdram_ba,
     inout  wire [31:0] IO_sdram_dq
 );
+`ifdef TN20K_HDMI
+    localparam HDMI = 1;
+`else
+    localparam HDMI = 0;
+`endif
     localparam [31:0] CPU_HZ = 32'd33_750_000;
     wire clk67, clk_p, clk, locked;                 // clk67: SDRAM controller;  clk_p: SDRAM clock pin;  clk: CPU and SoC
     tn20k_pll #(.PSDA(`SDRAM_PSDA)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
@@ -44,17 +61,17 @@ module tn20k_top (
     end
     reg rst_ok = 1'b0;
     always @(posedge clk) rst_ok <= (por == 16'hFFFF);
-    reg [1:0] rst67 = 2'b00;                         // the reset of the SDRAM controller: released in the 67.5 MHz domain when the PLL is locked
+    reg [1:0] rst67 = 2'b00;                         // the reset of the SDRAM side: released in the 67.5 MHz domain when the PLL is locked
     always @(posedge clk67) rst67 <= {rst67[0], locked};
     wire rst_n67 = rst67[1];
 
     wire        ram_req, ram_we, ram_byte, ram_ack;
     wire [18:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
-    wire        sd_ready67;
-    reg  [1:0]  sd_ready_s = 2'b00;                  // into the CPU clock domain
-    always @(posedge clk) sd_ready_s <= {sd_ready_s[0], sd_ready67};
-    wire sys_ready = rst_ok & sd_ready_s[1];         // the SoC is held in reset until the SDRAM has been initialised
+    wire        sdr_ready67;                         // the SDRAM is initialised (clk67 domain)
+    reg  [1:0]  sdr_ready_s = 2'b00;                 // into the CPU clock domain
+    always @(posedge clk) sdr_ready_s <= {sdr_ready_s[0], sdr_ready67};
+    wire sys_ready = rst_ok & sdr_ready_s[1];        // the SoC is held in reset until the SDRAM has been initialised
     wire rst_n = sys_ready;
 
     wire        dq_oe;
@@ -63,9 +80,80 @@ module tn20k_top (
     wire [3:0]  sd_dqm;
     wire [10:0] sd_a;
     wire [1:0]  sd_ba;
-    sdram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
-                  .ack(ram_ack), .rdata(ram_rdata), .ready(sd_ready67), .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
-                  .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
+    wire        x1_req, x1_ack, x2_req, x2_ack, kanji_ok;
+    wire [21:0] x1_addr, x2_addr;
+    wire [15:0] x1_rdata, x2_rdata;
+    wire clk_pix, hlocked, rst_pix;
+    wire [9:0] tmds_b, tmds_g, tmds_r;
+`ifdef TN20K_HDMI                                    // (preprocessor, not generate: the instance names stay flat for the timing constraints: phy/pll, phy/hdiv)
+        // SDRAM: master 0 the CPU (psram_if), master 1 the decoder of the HDMI screen, master 2 its glyph engine, master 3 the kanji loader (ysd_psram_arb.v)
+        wire        m0_req, m0_we, m0_byte, m0_ack, ps_rd, ps_wr, ps_bw, ps_busy;
+        wire [21:0] m0_addr, ps_addr;
+        wire [15:0] m0_wdata, m0_rdata, ps_din, ps_dout;
+        reg         m3_req = 1'b0;
+        wire        m3_ack, ld_wr, ld_done;
+        wire [21:0] ld_addr;
+        wire [7:0]  ld_data;
+        reg  [21:0] m3_addr;
+        reg  [7:0]  m3_din;
+        always @(posedge clk67) begin                    // the loader's one-clock write pulse becomes a request that is held until the acknowledge
+            if (m3_ack) m3_req <= 1'b0;
+            if (ld_wr) begin m3_req <= 1'b1; m3_addr <= ld_addr; m3_din <= ld_data; end
+        end
+        reg ready67 = 1'b0;
+        always @(posedge clk67) begin
+            if (!rst_n67) ready67 <= 1'b0;
+            else if (!ps_busy) ready67 <= 1'b1;
+        end
+        assign sdr_ready67 = ready67;
+        psram_if #(.SEQ(1'b0)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+                      .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
+                      .m0_ack(m0_ack), .m0_rdata(m0_rdata));
+        ysd_psram_arb arb (
+            .clk(clk67), .rst(!rst_n67), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_dout(ps_dout), .c_busy(ps_busy),
+            .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata), .m0_ack(m0_ack), .m0_rdata(m0_rdata),
+            .m1_req(x1_req), .m1_addr(x1_addr), .m1_ack(x1_ack), .m1_rdata(x1_rdata),
+            .m2_req(x2_req), .m2_addr(x2_addr), .m2_ack(x2_ack), .m2_rdata(x2_rdata),
+            .m3_req(m3_req), .m3_addr(m3_addr), .m3_din(m3_din), .m3_ack(m3_ack));
+        sdram_ctl ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
+                       .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
+                       .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
+        // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
+        reg ld_start = 1'b0, ld_started = 1'b0;
+        always @(posedge clk67) begin
+            ld_start <= 1'b0;
+            if (!rst_n67) ld_started <= 1'b0;
+            else if (ready67 && !ld_started) begin ld_start <= 1'b1; ld_started <= 1'b1; end
+        end
+        localparam [18:0] KJ_SIZE_W = `KJ_SIZE;
+        wire fl_cs, fl_clk, fl_mosi;
+        reg  fl_cs_r = 1'b1, fl_clk_r = 1'b0, fl_mosi_r = 1'b1;       // the pins are driven from registers of their own
+        always @(posedge clk67) begin fl_cs_r <= fl_cs; fl_clk_r <= fl_clk; fl_mosi_r <= fl_mosi; end
+        assign flash_csb = fl_cs_r;  assign flash_clk = fl_clk_r;  assign flash_mosi = fl_mosi_r;
+        ysd8005_loader loader (
+            .clk(clk67), .rst(!rst_n67), .start(ld_start), .j_flash(`KJ_FLASH), .j_psram(`KJ_PSRAM), .j_size(KJ_SIZE_W), .j_magic(1'b1),
+            .done(ld_done), .ok(kanji_ok), .fl_cs(fl_cs), .fl_clk(fl_clk), .fl_mosi(fl_mosi), .fl_miso(flash_miso),
+            .wr(ld_wr), .wr_addr(ld_addr), .wr_data(ld_data), .busy(m3_req), .dbg());
+        // YSD8005: the pixel clock (25.2 MHz) from its own PLL
+        reg  [3:0] rpx = 4'hf;
+        always @(posedge clk_pix or negedge hlocked) begin
+            if (!hlocked) rpx <= 4'hf;
+            else          rpx <= {rpx[2:0], 1'b0};
+        end
+        assign rst_pix = rpx[3];
+        ysd8005_phy phy (
+            .clkin(sys_clk), .clk_pix(clk_pix), .locked(hlocked), .rst_pix(rst_pix),
+            .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r),
+            .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
+`else                                                 // stage 1: the SoC's RAM port straight on the SDRAM, no screen
+        wire rdy;
+        sdram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+                      .ack(ram_ack), .rdata(ram_rdata), .ready(rdy), .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
+                      .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
+        assign sdr_ready67 = rdy;
+        assign x1_req = 1'b0; assign x1_addr = 22'd0; assign x2_req = 1'b0; assign x2_addr = 22'd0; assign kanji_ok = 1'b0;
+        assign clk_pix = 1'b0; assign hlocked = 1'b0; assign rst_pix = 1'b1;
+`endif
     assign IO_sdram_dq   = dq_oe ? dq_o : 32'bz;
     assign O_sdram_clk   = clk_p;
     assign O_sdram_cke   = sd_cke;
@@ -82,13 +170,13 @@ module tn20k_top (
     wire [4:0] dbg;
     wire       os_run;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd3515), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1), .CLK_HZ(CPU_HZ), .CPU_MERGE(1'b0), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(1'b0), .NPU(1'b1)) soc (
+                .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1), .CLK_HZ(CPU_HZ), .CPU_MERGE(1'b0), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
-        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(1'b0), .rst_pix(1'b1), .pix_locked(1'b0),
-        .clk_ps(clk67), .rst_ps(!rst_n67), .kanji_ok(1'b0),
-        .x1_req(), .x1_addr(), .x1_ack(1'b0), .x1_rdata(16'd0), .x2_req(), .x2_addr(), .x2_ack(1'b0), .x2_rdata(16'd0),
-        .tmds_b(), .tmds_g(), .tmds_r(), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
+        .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
+        .clk_ps(clk67), .rst_ps(!rst_n67), .kanji_ok(kanji_ok),
+        .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
         .dbg_pc(), .dbg_boundary());
 
     reg [24:0] hb;

@@ -81,3 +81,12 @@ $(BUILD)/soc_sdf/Vysd_soc: $(SD_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b1 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_sdf $(SD_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+
+# the RAM path of the Tang Nano 20K with the HDMI screen (soc_sdh.v): psram_if, the arbiter, sdram_ctl, the SDRAM model, the kanji loader with a model of the SPI flash (build/fpga/kanji.hex);
+# `tb_ps -R 2 -screen FILE` writes the screen.  ROM_FOLD = 0 for the conformance tests
+SDH_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8005_loader.v psram_if.v ysd_psram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/spiflash_model.v $(CURDIR)/soc_sdh.v
+soc_sdh: $(BUILD)/soc_sdh/Vysd_soc
+$(BUILD)/soc_sdh/Vysd_soc: $(SDH_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -CFLAGS -DHAS_SCREEN -Mdir $(BUILD)/soc_sdh $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc

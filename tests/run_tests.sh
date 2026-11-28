@@ -564,7 +564,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 soc_sd soc_sdf >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 soc_sd soc_sdf soc_sdh >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_inline t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         make -s build/$t.hex >/dev/null 2>&1             # (a program that is new is not built by anything else)
@@ -595,6 +595,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     rs() { _t=$1; shift; timeout 600 build/fpga/soc_sd/Vysd_soc +rom=build/periph/$_t.mem -R 2 "$@" 2>&1; }
     out=$(rs p8007); echo "$out" | grep -q "p8007: PASS" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path (sdram_if + SDRAM model, no protocol error): YSD8007 conformance" || bad "p8007 (SDRAM path)" "$out"
     out=$(rs p8007r | grep "^p8007r hash"); [ -n "$outs" ] && [ "$out" = "$outr" ] && ok "Tang Nano 20K RAM path: the random NPU runs give the same hash as the simulator" || bad "p8007r (SDRAM path)" "$out"
+    # the HDMI screen on the SDRAM path (psram_if + arbiter + sdram_ctl + the kanji loader from a model of the SPI flash): the kanji test program shows the same screen as the simulator
+    out=$(timeout 800 build/fpga/soc_sdh/Vysd_soc +rom=build/periph/p8005k.mem -R 2 -screen build/p8005k.sdh.scr 2>&1); cmp -s build/p8005k.sim.scr build/p8005k.sdh.scr && echo "$out" | grep -q "p8005k: PASS" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K HDMI: the kanji image goes from the flash model through the loader to the SDRAM, the screen (decoder, glyph engine reading the SDRAM) is the same as the simulator's, no protocol error" || bad "p8005k (SDRAM path) screen" "$out"
+    out=$(timeout 800 build/fpga/soc_sdh/Vysd_soc +rom=build/periph/p8007r.mem -R 2 2>&1 | grep "^p8007r hash"); [ "$out" = "$outr" ] && ok "Tang Nano 20K HDMI: the random NPU runs give the same hash while the screen reads the SDRAM" || bad "p8007r (SDRAM path with the screen)" "$out"
     out=$(timeout 900 build/fpga/soc_sdf/Vysd_soc -S build/disk.img -R 2 -b 60 -c 100000000 2>&1)
     echo "$out" | grep -q "^sora> " && echo "$out" | grep -q "512 KB RAM" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path: SORA boots from the SD card image to the shell with its RAM in the SDRAM model (all of the 512 KB, refresh, no protocol error)" || bad "SDRAM path boot" "$(echo "$out" | tail -5)"
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"

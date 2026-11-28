@@ -5,6 +5,7 @@
 // History :
 //   0.1.0  2026-10-25  -S image: an SD card (the model of tb_soc.cpp).
 //   0.1.0  2026-10-20  Initial release.
+//   0.1.0  2026-11-28  -screen FILE (the model with the HDMI screen: soc_sdh, built with -DHAS_SCREEN).
 //   0.1.0  2026-11-28  -R n: the ratio of clk_ps to clk (18 for the PSRAM path, 2 for the SDRAM path of the Tang Nano 20K).
 // ============================================================
 // Verilator testbench of ysd_soc_ps (the SoC with the RAM path of the board: PSRAM clock 18 x CPU clock, model of the PSRAM controller): runs a program that is in
@@ -128,12 +129,13 @@ int main(int argc, char **argv)
     bool stats = false;
     int ratio = 18;                                    // clk_ps periods per CPU clock (-R n: 2 for the SDRAM path of the Tang Nano 20K)
     uint64_t logfrom = ~0ull, nacc = 0;
-    const char *sdf = NULL;
+    const char *sdf = NULL, *screen_file = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) ratio = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];       // at the end: write the YSD8005 screen (the format of ysd-sim -screen; the model must have the screen: soc_sdh)
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-L") && i + 1 < argc) logfrom = strtoull(argv[++i], NULL, 0);     // print the bus accesses from the n-th one (30 of them)
     }
@@ -186,6 +188,19 @@ int main(int argc, char **argv)
         }
         tx_prev = l;
     }
+#ifdef HAS_SCREEN                                       // (only the model with the screen, soc_sdh: the others have no such signals)
+    if (screen_file) {                                   // let the terminal finish what it has queued, then write the screen
+        for (int i = 0; i < 600000; i++) cycle();
+        auto *r = t->rootp;
+        FILE *f = fopen(screen_file, "w");
+        if (f) {
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%04X", (unsigned)(r->ysd_soc_ps__DOT__soc__DOT__gh__DOT__hdmi__DOT__vram_a[row * 80 + c] & 0xFFFF)); fputc('\n', f); }
+            for (int row = 0; row < 25; row++) { for (int c = 0; c < 80; c++) fprintf(f, "%02X", (unsigned)((r->ysd_soc_ps__DOT__soc__DOT__gh__DOT__hdmi__DOT__vram_a[row * 80 + c] >> 16) & 0xFF)); fputc('\n', f); }
+            fprintf(f, "cursor %d %d\n", (int)r->ysd_soc_ps__DOT__soc__DOT__gh__DOT__hdmi__DOT__term__DOT__row, (int)r->ysd_soc_ps__DOT__soc__DOT__gh__DOT__hdmi__DOT__term__DOT__col);
+            fclose(f);
+        }
+    }
+#endif
     fflush(stdout);
     fprintf(stderr, "tb_ps: %llu CPU clocks%s%s, exit code %u\n", (unsigned long long)clk, t->done ? ", exit port" : "", t->halted ? ", halted" : "", (unsigned)t->exit_code);
     if (stats) {

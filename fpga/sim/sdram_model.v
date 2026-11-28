@@ -9,7 +9,7 @@
 // the mode register (anything else is reported), the data of a read comes CL clocks after the command.  It checks the protocol and prints SDRAM ERROR
 // lines for: a command before the initialisation is over, READ / WRITE to a bank that is not active or within 2 clocks of the ACTIVATE, an ACTIVATE of
 // an active bank or within 5 clocks of the last one, a refresh while a bank is active, an access within 5 clocks of a refresh, no refresh for 4000 clocks.
-// (The memory is 2^18 words: the 17 address bits that the controller uses plus one.)
+// (The memory is 2^20 words = 4 MB: bank, 10 row bits, 8 column bits.)
 module sdram_model (
     input  wire        clk,
     input  wire        cs_n, ras_n, cas_n, we_n,
@@ -21,10 +21,11 @@ module sdram_model (
     output reg         dq_oe,
     output reg  [31:0] errors
 );
-    reg [31:0] mem [0:262143];
+    reg [31:0] mem [0:1048575];
     reg [10:0] row [0:3];
     reg        act [0:3];
     integer    t_act [0:3];
+    integer    t_rw [0:3];
     integer    now, t_ref, t_lastref, t_mrs;
     reg [31:0] p0, p1;
     reg        v0, v1;
@@ -34,7 +35,7 @@ module sdram_model (
     wire [3:0] cmd = {cs_n, ras_n, cas_n, we_n};
     integer    i;
     initial begin errors = 0; now = 0; t_ref = -100; t_lastref = 0; t_mrs = -100; v0 = 0; v1 = 0; dq_oe = 0; dq_o = 0; mrs_done = 0; nref = 0; cl = 2;
-        for (i = 0; i < 4; i = i + 1) begin act[i] = 0; t_act[i] = -100; row[i] = 0; end end
+        for (i = 0; i < 4; i = i + 1) begin act[i] = 0; t_act[i] = -100; t_rw[i] = -100; row[i] = 0; end end
     task err(input [255:0] msg); begin errors = errors + 1; $display("SDRAM ERROR at %0d: %0s", now, msg); end endtask
     always @(posedge clk) begin
         now <= now + 1;
@@ -48,19 +49,21 @@ module sdram_model (
                 if (act[ba]) err("ACTIVATE of an active bank");
                 if (now - t_act[ba] < 5) err("ACTIVATE within 5 clocks of the last one (tRC)");
                 if (now - t_ref < 5) err("ACTIVATE within 5 clocks of a refresh (tRFC)");
+                if (now - t_rw[ba] < 4) err("ACTIVATE within 4 clocks of a READ / WRITE with auto precharge (tWR + tRP)");
                 act[ba] <= 1'b1; row[ba] <= a; t_act[ba] = now;
             end
             4'b0101, 4'b0100: begin                                 // READ / WRITE
                 if (!act[ba]) err("READ / WRITE to a bank that is not active");
                 if (now - t_act[ba] < 2) err("READ / WRITE within 2 clocks of the ACTIVATE (tRCD)");
                 if (cmd == 4'b0101) begin
-                    p0 <= mem[{ba, row[ba][7:0], a[7:0]}]; v0 <= 1'b1;
+                    p0 <= mem[{ba, row[ba][9:0], a[7:0]}]; v0 <= 1'b1;
                 end else begin
-                    if (!dqm[0]) mem[{ba, row[ba][7:0], a[7:0]}][7:0]   <= dq_i[7:0];
-                    if (!dqm[1]) mem[{ba, row[ba][7:0], a[7:0]}][15:8]  <= dq_i[15:8];
-                    if (!dqm[2]) mem[{ba, row[ba][7:0], a[7:0]}][23:16] <= dq_i[23:16];
-                    if (!dqm[3]) mem[{ba, row[ba][7:0], a[7:0]}][31:24] <= dq_i[31:24];
+                    if (!dqm[0]) mem[{ba, row[ba][9:0], a[7:0]}][7:0]   <= dq_i[7:0];
+                    if (!dqm[1]) mem[{ba, row[ba][9:0], a[7:0]}][15:8]  <= dq_i[15:8];
+                    if (!dqm[2]) mem[{ba, row[ba][9:0], a[7:0]}][23:16] <= dq_i[23:16];
+                    if (!dqm[3]) mem[{ba, row[ba][9:0], a[7:0]}][31:24] <= dq_i[31:24];
                 end
+                t_rw[ba] = now;
                 if (a[10]) act[ba] <= 1'b0;                          // auto precharge
             end
             4'b0010: begin                                          // PRECHARGE
