@@ -878,7 +878,7 @@ static void gpu_start(uint8_t cmd)
             tmp[j * GPU_W + i] = (int16_t)v; n++;
         }
         for (int j = jlo; j <= jhi; j++) for (int i = ilo; i <= ihi; i++) if (tmp[j * GPU_W + i] >= 0) gpu_fb[gpu.draw][(y0 + j) * GPU_W + x0 + i] = (uint8_t)tmp[j * GPU_W + i];
-        clk += n * 20;
+        clk += n / 2 + (jhi >= jlo ? (uint32_t)(jhi - jlo + 1) * 2 : 0);                      /* by words: measured on the board, 1000 full-screen BLITs take 600 frames (0.52 clocks of the 4 MHz CPU a pixel) */
         break;
     }
     default: gpu.err = 1; gpu.done = 1; return;

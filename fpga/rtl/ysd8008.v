@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.2.0
-// Date    : 2026-11-28
+// Version : 0.3.0
+// Date    : 2026-11-29
 // History :
+//   0.3.0  2026-11-29  BLIT and BLITK by words (docs/YSD8008.md 0.4): a row at a time, 4 destination pixels in one write (byte enables for the ends and the colour key), the source
+//                      words are read once (the lower word is the previous upper one).  About 9 clocks a pixel instead of about 40; the same result.
 //   0.2.0  2026-11-28  HSPAN, BLIT, BLITK (docs/YSD8008.md 0.3): a rectangle from a surface or from the RAM, as if it were all read first (the order of the rows and columns is chosen).
 //   0.1.0  2026-11-28  Initial release (docs/YSD8008.md 0.1): PIXEL / LINE / FILL / CLS / PEEK / POKE, two surfaces, the palette, SHOW at the start of a frame.
 // ============================================================
@@ -161,7 +163,8 @@ module ysd8008 (
     assign pdata_e = pdata_r;
     localparam [4:0] E_IDLE = 5'd0, E_LINIT = 5'd1, E_PLOT = 5'd2, E_ADDR = 5'd3, E_ADDR2 = 5'd4, E_WAIT = 5'd5, E_STEP = 5'd6, E_FINIT = 5'd7, E_FWORD = 5'd8,
                      E_CADDR = 5'd9, E_WIN = 5'd10, E_DONE = 5'd11, E_ABORT = 5'd12, E_FINIT2 = 5'd13,
-                     B_INIT = 5'd14, B_INIT2 = 5'd15, B_SKIP = 5'd16, B_A1 = 5'd17, B_A2 = 5'd18, B_A3 = 5'd19, B_RD = 5'd20, B_CHK = 5'd21, B_WR = 5'd22, B_NEXT = 5'd23;
+                     B_INIT = 5'd14, B_INIT2 = 5'd15, B_SKIP = 5'd16, W_ROW = 5'd17, W_ROW2 = 5'd18, W_ROW3 = 5'd19, W_ROW4 = 5'd20, W_RD1 = 5'd21, W_RDB = 5'd22, W_CMP = 5'd23,
+                     W_WR = 5'd24, W_NEXT = 5'd25;
     reg [4:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
@@ -170,23 +173,30 @@ module ysd8008 (
     reg [14:0] cnt;
     reg [16:0] wa_e;
     reg [21:0] yy;
-    // BLIT
+    // BLIT: a row at a time, a word (4 pixels) of the destination at a time (docs/YSD8008.md, section 4.6)
     reg [1:0]  src_e;
-    reg signed [19:0] sx_e, sy_e, ilo, ihi, jlo, jhi, ci, cj, px, py, dxx, dyy;
+    reg signed [19:0] sx_e, sy_e, ilo, ihi, jlo, jhi, cj, py, dyy, rlo, rhi, xa_r, xb_r;
     reg [15:0] bw_e, bh_e, pit_e;
     reg [18:0] sad_e;
     reg [31:0] rowa;
     reg [15:0] skipc;
-    reg        same, revx, revy, bphase, svalid;
-    reg [21:0] yys, yyd, sa, da;
-    reg [7:0]  vbyte;
+    reg        same, revx, revy, rowv, wfirst;
+    reg [1:0]  wph, kr;                                  // wph: 0 = the read of the lower source word, 1 = the upper one, 2 = the write
+    reg [21:0] yys, yyd, kk, drow;
+    reg [7:0]  mcur, mlast;                              // the word of the row (x >> 2)
+    reg [31:0] wlo, whi;                                 // the two source words that cover the destination word
     wire signed [19:0] ihi_a = $signed({4'd0, bw_e}) - 20'sd1, ihi_b = 20'sd319 - x;
     wire signed [19:0] jhi_a = $signed({4'd0, bh_e}) - 20'sd1, jhi_b = 20'sd239 - y;
-    wire [31:0] ram_a  = rowa + {12'd0, ci};
-    wire        ram_ok = ram_a < 32'h00080000;
+    wire signed [31:0] ram_hi = 32'sh0007FFFF - $signed(rowa);          // the last pixel of the row below 0x80000 (negative: none)
     wire        rx_n   = same && (y == sy_e) && (x > sx_e);
     wire        ry_n   = same && (y > sy_e);
     reg [3:0]  be_w;
+    wire [21:0] sbase = src_e[0] ? 22'h350000 : 22'h300000;
+    wire [21:0] kc    = {kk[21:2], 2'b00};
+    wire [21:0] a_adr = kc + {12'd0, mcur, 2'b00};
+    wire [63:0] funnel = {whi, wlo} >> {kr, 3'b000};
+    wire [31:0] outw   = (kr == 2'd0) ? wlo : funnel[31:0];
+    wire signed [19:0] pos0 = {10'd0, mcur, 2'b00};
     reg [1:0]  xend_lo;
     reg signed [19:0] xend;
     wire [21:0] base = draw_e ? 22'h350000 : 22'h300000;
@@ -254,8 +264,11 @@ module ysd8008 (
                     else begin cnt <= cnt + 15'd1; st <= E_CADDR; end
                 end
                 C_BLIT, C_BLITK: begin
-                    if (!bphase) begin vbyte <= g_rdata >> {sa[1:0], 3'b000}; st <= B_CHK; end      // the source pixel is read: the destination is next
-                    else st <= B_NEXT;
+                    case (wph)
+                    2'd0: begin wlo <= g_rdata; st <= (wfirst && kr != 2'd0) ? W_RDB : W_CMP; end
+                    2'd1: begin whi <= g_rdata; st <= W_CMP; end
+                    default: st <= W_NEXT;
+                    endcase
                 end
                 default: st <= E_DONE;
                 endcase
@@ -306,38 +319,74 @@ module ysd8008 (
             B_INIT2: begin
                 if (ilo > ihi || jlo > jhi) st <= E_DONE;
                 else begin
-                    revx <= rx_n; revy <= ry_n; ci <= rx_n ? ihi : ilo; cj <= ry_n ? jhi : jlo;
+                    revx <= rx_n; revy <= ry_n; cj <= ry_n ? jhi : jlo;
                     rowa <= {13'd0, sad_e}; skipc <= jlo[15:0];
-                    st <= (src_e == 2'd2 && jlo > 0) ? B_SKIP : B_A1;
+                    st <= (src_e == 2'd2 && jlo > 0) ? B_SKIP : W_ROW;
                 end
             end
             B_SKIP: begin                                  // the RAM source: the address of the first row on the picture
                 rowa <= rowa + {16'd0, pit_e}; skipc <= skipc - 16'd1;
-                if (skipc == 16'd1) st <= B_A1;
+                if (skipc == 16'd1) st <= W_ROW;
             end
-            B_A1: begin
-                px <= sx_e + ci; py <= sy_e + cj; dxx <= x + ci; dyy <= y + cj; st <= B_A2;
+            // a row: the source row and the part of it that is on both pictures (rlo .. rhi, in the pixels of the row), then the words
+            W_ROW: begin
+                py <= sy_e + cj; dyy <= y + cj; st <= W_ROW2;
             end
-            B_A2: begin
-                svalid <= (src_e == 2'd2) ? 1'b1 : (px >= 0 && px <= 319 && py >= 0 && py <= 239);
+            W_ROW2: begin
                 yys <= {py[13:0], 8'd0} + {py[15:0], 6'd0}; yyd <= {dyy[13:0], 8'd0} + {dyy[15:0], 6'd0};
-                st <= B_A3;
+                rowv <= (src_e == 2'd2) ? 1'b1 : (py >= 0 && py <= 239);
+                if (src_e == 2'd2) begin
+                    rlo <= ilo;
+                    rhi <= (ram_hi < 0) ? -20'sd1 : ((ram_hi[19:0] < ihi) ? ram_hi[19:0] : ihi);
+                end else begin
+                    rlo <= (ilo > -sx_e) ? ilo : -sx_e;
+                    rhi <= (ihi < 20'sd319 - sx_e) ? ihi : 20'sd319 - sx_e;
+                end
+                st <= W_ROW3;
             end
-            B_A3: begin
-                sa <= (src_e == 2'd2) ? ram_a[21:0] : ((src_e[0] ? 22'h350000 : 22'h300000) + yys + {13'd0, px[8:0]});
-                da <= base + yyd + {13'd0, dxx[8:0]};
-                st <= (src_e == 2'd2) ? (ram_ok ? B_RD : B_NEXT) : (svalid ? B_RD : B_NEXT);
+            W_ROW3: begin
+                if (!rowv || rlo > rhi) st <= W_NEXT;       // nothing of this row is copied
+                else begin
+                    xa_r <= x + rlo; xb_r <= x + rhi;
+                    kk   <= ((src_e == 2'd2) ? rowa[21:0] : (sbase + yys + {{2{sx_e[19]}}, sx_e})) - {{2{x[19]}}, x};
+                    drow <= base + yyd;
+                    st <= W_ROW4;
+                end
             end
-            B_RD: begin g_addr <= sa; g_we <= 1'b0; g_req <= 1'b1; bphase <= 1'b0; st <= E_WAIT; end
-            B_CHK: st <= (cmd_e == C_BLITK && vbyte == c_e) ? B_NEXT : B_WR;
-            B_WR: begin g_addr <= da; g_din <= {4{vbyte}}; g_be <= 4'h1 << da[1:0]; g_we <= 1'b1; g_req <= 1'b1; bphase <= 1'b1; st <= E_WAIT; end
-            B_NEXT: begin
+            W_ROW4: begin
+                kr <= kk[1:0]; wfirst <= 1'b1;
+                mcur <= revx ? xb_r[9:2] : xa_r[9:2]; mlast <= revx ? xa_r[9:2] : xb_r[9:2];
+                st <= W_RD1;
+            end
+            // the source words of the destination word: the lower one is the previous upper one (forward) or the next lower one (backward): one read for each word
+            W_RD1: begin
+                if (!wfirst && kr != 2'd0) begin if (revx) whi <= wlo; else wlo <= whi; end
+                if (wfirst || kr == 2'd0 || revx) begin g_addr <= a_adr; wph <= 2'd0; end
+                else begin g_addr <= a_adr + 22'd4; wph <= 2'd1; end
+                g_we <= 1'b0; g_req <= 1'b1; st <= E_WAIT;
+            end
+            W_RDB: begin g_addr <= a_adr + 22'd4; wph <= 2'd1; g_we <= 1'b0; g_req <= 1'b1; st <= E_WAIT; end
+            W_CMP: begin
+                g_din <= outw;
+                g_be  <= {(pos0 + 20'sd3 >= xa_r) && (pos0 + 20'sd3 <= xb_r) && !(cmd_e == C_BLITK && outw[31:24] == c_e),
+                          (pos0 + 20'sd2 >= xa_r) && (pos0 + 20'sd2 <= xb_r) && !(cmd_e == C_BLITK && outw[23:16] == c_e),
+                          (pos0 + 20'sd1 >= xa_r) && (pos0 + 20'sd1 <= xb_r) && !(cmd_e == C_BLITK && outw[15:8]  == c_e),
+                          (pos0          >= xa_r) && (pos0          <= xb_r) && !(cmd_e == C_BLITK && outw[7:0]   == c_e)};
+                st <= W_WR;
+            end
+            W_WR: begin
+                if (g_be == 4'h0) st <= W_NEXT;
+                else begin g_addr <= drow + {12'd0, mcur, 2'b00}; g_we <= 1'b1; g_req <= 1'b1; wph <= 2'd2; st <= E_WAIT; end
+            end
+            W_NEXT: begin
+                wfirst <= 1'b0;
                 if (abort_pend) st <= E_ABORT;
-                else if (revx ? (ci <= ilo) : (ci >= ihi)) begin
-                    ci <= revx ? ihi : ilo;
+                else if (rowv && rlo <= rhi && mcur != mlast) begin
+                    mcur <= revx ? mcur - 8'd1 : mcur + 8'd1; st <= W_RD1;
+                end else begin                             // the row is over (or was empty)
                     if (revy ? (cj <= jlo) : (cj >= jhi)) st <= E_DONE;
-                    else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= B_A1; end
-                end else begin ci <= revx ? ci - 20'sd1 : ci + 20'sd1; st <= B_A1; end
+                    else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= W_ROW; end
+                end
             end
             E_DONE: begin done_tog <= ~done_tog; st <= E_IDLE; end
             E_ABORT: begin abort_ack <= ~abort_ack; abort_pend <= 1'b0; st <= E_IDLE; end
