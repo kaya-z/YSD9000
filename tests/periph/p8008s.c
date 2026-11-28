@@ -1,3 +1,10 @@
+/* ============================================================
+ * YSD9000_poc  tests/periph/p8008s.c
+ * Version : 0.1.0
+ * Date    : 2026-11-29
+ * History :
+ *   0.1.0  2026-11-29  Initial release.
+ * ============================================================ */
 /* YSD8008 GPU on the board: the picture is shown while 3000 full-screen BLITs (surface 0 onto itself) load the SDRAM; the frames of the screen that passed are printed. */
 #include "pcheck.h"
 static void run(unsigned char c) { GPU_CMD = c; while (GPU_STATUS & GPU_BUSY) ; }
