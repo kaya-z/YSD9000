@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式 (296 pass。FPGA_LONG=1 make test では、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含む)
+make test       # 回帰テスト一式(並列版は bash tests/run_par.sh、約 7 分) (296 pass。FPGA_LONG=1 make test では、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含む)
 make run-dos    # SD カードイメージから SORA を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # SORA を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -141,3 +141,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.23 | 2026-11-26 | YSD8003A 0.6(YSD8800 側の設計レビューの指摘 2 件: 初期化の最後に CMD58 で OCR の CCS を確認し SDSC カードは INIT エラー、EXEC の受付時に WRITE_SETUP を取り込む。YSD8003 は変更なし)。RTL `ysd8003.v` 0.2.2、`ysd-sim -sdsc`、試験 `t_sd8003a_p` `t_sd8003a_sc`(シミュレータと RTL) |
 | 0.5.24 | 2026-11-28 | YSD8003A 0.7(YSD8006 の実機確認に基づく: カードの大きさを CSD(CMD9)から取り `SD_DISK` をレジスタにする、書込みの範囲検査を RTL でも行う、`SD_DISK` の読出しは初期化の終わりまで待つ。YSD8003 は変更なし)。RTL `ysd8003.v` 0.2.4、試験 `t_sd8003a_c`(シミュレータと RTL、`tb_soc -csd`) |
 | 0.5.25 | 2026-11-28 | SORA のユーザ空間: YXE ヘッダのスタックの大きさをローダが読み(1 ページなら上限が D000 → E000)、SORA の BASIC のプログラム領域を 1800 → 7000 バイト、配列を 400 → 1000 個にした(`docs/OS.md` 0.11.0) |
+| 0.5.26 | 2026-11-28 | 回帰試験の並列版 `tests/run_par.sh`(`bash tests/run_par.sh`): `run_tests.sh` を節に切り、MK09 の 4 つの試験プログラムと FPGA(Verilator)の断片を同時に実行する。`run_tests.sh` は変えない。約 21 分 → 約 7 分(358 件合格。下限は `jwp_test.py`) |
