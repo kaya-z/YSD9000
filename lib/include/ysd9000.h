@@ -93,6 +93,14 @@
 #define GPU_WADDR_H (*(volatile unsigned char *)0xFD5C)
 #define GPU_PDATA   (*(volatile unsigned char *)0xFD5E)   /* the pixel of PEEK / POKE */
 #define GPU_FRAME   (*(volatile unsigned int *)0xFD62)
+#define GPU_SRC     (*(volatile unsigned int *)0xFD64)    /* BLIT source: 0 / 1 = a surface, 2 = the RAM */
+#define GPU_SX      (*(volatile int *)0xFD66)
+#define GPU_SY      (*(volatile int *)0xFD68)
+#define GPU_W       (*(volatile unsigned int *)0xFD6A)
+#define GPU_H       (*(volatile unsigned int *)0xFD6C)
+#define GPU_SADDR_L (*(volatile unsigned int *)0xFD6E)    /* SRC = 2: the physical RAM address of the top left pixel */
+#define GPU_SADDR_H (*(volatile unsigned int *)0xFD70)
+#define GPU_SPITCH  (*(volatile unsigned int *)0xFD72)    /* SRC = 2: bytes from a row to the next */
 #define GPU_FEATURES (*(volatile unsigned int *)0xFD7C)
 #define GPU_ID      (*(volatile unsigned int *)0xFD7E)    /* 0x8008 */
 #define GPU_PIXEL 1
@@ -101,6 +109,9 @@
 #define GPU_CLS   4
 #define GPU_PEEK  5                                       /* PDATA = the pixel at WADDR, WADDR++ */
 #define GPU_POKE  6                                       /* the pixel at WADDR = PDATA, WADDR++ */
+#define GPU_HSPAN 7                                       /* X0..X1 on the row Y0 */
+#define GPU_BLIT  8                                       /* W x H from SRC to (X0, Y0) */
+#define GPU_BLITK 9                                       /* the same, the pixels equal to COLOR are not copied */
 #define GPU_BUSY  1
 #define GPU_DONE  2
 #define GPU_ERR   4

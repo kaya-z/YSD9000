@@ -796,6 +796,7 @@ static uint8_t gpu_fb[2][GPU_SURF];
 static struct {
     uint8_t  cmd, done, err, running, draw, show, show_next, flip, mode, palcnt, palr, palg, pidx, pdata;
     uint16_t p[5];                           /* X0 Y0 X1 Y1 COLOR (FD4C..FD54) */
+    uint16_t q[8];                           /* SRC SX SY W H SADDR_L SADDR_H SPITCH (FD64..FD72) */
     uint32_t waddr, flip_frame;
     uint64_t busy_until;
     uint8_t  pal[256][3];
@@ -845,6 +846,9 @@ static void gpu_start(uint8_t cmd)
         }
         break;
     }
+    case 7:                                                                    /* HSPAN: FILL with Y1 = Y0 */
+        y1 = y0;
+        /* fall through */
     case 3: {
         int xa = x0 < x1 ? x0 : x1, xb = x0 < x1 ? x1 : x0, ya = y0 < y1 ? y0 : y1, yb = y0 < y1 ? y1 : y0;
         if (xa < 0) xa = 0;
@@ -857,6 +861,26 @@ static void gpu_start(uint8_t cmd)
     case 4: memset(gpu_fb[gpu.draw], c, GPU_SURF); clk += (GPU_SURF / 4) * 2; break;
     case 5: gpu.pdata = gpu_px_read(gpu.waddr); gpu.waddr = (gpu.waddr + 1) & 0x1FFFF; clk += 8; break;     /* PEEK */
     case 6: gpu_px_write(gpu.waddr, gpu.pdata); gpu.waddr = (gpu.waddr + 1) & 0x1FFFF; clk += 8; break;   /* POKE */
+    case 8: case 9: {                                                          /* BLIT / BLITK: a rectangle from a surface or from the RAM, as if all of it were read first */
+        unsigned src = gpu.q[0] & 3, w = gpu.q[3], h = gpu.q[4];
+        int sx = (int16_t)gpu.q[1], sy = (int16_t)gpu.q[2];
+        uint32_t sa = gpu.q[5] | ((uint32_t)(gpu.q[6] & 7) << 16), pitch = gpu.q[7];
+        if (src == 3) { gpu.err = 1; gpu.done = 1; return; }
+        static int16_t tmp[GPU_SURF];                                           /* the pixels read (-1: not copied) */
+        int ilo = x0 < 0 ? -x0 : 0, ihi = (int)w - 1 < GPU_W - 1 - x0 ? (int)w - 1 : GPU_W - 1 - x0;
+        int jlo = y0 < 0 ? -y0 : 0, jhi = (int)h - 1 < GPU_H - 1 - y0 ? (int)h - 1 : GPU_H - 1 - y0;
+        uint32_t n = 0;
+        for (int j = jlo; j <= jhi; j++) for (int i = ilo; i <= ihi; i++) {
+            int v = -1;
+            if (src < 2) { int px = sx + i, py = sy + j; if (px >= 0 && px < GPU_W && py >= 0 && py < GPU_H) v = gpu_fb[src][py * GPU_W + px]; }
+            else { uint32_t a = sa + (uint32_t)j * pitch + i; if (a < RAM_SIZE) v = mem[a]; }
+            if (cmd == 9 && v == (int)c) v = -1;
+            tmp[j * GPU_W + i] = (int16_t)v; n++;
+        }
+        for (int j = jlo; j <= jhi; j++) for (int i = ilo; i <= ihi; i++) if (tmp[j * GPU_W + i] >= 0) gpu_fb[gpu.draw][(y0 + j) * GPU_W + x0 + i] = (uint8_t)tmp[j * GPU_W + i];
+        clk += n * 20;
+        break;
+    }
     default: gpu.err = 1; gpu.done = 1; return;
     }
     gpu.running = 1; gpu.busy_until = cycles + clk;
@@ -882,7 +906,8 @@ static uint8_t gpu_read8(uint32_t off)
     case 0x1C: w = gpu.running ? 0 : (gpu.waddr >> 16); break;
     case 0x1E: w = gpu.running ? 0 : gpu.pdata; break;
     case 0x22: w = (uint16_t)(cycles / GPU_FRAME); break;
-    case 0x3C: w = 7; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE */
+    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: w = gpu.q[(off - 0x24) >> 1]; break;
+    case 0x3C: w = 15; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT */
     case 0x3E: w = 0x8008; break;
     default: break;
     }
@@ -916,6 +941,13 @@ static void gpu_write8(uint32_t off, uint8_t v)
     case 0x1A: if (!gpu.running) gpu.waddr = (gpu.waddr & ~(hi ? 0xFF00u : 0xFFu)) | ((uint32_t)v << (hi ? 8 : 0)); break;
     case 0x1C: if (!gpu.running && !hi) gpu.waddr = (gpu.waddr & 0xFFFF) | ((uint32_t)(v & 1) << 16); break;
     case 0x1E: if (!gpu.running && !hi) gpu.pdata = v; break;
+    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: {
+        if (gpu.running) break;
+        unsigned r = (off - 0x24) >> 1;
+        uint16_t w = hi ? (gpu.q[r] & 0xFF) | (v << 8) : (gpu.q[r] & 0xFF00) | v;
+        gpu.q[r] = r == 0 ? (w & 3) : r == 6 ? (w & 7) : w;                    /* SRC: 2 bits, SADDR_H: 3 bits */
+        break;
+    }
     default: break;
     }
 }

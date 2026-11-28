@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.1.0
+// Version : 0.2.0
 // Date    : 2026-11-28
 // History :
+//   0.2.0  2026-11-28  HSPAN, BLIT, BLITK (docs/YSD8008.md 0.3): a rectangle from a surface or from the RAM, as if it were all read first (the order of the rows and columns is chosen).
 //   0.1.0  2026-11-28  Initial release (docs/YSD8008.md 0.1): PIXEL / LINE / FILL / CLS / PEEK / POKE, two surfaces, the palette, SHOW at the start of a frame.
 // ============================================================
 // YSD8008 GPU: registers FFD40-FFD7F (the CPU clock), the drawing engine and the picture read (the SDRAM clock, docs/YSD8008.md), the picture on the HDMI screen
@@ -38,13 +39,16 @@ module ysd8008 (
     output wire        o_de, o_hs, o_vs,
     output wire [23:0] o_rgb
 );
-    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6;
+    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9;
     // ================================================================ registers (the CPU clock)
     reg        running, done, err, aborting, flip, draw, show, show_next;
     reg [1:0]  mode;
     reg [7:0]  cmd_l, cmd_x, color, pidx, palr, palg, pdata;
     reg [1:0]  palcnt;
     reg [15:0] x0, y0, x1, y1, fcnt;
+    reg [1:0]  src;
+    reg [15:0] bsx, bsy, bw, bh, spitch;
+    reg [18:0] sad;
     reg [16:0] waddr;
     reg        go_tog, abort_tog;
     wire       pal_we = wr && a[5:1] == 5'h0C && !a[0] && palcnt == 2'd2;      // the third write to PDAT (FD58)
@@ -56,13 +60,13 @@ module ysd8008 (
     wire [7:0] pdata_e;
     always @(posedge clk) begin dn_s <= {dn_s[1:0], done_tog_e}; ab_s <= {ab_s[1:0], abort_ack_e}; fr_s <= {fr_s[1:0], frame_tog_p}; vb_s <= {vb_s[0], vbl_p}; end
     wire dn_ev = dn_s[2] ^ dn_s[1], ab_ev = ab_s[2] ^ ab_s[1], fr_ev = fr_s[2] ^ fr_s[1];
-    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_POKE;
+    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_BLITK && !(wdata >= C_BLIT && src == 2'd3);
     wire hi = a[0];
     always @(posedge clk) begin
         if (!rst_n) begin
             running <= 1'b0; done <= 1'b0; err <= 1'b0; aborting <= 1'b0; flip <= 1'b0; draw <= 1'b0; show <= 1'b0; show_next <= 1'b0; mode <= 2'd0;
             cmd_l <= 8'd0; cmd_x <= 8'd0; color <= 8'd0; pidx <= 8'd0; palcnt <= 2'd0; pdata <= 8'd0;
-            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; waddr <= 17'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
+            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 19'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
         end else begin
             if (fr_ev) begin
                 fcnt <= fcnt + 16'd1;
@@ -100,6 +104,14 @@ module ysd8008 (
             6'h1A: if (!running) waddr[15:0] <= hi ? {wdata, waddr[7:0]} : {waddr[15:8], wdata};
             6'h1C: if (!running && !hi) waddr[16] <= wdata[0];
             6'h1E: if (!running && !hi) pdata <= wdata;
+            6'h24: if (!running && !hi) src <= wdata[1:0];
+            6'h26: if (!running) bsx <= hi ? {wdata, bsx[7:0]} : {bsx[15:8], wdata};
+            6'h28: if (!running) bsy <= hi ? {wdata, bsy[7:0]} : {bsy[15:8], wdata};
+            6'h2A: if (!running) bw <= hi ? {wdata, bw[7:0]} : {bw[15:8], wdata};
+            6'h2C: if (!running) bh <= hi ? {wdata, bh[7:0]} : {bh[15:8], wdata};
+            6'h2E: if (!running) sad[15:0] <= hi ? {wdata, sad[7:0]} : {sad[15:8], wdata};
+            6'h30: if (!running && !hi) sad[18:16] <= wdata[2:0];
+            6'h32: if (!running) spitch <= hi ? {wdata, spitch[7:0]} : {spitch[15:8], wdata};
             default: ;
             endcase
         end
@@ -123,7 +135,15 @@ module ysd8008 (
         6'h1C: w = running ? 16'd0 : {15'd0, waddr[16]};
         6'h1E: w = running ? 16'd0 : {8'd0, pdata};
         6'h22: w = fcnt;
-        6'h3C: w = 16'd7;
+        6'h24: w = {14'd0, src};
+        6'h26: w = bsx;
+        6'h28: w = bsy;
+        6'h2A: w = bw;
+        6'h2C: w = bh;
+        6'h2E: w = sad[15:0];
+        6'h30: w = {13'd0, sad[18:16]};
+        6'h32: w = spitch;
+        6'h3C: w = 16'd15;
         6'h3E: w = 16'h8008;
         default: w = 16'd0;
         endcase
@@ -140,7 +160,8 @@ module ysd8008 (
     reg [7:0]  pdata_r;
     assign pdata_e = pdata_r;
     localparam [4:0] E_IDLE = 5'd0, E_LINIT = 5'd1, E_PLOT = 5'd2, E_ADDR = 5'd3, E_ADDR2 = 5'd4, E_WAIT = 5'd5, E_STEP = 5'd6, E_FINIT = 5'd7, E_FWORD = 5'd8,
-                     E_CADDR = 5'd9, E_WIN = 5'd10, E_DONE = 5'd11, E_ABORT = 5'd12, E_FINIT2 = 5'd13;
+                     E_CADDR = 5'd9, E_WIN = 5'd10, E_DONE = 5'd11, E_ABORT = 5'd12, E_FINIT2 = 5'd13,
+                     B_INIT = 5'd14, B_INIT2 = 5'd15, B_SKIP = 5'd16, B_A1 = 5'd17, B_A2 = 5'd18, B_A3 = 5'd19, B_RD = 5'd20, B_CHK = 5'd21, B_WR = 5'd22, B_NEXT = 5'd23;
     reg [4:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
@@ -149,6 +170,22 @@ module ysd8008 (
     reg [14:0] cnt;
     reg [16:0] wa_e;
     reg [21:0] yy;
+    // BLIT
+    reg [1:0]  src_e;
+    reg signed [19:0] sx_e, sy_e, ilo, ihi, jlo, jhi, ci, cj, px, py, dxx, dyy;
+    reg [15:0] bw_e, bh_e, pit_e;
+    reg [18:0] sad_e;
+    reg [31:0] rowa;
+    reg [15:0] skipc;
+    reg        same, revx, revy, bphase, svalid;
+    reg [21:0] yys, yyd, sa, da;
+    reg [7:0]  vbyte;
+    wire signed [19:0] ihi_a = $signed({4'd0, bw_e}) - 20'sd1, ihi_b = 20'sd319 - x;
+    wire signed [19:0] jhi_a = $signed({4'd0, bh_e}) - 20'sd1, jhi_b = 20'sd239 - y;
+    wire [31:0] ram_a  = rowa + {12'd0, ci};
+    wire        ram_ok = ram_a < 32'h00080000;
+    wire        rx_n   = same && (y == sy_e) && (x > sx_e);
+    wire        ry_n   = same && (y > sy_e);
     reg [3:0]  be_w;
     reg [1:0]  xend_lo;
     reg signed [19:0] xend;
@@ -167,11 +204,14 @@ module ysd8008 (
                 if (abort_pend || ab_ev_e) st <= E_ABORT;
                 else if (go_ev) begin
                     cmd_e <= cmd_x; c_e <= color; draw_e <= draw;
+                    src_e <= src; sx_e <= {{4{bsx[15]}}, bsx}; sy_e <= {{4{bsy[15]}}, bsy}; bw_e <= bw; bh_e <= bh; sad_e <= sad; pit_e <= spitch;
                     x <= {{4{x0[15]}}, x0}; y <= {{4{y0[15]}}, y0}; xe <= {{4{x1[15]}}, x1}; ye <= {{4{y1[15]}}, y1}; wa_e <= waddr; cnt <= 15'd0;
                     case (cmd_x)
                     C_PIXEL: st <= E_PLOT;
                     C_LINE:  st <= E_LINIT;
                     C_FILL:  st <= E_FINIT;
+                    C_HSPAN: begin cmd_e <= C_FILL; ye <= {{4{y0[15]}}, y0}; st <= E_FINIT; end
+                    C_BLIT, C_BLITK: st <= B_INIT;
                     C_CLS:   st <= E_CADDR;
                     default: st <= E_WIN;
                     endcase
@@ -213,6 +253,10 @@ module ysd8008 (
                     if (cnt == 15'd19199) st <= E_DONE;
                     else begin cnt <= cnt + 15'd1; st <= E_CADDR; end
                 end
+                C_BLIT, C_BLITK: begin
+                    if (!bphase) begin vbyte <= g_rdata >> {sa[1:0], 3'b000}; st <= B_CHK; end      // the source pixel is read: the destination is next
+                    else st <= B_NEXT;
+                end
                 default: st <= E_DONE;
                 endcase
             end
@@ -251,6 +295,49 @@ module ysd8008 (
                     g_din <= {4{pdata}}; g_be <= 4'h1 << wa_e[1:0];
                     st <= E_WAIT;
                 end
+            end
+            // ---- BLIT: the rows and columns that are on the picture, in the order that keeps the source whole when it overlaps the destination
+            B_INIT: begin
+                ilo <= (x < 0) ? -x : 20'sd0;  ihi <= (ihi_a < ihi_b) ? ihi_a : ihi_b;
+                jlo <= (y < 0) ? -y : 20'sd0;  jhi <= (jhi_a < jhi_b) ? jhi_a : jhi_b;
+                same <= (src_e < 2'd2) && (src_e[0] == draw_e);
+                st <= B_INIT2;
+            end
+            B_INIT2: begin
+                if (ilo > ihi || jlo > jhi) st <= E_DONE;
+                else begin
+                    revx <= rx_n; revy <= ry_n; ci <= rx_n ? ihi : ilo; cj <= ry_n ? jhi : jlo;
+                    rowa <= {13'd0, sad_e}; skipc <= jlo[15:0];
+                    st <= (src_e == 2'd2 && jlo > 0) ? B_SKIP : B_A1;
+                end
+            end
+            B_SKIP: begin                                  // the RAM source: the address of the first row on the picture
+                rowa <= rowa + {16'd0, pit_e}; skipc <= skipc - 16'd1;
+                if (skipc == 16'd1) st <= B_A1;
+            end
+            B_A1: begin
+                px <= sx_e + ci; py <= sy_e + cj; dxx <= x + ci; dyy <= y + cj; st <= B_A2;
+            end
+            B_A2: begin
+                svalid <= (src_e == 2'd2) ? 1'b1 : (px >= 0 && px <= 319 && py >= 0 && py <= 239);
+                yys <= {py[13:0], 8'd0} + {py[15:0], 6'd0}; yyd <= {dyy[13:0], 8'd0} + {dyy[15:0], 6'd0};
+                st <= B_A3;
+            end
+            B_A3: begin
+                sa <= (src_e == 2'd2) ? ram_a[21:0] : ((src_e[0] ? 22'h350000 : 22'h300000) + yys + {13'd0, px[8:0]});
+                da <= base + yyd + {13'd0, dxx[8:0]};
+                st <= (src_e == 2'd2) ? (ram_ok ? B_RD : B_NEXT) : (svalid ? B_RD : B_NEXT);
+            end
+            B_RD: begin g_addr <= sa; g_we <= 1'b0; g_req <= 1'b1; bphase <= 1'b0; st <= E_WAIT; end
+            B_CHK: st <= (cmd_e == C_BLITK && vbyte == c_e) ? B_NEXT : B_WR;
+            B_WR: begin g_addr <= da; g_din <= {4{vbyte}}; g_be <= 4'h1 << da[1:0]; g_we <= 1'b1; g_req <= 1'b1; bphase <= 1'b1; st <= E_WAIT; end
+            B_NEXT: begin
+                if (abort_pend) st <= E_ABORT;
+                else if (revx ? (ci <= ilo) : (ci >= ihi)) begin
+                    ci <= revx ? ihi : ilo;
+                    if (revy ? (cj <= jlo) : (cj >= jhi)) st <= E_DONE;
+                    else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= B_A1; end
+                end else begin ci <= revx ? ci - 20'sd1 : ci + 20'sd1; st <= B_A1; end
             end
             E_DONE: begin done_tog <= ~done_tog; st <= E_IDLE; end
             E_ABORT: begin abort_ack <= ~abort_ack; abort_pend <= 1'b0; st <= E_IDLE; end
