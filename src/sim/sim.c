@@ -12,6 +12,7 @@
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
  *   0.1.0  2026-10-24  TSTZ (UNARY 11; its E is e.cmp: it writes no register).
  *   0.1.0  2026-10-22  -mem: e.memop (extra clocks for an instruction that reads a memory operand).
+ *   0.1.0  2026-11-28  YSD8007 NPU model (FFD00..FFD2B, docs/YSD8007.md): GEMV / ARGMAX / RELU on a 32 KB local memory.
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -615,6 +616,127 @@ static void dev_tick(void)
 
 static inline int irq1_line(void) { return intc.stat != 0; }
 
+/* YSD8007 NPU (docs/YSD8007.md): INT8 GEMV / ARGMAX / RELU on a 32 KB local memory.  The result is computed when the command is written; BUSY
+ * lasts for the clocks of the timing formula (section 5), and while it lasts the memory window and the parameters are closed (writes ignored,
+ * ADDR / DATA read 0), so the program cannot see the result early. */
+#define NPU_BASE   0xFFD00
+#define NPU_END    0xFFD2C
+#define NPU_MEMSZ  0x8000
+#define NPU_MACS   8
+static uint8_t npu_mem[NPU_MEMSZ];
+static struct {
+    uint8_t  cmd, done, err, running, wlat;
+    uint16_t addr, p[8];             /* p: A_BASE X_BASE Y_BASE ROWS COLS B_BASE SHIFT FLAGS (FD10..FD1E) */
+    uint16_t result, resmax, cyc;
+    uint64_t busy_until;
+} npu;
+enum { NP_A, NP_X, NP_Y, NP_ROWS, NP_COLS, NP_B, NP_SHIFT, NP_FLAGS };
+
+static void npu_upd(void)
+{
+    if (npu.running && cycles >= npu.busy_until) { npu.running = 0; npu.done = 1; }
+}
+
+static void npu_start(uint8_t cmd)
+{
+    npu_upd();
+    npu.cmd = cmd;
+    if (npu.running) { npu.err = 1; npu.done = 1; return; }                    /* a command while BUSY: the running one goes on */
+    uint32_t A = npu.p[NP_A], X = npu.p[NP_X], Y = npu.p[NP_Y], M = npu.p[NP_ROWS], N = npu.p[NP_COLS], B = npu.p[NP_B];
+    unsigned sh = npu.p[NP_SHIFT] & 31, fl = npu.p[NP_FLAGS];
+    uint64_t clk = 0;
+    int bad = 0;
+    if (cmd == 1) {
+        bad = M == 0 || N == 0 || A + M * N > NPU_MEMSZ || X + N > NPU_MEMSZ || Y + ((fl & 4) ? 4 : 1) * M > NPU_MEMSZ
+              || ((fl & 2) && B + 4 * M > NPU_MEMSZ);
+    } else if (cmd == 2 || cmd == 3) {
+        bad = N == 0 || X + N > NPU_MEMSZ || (cmd == 3 && Y + N > NPU_MEMSZ);
+    } else bad = 1;
+    if (bad) { npu.err = 1; npu.done = 1; npu.cyc = 0; return; }
+    if (cmd == 1) {
+        for (uint32_t i = 0; i < M; i++) {
+            uint32_t acc = 0;
+            for (uint32_t j = 0; j < N; j++) acc += (uint32_t)((int)(int8_t)npu_mem[A + i * N + j] * (int)(int8_t)npu_mem[X + j]);
+            if (fl & 2) acc += npu_mem[B + 4 * i] | (npu_mem[B + 4 * i + 1] << 8) | (npu_mem[B + 4 * i + 2] << 16) | ((uint32_t)npu_mem[B + 4 * i + 3] << 24);
+            if (fl & 4) {
+                for (int k = 0; k < 4; k++) npu_mem[Y + 4 * i + k] = (acc >> (8 * k)) & 0xFF;
+            } else {
+                int32_t v = (int32_t)acc;
+                if (sh) v = (int32_t)(acc + (1u << (sh - 1))) >> sh;
+                if (fl & 1) v = v < 0 ? 0 : v;
+                npu_mem[Y + i] = (uint8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
+            }
+        }
+        clk = (uint64_t)M * ((N + NPU_MACS - 1) / NPU_MACS) + M + 4;
+    } else if (cmd == 2) {
+        int best = (int8_t)npu_mem[X]; uint32_t at = 0;
+        for (uint32_t j = 1; j < N; j++) if ((int8_t)npu_mem[X + j] > best) { best = (int8_t)npu_mem[X + j]; at = j; }
+        npu.result = at; npu.resmax = (uint16_t)(int16_t)best;
+        clk = N + 4;
+    } else {
+        for (uint32_t j = 0; j < N; j++) { int8_t v = (int8_t)npu_mem[X + j]; npu_mem[Y + j] = (uint8_t)(v < 0 ? 0 : v); }
+        clk = N + 4;
+    }
+    npu.cyc = clk > 0xFFFF ? 0xFFFF : (uint16_t)clk;
+    npu.running = 1; npu.busy_until = cycles + clk;
+}
+
+static uint8_t npu_read8(uint32_t off)
+{
+    npu_upd();
+    uint16_t w = 0;
+    int hi = off & 1;
+    switch (off & ~1u) {
+    case 0x00: w = npu.cmd; break;
+    case 0x02: w = (npu.running ? 1 : 0) | (npu.done << 1) | (npu.err << 2); break;
+    case 0x06: w = npu.running ? 0 : npu.addr; break;
+    case 0x08: if (hi || npu.running) return 0; { uint8_t v = npu_mem[npu.addr]; npu.addr = (npu.addr + 1) & (NPU_MEMSZ - 1); return v; }
+    case 0x0A:
+        if (npu.running) return 0;
+        if (!hi) return npu_mem[npu.addr];
+        { uint8_t v = npu_mem[(npu.addr + 1) & (NPU_MEMSZ - 1)]; npu.addr = (npu.addr + 2) & (NPU_MEMSZ - 1); return v; }
+    case 0x10: case 0x12: case 0x14: case 0x16: case 0x18: case 0x1A: case 0x1C: case 0x1E: w = npu.p[(off - 0x10) >> 1]; break;
+    case 0x20: w = npu.result; break;
+    case 0x22: w = npu.resmax; break;
+    case 0x24: w = npu.cyc; break;
+    case 0x26: w = 0x8007; break;
+    case 0x28: w = NPU_MACS; break;
+    case 0x2A: w = NPU_MEMSZ >> 8; break;
+    default: break;
+    }
+    return hi ? w >> 8 : w & 0xFF;
+}
+
+static void npu_write8(uint32_t off, uint8_t v)
+{
+    npu_upd();
+    int hi = off & 1;
+    switch (off & ~1u) {
+    case 0x00: if (!hi) npu_start(v); break;
+    case 0x02: if (!hi) { if (v & 2) npu.done = 0; if (v & 4) npu.err = 0; } break;
+    case 0x04: if (!hi && (v & 1)) npu.running = 0; break;                       /* ABORT */
+    case 0x06: if (!npu.running) npu.addr = hi ? (npu.addr & 0xFF) | ((v & 0x7F) << 8) : (npu.addr & 0x7F00) | v; break;
+    case 0x08:
+        if (hi || npu.running) break;
+        npu_mem[npu.addr] = v; npu.addr = (npu.addr + 1) & (NPU_MEMSZ - 1);
+        break;
+    case 0x0A:
+        if (npu.running) break;
+        if (!hi) { npu.wlat = v; break; }                                         /* the word is written when its upper byte comes */
+        npu_mem[npu.addr] = npu.wlat; npu_mem[(npu.addr + 1) & (NPU_MEMSZ - 1)] = v;
+        npu.addr = (npu.addr + 2) & (NPU_MEMSZ - 1);
+        break;
+    case 0x10: case 0x12: case 0x14: case 0x16: case 0x18: case 0x1A: case 0x1C: case 0x1E: {
+        if (npu.running) break;
+        unsigned r = (off - 0x10) >> 1;
+        uint16_t w = hi ? (npu.p[r] & 0xFF) | (v << 8) : (npu.p[r] & 0xFF00) | v;
+        npu.p[r] = r == NP_SHIFT ? (w & 31) : r == NP_FLAGS ? (w & 7) : w;
+        break;
+    }
+    default: break;
+    }
+}
+
 static uint8_t io_read8(uint32_t pa)
 {
     if (pa >= UART_BASE && pa < UART_BASE + 8) {
@@ -668,6 +790,7 @@ static uint8_t io_read8(uint32_t pa)
         default: return 0;
         }
     }
+    if (pa >= NPU_BASE && pa < NPU_END) return npu_read8(pa - NPU_BASE);
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return 0;
     exc_vec = VEC_BUS;
     longjmp(jb, 1);
@@ -735,6 +858,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         }
         return;
     }
+    if (pa >= NPU_BASE && pa < NPU_END) { npu_write8(pa - NPU_BASE, v); return; }
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) {
         switch (pa - SIMCTL_BASE) {
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
@@ -839,6 +963,7 @@ static inline int region(uint32_t pa)
     if (pa < BROM_BASE + BROM_SIZE) return RG_ROM;
     if (pa >= BRAM_BASE && pa < BRAM_BASE + BRAM_SIZE) return RG_RAM;
     if (pa >= 0xFFC80 && pa < 0xFFD00) return RG_IO;
+    if (pa >= NPU_BASE && pa < NPU_END) return RG_IO;
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return RG_IO;
     return RG_NONE;
 }
@@ -1541,6 +1666,7 @@ static void soft_reset(void)
     rx_pulse = 0;
     tmr = (typeof(tmr)){ 1, 1, 1, 0, 0, 40000, 40000, 0, 0, 0, 0, 0 };
     intc.stat = 0; intc.mask = 0x04;
+    memset(&npu, 0, sizeof npu);                                /* YSD8007: the registers are reset, the local memory is kept */
     memcpy(keep, sd.buf, sizeof keep);
     memset(&sd, 0, sizeof sd);
     sd.stat = 4; sd.init_active = 1;

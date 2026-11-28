@@ -160,12 +160,13 @@ make -s build/t_sd.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
 out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
 # peripheral conformance (docs/PERIPHERALS.md, "仕様との適合確認"): the same programs run on the simulator here and on the RTL below
-make build/p8001.hex build/p8002.hex build/p8003.hex build/p8004.hex build/p8f00.hex >/dev/null 2>&1
+make build/p8001.hex build/p8002.hex build/p8003.hex build/p8004.hex build/p8007.hex build/p8f00.hex >/dev/null 2>&1
 printf 'ABCDEFGHIJKLMNOPQRST' > $B/in20.txt
 out=$(bin/ysd-sim -q -R 20000 -i $B/in20.txt build/p8001.hex 2>&1); echo "$out" | grep -q "^p8001: PASS" && ok "conformance YSD8001 (sim): reset state, FIFOs, W2C pop, last value, interrupt levels" || bad "p8001 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8002.hex 2>&1); echo "$out" | grep -q "^p8002: PASS" && ok "conformance YSD8002 (sim): TCR, PERIOD, CYCLE latch, SW_*, AND enable, ACK" || bad "p8002 (sim)" "$out"
 out=$(bin/ysd-sim -q -S $B/pat8.img build/p8003.hex 2>&1); echo "$out" | grep -q "^p8003: PASS" && ok "conformance YSD8003 (sim): registers, BUF_PTR, BUSY latch, STAT, IRQ pulse" || bad "p8003 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8004.hex 2>&1); echo "$out" | grep -q "^p8004: PASS" && ok "conformance YSD8004 (sim): reset, W2C, mask at latch, upper bytes, IRQ1" || bad "p8004 (sim)" "$out"
+out=$(bin/ysd-sim -q build/p8007.hex 2>&1); echo "$out" | grep -q "^p8007: PASS" && ok "conformance YSD8007 NPU (sim): ID, memory window, GEMV (rounding, saturation, ReLU, bias, OUT32), ARGMAX, RELU, timing, errors, BUSY, ABORT" || bad "p8007 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8f00.hex 2>&1); echo "$out" | grep -q "^p8f00: PASS" && ok "conformance YSD8F00 RESET (sim): the reset waits for the UART, resets the CPU, the cycle counter and the peripherals, keeps RAM" || bad "p8f00 (sim)" "$out"
 # YSD8005 HDMI text display (docs/YSD8005.md): registers and the terminal; the screen is written to a file
 make build/p8005.hex >/dev/null 2>&1

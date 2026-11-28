@@ -37,6 +37,36 @@
 #define SD_DISK_HI  (*(volatile unsigned int *)0xFCB0)
 #define SD_ERROR 2
 #define SD_READY 4
+/* YSD8007 NPU (docs/YSD8007.md): INT8 GEMV / ARGMAX / RELU on a 32 KB local memory */
+#define NPU_CMD     (*(volatile unsigned char *)0xFD00)
+#define NPU_STATUS  (*(volatile unsigned char *)0xFD02)   /* bit0 BUSY, bit1 DONE, bit2 ERR (write 1 to clear DONE / ERR) */
+#define NPU_CTRL    (*(volatile unsigned char *)0xFD04)   /* bit0 ABORT */
+#define NPU_ADDR    (*(volatile unsigned int *)0xFD06)    /* local memory pointer */
+#define NPU_DATAB   (*(volatile unsigned char *)0xFD08)   /* byte at ADDR, ADDR++ */
+#define NPU_DATAW   (*(volatile unsigned int *)0xFD0A)    /* word at ADDR (16 bit access), ADDR += 2 */
+#define NPU_A_BASE  (*(volatile unsigned int *)0xFD10)
+#define NPU_X_BASE  (*(volatile unsigned int *)0xFD12)
+#define NPU_Y_BASE  (*(volatile unsigned int *)0xFD14)
+#define NPU_ROWS    (*(volatile unsigned int *)0xFD16)
+#define NPU_COLS    (*(volatile unsigned int *)0xFD18)
+#define NPU_B_BASE  (*(volatile unsigned int *)0xFD1A)
+#define NPU_SHIFT   (*(volatile unsigned int *)0xFD1C)
+#define NPU_FLAGS   (*(volatile unsigned int *)0xFD1E)
+#define NPU_RESULT  (*(volatile unsigned int *)0xFD20)
+#define NPU_RESMAX  (*(volatile int *)0xFD22)
+#define NPU_CYCLES  (*(volatile unsigned int *)0xFD24)
+#define NPU_ID      (*(volatile unsigned int *)0xFD26)    /* 0x8007 */
+#define NPU_MACS    (*(volatile unsigned int *)0xFD28)
+#define NPU_MEMSZ   (*(volatile unsigned int *)0xFD2A)    /* in units of 256 bytes */
+#define NPU_GEMV 1
+#define NPU_ARGMAX 2
+#define NPU_RELU_CMD 3
+#define NPU_BUSY 1
+#define NPU_DONE 2
+#define NPU_ERR 4
+#define NPU_F_RELU 1
+#define NPU_F_BIAS 2
+#define NPU_F_OUT32 4
 #define SIM_EXIT   (*(volatile unsigned char *)0xFF00)
 #define SIM_PUTC   (*(volatile unsigned char *)0xFF02)
 #define SIM_OSRUN  (*(volatile unsigned char *)0xFF04)     /* A4: the boot loader has started the OS (LED4 of the FPGA board) */
