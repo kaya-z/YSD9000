@@ -542,7 +542,7 @@ int main(int argc, char **argv)
 {
     ysd_version_check(argc, argv, "ysd-ld");
     const char *out = "a", *fmt = "hex", *script = NULL, *mapf = NULL, *entry_opt = NULL;
-    uint32_t stack = 0x1000;
+    uint32_t stack = 0x2000;          /* YXE header word 14: the stack size in bytes (SORA: 0x1000 = 1 page, 0x2000 = 2 pages: the loader maps that many) */
     char **libdirs = NULL; int nlibdirs = 0;
     typedef struct { char *path; int lib; } inp_t;
     inp_t *inputs = NULL; int nin = 0;

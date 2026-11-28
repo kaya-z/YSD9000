@@ -22,6 +22,7 @@ VARIABLE ld-id
 VARIABLE ld-ppn                  \ ppn of the image header page
 VARIABLE h-entry   VARIABLE h-tvma   VARIABLE h-tsize
 VARIABLE h-dvma    VARIABLE h-dfile  VARIABLE h-dmem
+VARIABLE h-stk                   \ header word 14: the stack size in bytes (1 page: 1000, 2 pages: 2000)
 VARIABLE cp-src    VARIABLE cp-dst   VARIABLE cp-n      \ copy state: byte counts / pointers
 
 : rom-count ( -- n )  prog_ppn @ win-a-ro 2+ @ ;
@@ -35,7 +36,12 @@ VARIABLE cp-src    VARIABLE cp-dst   VARIABLE cp-n      \ copy state: byte count
     dup ld-ppn !  win-a-ro
     dup 2+  @ h-entry !
     dup 4 + @ h-tvma !   dup 6 + @ h-tsize !
-    dup 8 + @ h-dvma !   dup 10 + @ h-dfile !  12 + @ h-dmem ! ;
+    dup 8 + @ h-dvma !   dup 10 + @ h-dfile !  dup 12 + @ h-dmem !  14 + @ h-stk ! ;
+
+: stk-pages ( -- n )                       \ stack pages of the new task: 1 or 2 (header word 14, rounded up; 0 counts as 1)
+    h-stk @ $FFF + 12 rshift  dup 0= if drop 1 then  dup 2 u> if drop 2 then ;
+: ulimit ( -- a )                          \ the top of the code, data and bss: D000 with 2 stack pages, E000 with 1
+    stk-pages 1 = if $E000 else $D000 then ;
 
 : map-text ( -- )
     h-tsize @ $FFF + 12 rshift 0 ?do
@@ -72,12 +78,12 @@ VARIABLE cp-off
     repeat ;
 
 : map-stack ( -- )
-    USTACK_PG 2 + USTACK_PG do
+    USTACK_PG 2 + 15 stk-pages - do
         alloc-page ?dup 0= if unloop exit then  PE_RW or  i ld-tcb @ umap-entry!
     loop ;
 
 : brk-limit ( -- )                                       \ where the heap of the new task must stop
-    ld-tcb @ TCB_FLAGS + @ F_IRQ and if $C000 else $D000 then  ld-tcb @ TCB_BRKLIM + ! ;
+    ld-tcb @ TCB_FLAGS + @ F_IRQ and if $C000 else ulimit then  ld-tcb @ TCB_BRKLIM + ! ;
 
 : map-io ( -- )                                           \ I/O page for drivers, the RX ring page for the IRQ owner
     ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  then
@@ -167,16 +173,16 @@ VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
     me ex-buf @ ex-len @ PE_V urange-ok? 0= if false exit then
     0 hdr-u@ $5859 <> if false exit then          \ 'YX'
     2 hdr-u@ h-entry !  4 hdr-u@ h-tvma !  6 hdr-u@ h-tsize !
-    8 hdr-u@ h-dvma !  10 hdr-u@ h-dfile !  12 hdr-u@ h-dmem !
+    8 hdr-u@ h-dvma !  10 hdr-u@ h-dfile !  12 hdr-u@ h-dmem !  14 hdr-u@ h-stk !
     h-tvma @ $FFF and if false exit then
     h-tvma @ $1000 u< if false exit then
-    h-tvma @ $D000 u> if false exit then
+    h-tvma @ ulimit u> if false exit then
     h-tsize @ 0= if false exit then
-    h-tsize @ $D000 h-tvma @ - u> if false exit then            \ text ends at or below D000
+    h-tsize @ ulimit h-tvma @ - u> if false exit then          \ text ends at or below D000 (E000 with a 1 page stack)
     h-entry @ h-tvma @ -  h-tsize @ u< 0= if false exit then    \ entry inside the text
     h-dmem @ if
-        h-dvma @ $D000 u> if false exit then
-        h-dmem @ $D000 h-dvma @ - u> if false exit then
+        h-dvma @ ulimit u> if false exit then
+        h-dmem @ ulimit h-dvma @ - u> if false exit then
         h-dfile @ h-dmem @ u> if false exit then
         h-dvma @  h-tvma @ h-tsize @ + $FFF + -4096 and  u< if false exit then   \ data above the text pages
     then
@@ -187,7 +193,7 @@ VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
 : exec-pages ( -- n )
     h-tsize @ $FFF + 12 rshift
     h-dmem @ if h-dvma @ $FFF and h-dmem @ + $FFF + 12 rshift + then
-    2 + ;
+    stk-pages + ;
 
 : exec-task ( flags prio -- tid | err )
     >r >r

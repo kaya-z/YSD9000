@@ -240,7 +240,7 @@ fi
 cp build/disk.img $B/basic.img
 printf '1 2 + .\nrun basic\n10 GOTO 10\nRUN\n\003PRINT 5\nSAVE "/t.bas"\nNEW\nLOAD "/t.bas"\nLIST\nLOAD "/bas/primes.bas"\nRUN\nBYE\nshutdown\n' > $B/basic_in.txt
 outb=$(timeout 900 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/basic.img -i $B/basic_in.txt -c 8000000000 build/os/kernel.hex 2>&1 | tr -d '\r')
-echo "$outb" | grep -q "?Break in 10" && echo "$outb" | grep -q "^ 5 $" && echo "$outb" | grep -q "^10 GOTO 10$" && echo "$outb" | grep -q " 83  89  97 " && ok "dos: basic (ROM program): ^C break, SAVE / LOAD / LIST on the card, /bas/primes.bas" || bad "dos: basic" "$(echo "$outb" | tail -c 700)"
+echo "$outb" | grep -q "^7000 bytes free" && echo "$outb" | grep -q "?Break in 10" && echo "$outb" | grep -q "^ 5 $" && echo "$outb" | grep -q "^10 GOTO 10$" && echo "$outb" | grep -q " 83  89  97 " && ok "dos: basic (1 page stack, 7000 bytes of program): ^C break, SAVE / LOAD / LIST on the card, /bas/primes.bas" || bad "dos: basic" "$(echo "$outb" | tail -c 700)"
 # ROMFS fallbacks (program ROM loaded as usual): no card / blank card / bad header / corrupt kernel / corrupt programs / truncated card
 fb() { out=$(bin/ysd-sim -q -F -R 1500000 -P 20000 $2 -L 0x80000:build/rom.bin -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1)
        echo "$out" | grep -q "$3" && echo "$out" | grep -q "boot mode : ROMFS" && echo "$out" | grep -q "Hello from a C program in user mode" && ok "romfs fallback: $1" || bad "romfs fallback: $1" "$out"; }

@@ -33,7 +33,7 @@ sp=データスタック(r15)、rp=r14(戻りスタック)、ip=r13、w=r12、to
 ## ファイル形式(概要)
 - **YOF1**: ヘッダ、セクション表(名前/サイズ/属性)、シンボル表(名前/セクション/値/bind: local/global/weak/common)、再配置表(オフセット/種別 abs16・rel16・disp9/シンボル/addend)、各セクションの内容。
 - **YAR1**: メンバ名+YOF1 の連結 + シンボル索引。
-- **YXE**: 16 バイトヘッダ `'YX' entry t_vma t_size d_vma d_filesz d_memsz stack` + text + data。ローダ(カーネル)が text を ROM から XIP マップ、data/bss を私有ページへコピー。
+- **YXE**: 16 バイトヘッダ `'YX' entry t_vma t_size d_vma d_filesz d_memsz stack`(`stack` はスタックの大きさ(バイト): 0x1000 = 1 ページ、0x2000 = 2 ページ。1 ページだとコード・データ・bss の上限が D000 から E000 に上がる。SORA 0.2.0 のローダが読む) + text + data。ローダ(カーネル)が text を ROM から XIP マップ、data/bss を私有ページへコピー。
 
 ## 変更履歴
 

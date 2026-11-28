@@ -1037,7 +1037,7 @@ int main(int argc, char **argv)
     rimg = fopen(imgpath, "rb");
     if (!rimg) ldie("cannot read %s", imgpath);
     if (!strcmp(fmt, "hex")) { a9_snprintf(path, sizeof path, "%s.hex", out); write_hex(path); }
-    else if (!strcmp(fmt, "yxe")) write_yxe(out, entry, have_stack ? stack : 0x1000);
+    else if (!strcmp(fmt, "yxe")) write_yxe(out, entry, have_stack ? stack : 0x2000);
     else if (!strcmp(fmt, "bin")) { a9_snprintf(path, sizeof path, "%s.bin", out); write_bin(path, 0); }
     else if (!strcmp(fmt, "mx")) {
         outsec_t *t = out_find(".text", 0), *b = out_find(".bss", 0);

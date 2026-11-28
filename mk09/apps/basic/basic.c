@@ -29,9 +29,9 @@
 #define SFP_ASM_AM              /* f_add and f_mul are in assembler (sfpa.s) */
 #include "sfpm.h"
 
-#ifdef YMK                    /* (a SORA program has the pages 1000-CFFF for its code, data and bss: the code takes 33 KB) */
-#define PGM     1800
-#define APOOL   400
+#ifdef YMK                    /* (a SORA program has the pages 1000-DFFF for its code, data and bss (the stack is 1 page, YXE header word 14 = 1000): the code takes 33 KB) */
+#define PGM     7000
+#define APOOL   1000
 #else
 #define PGM     7000           /* (5300 in sim09: 64 KB for everything; a MK09 program on the YSD9000 has up to 56 KB: the variable pool is 4 bytes per number) */
 #define APOOL   2000

@@ -188,7 +188,7 @@ $(BUILD)/uc/sfpa.o: mk09/apps/basic/sfpa.s $(YAS)
 	@mkdir -p $(BUILD)/uc
 	$(YAS) -o $@ $<
 $(BUILD)/uc/basic.yxe: $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o libs os/ld/user.ld $(YLD)
-	$(YLD) -T os/ld/user.ld -f yxe -o $@ -m $(BUILD)/uc/basic.map $(BUILD)/lib/crt0_os.o $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
+	$(YLD) -T os/ld/user.ld -f yxe -s 0x1000 -o $@ -m $(BUILD)/uc/basic.map $(BUILD)/lib/crt0_os.o $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
 BASICFILES = -a /bin/basic=$(BUILD)/uc/basic.yxe -d /bas $(foreach f,$(notdir $(wildcard mk09/disk/bas/*.bas)),-a /bas/$(f)=mk09/disk/bas/$(f))
 BASICDEPS  = $(BUILD)/uc/basic.yxe $(wildcard mk09/disk/bas/*.bas)
 # files on the SD card (YFS volume): applications that start from the card, a text file, a data file with a known pattern
