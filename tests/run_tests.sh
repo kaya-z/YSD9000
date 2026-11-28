@@ -554,6 +554,11 @@ B=build/reboot; mkdir -p $B
 { printf 'reboot\n'; yes '' | head -n 1500; printf 'ps\nshutdown\n'; } > $B/ymk.txt
 out=$(bin/ysd-sim -q -P 40000 -S build/disk.img -i $B/ymk.txt -R 35000000 -c 900000000 build/os/kernel.hex 2>&1 | tr -d "\r")
 [ "$(echo "$out" | grep -c "SORA microkernel")" = "2" ] && [ "$(echo "$out" | grep -c "boot ROM")" = "2" ] && ok "sora: the reboot command resets the system, the loader and the kernel start again" || bad "sora: reboot" "$(echo "$out" | tail -6)"
+echo "== NPU digit demo (os/user/digits.c: the NPU window F_NPU, weights /data/digits.bin from tools/npu_digits.py)"
+B=build/digits; mkdir -p $B
+printf 'run /bin/digits\nn\n\nq\nshutdown\n' > $B/in.txt
+out=$(bin/ysd-sim -q -F -P 20000 -R 12000000 -sd 8003a -S build/disk.img -i $B/in.txt -c 4000000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
+echo "$out" | grep -q "CPU = NPU" && echo "$out" | grep -q "3569" && echo "$out" | grep -q "digits: bye" && ok "sora: the digit demo runs from the card with the NPU window (F_NPU by its name), the NPU and the CPU give the same answer, the NPU takes 3569 clocks" || bad "sora: digits demo" "$(echo "$out" | tail -12)"
 echo "== MK09 microkernel on the YSD9000_poc (mk09/, docs/MK09.md)"
 if make mk09 >build/mk09.make.log 2>&1; then
     out=$(python3 mk09/tests/mk09_test.py 2>&1)

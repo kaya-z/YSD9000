@@ -62,6 +62,7 @@
 4 CONSTANT F_IRQ          \ may attach to interrupts
 8 CONSTANT F_EXEC         \ data pages are executable (resident compilers)
 16 CONSTANT F_MEM         \ the memory manager: may serve page faults and allocate frames for other tasks; its own heap is never lazy
+32 CONSTANT F_NPU         \ may map the NPU window (the YSD8007 registers at logical FD00-FD37; the rest of the I/O page stays out of reach)
 
 \ ---- system calls (TRAP #0; r0 = number, r1 = peer, r2..r5 = message) ---------
  0 CONSTANT SYS_SEND
@@ -140,6 +141,7 @@ VARIABLE prog_ppn            \ first frame of the program archive (ROMFS directo
 VARIABLE prog_frames         \ number of frames of the program archive
 VARIABLE rx_ppn              \ frame of the UART receive ring (kernel logical C000, also mapped into the console server)
 $FF   CONSTANT IO_PPN        \ I/O page (YSD8001/8002/8004 registers)
+$FE   CONSTANT NPU_PPN       \ the NPU window: the YSD8007 registers at FED00-FED37 (an alias of FFD00-FFD37)
 $1000 CONSTANT UTEXT         \ default user text base
 $F000 CONSTANT USTACK_TOP    \ top of the user stack (pages D,E)
  13   CONSTANT USTACK_PG

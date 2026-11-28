@@ -86,7 +86,8 @@ VARIABLE cp-off
     ld-tcb @ TCB_FLAGS + @ F_IRQ and if $C000 else ulimit then  ld-tcb @ TCB_BRKLIM + ! ;
 
 : map-io ( -- )                                           \ I/O page for drivers, the RX ring page for the IRQ owner
-    ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  then
+    ld-tcb @ TCB_FLAGS + @ F_IO and if  PE_RW IO_PPN or $F ld-tcb @ umap-entry!  else
+        ld-tcb @ TCB_FLAGS + @ F_NPU and if  PE_RW NPU_PPN or $F ld-tcb @ umap-entry!  then  then
     ld-tcb @ TCB_FLAGS + @ F_IRQ and if  PE_RW rx_ppn @ or $C ld-tcb @ umap-entry!  then ;
 
 : spawn-task ( id flags prio -- tid | err )
