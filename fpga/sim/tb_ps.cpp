@@ -5,6 +5,7 @@
 // History :
 //   0.1.0  2026-10-25  -S image: an SD card (the model of tb_soc.cpp).
 //   0.1.0  2026-10-20  Initial release.
+//   0.1.0  2026-11-28  -R n: the ratio of clk_ps to clk (18 for the PSRAM path, 2 for the SDRAM path of the Tang Nano 20K).
 // ============================================================
 // Verilator testbench of ysd_soc_ps (the SoC with the RAM path of the board: PSRAM clock 18 x CPU clock, model of the PSRAM controller): runs a program that is in
 // the boot ROM (+rom=FILE) and writes what it sends to the UART (8N1, -b = clocks per bit) to stdout.  -c N: stop after N CPU clocks.
@@ -65,7 +66,6 @@ struct Sd {
             txq.push_back(ready ? 0x00 : 0x01);
         }
         else if (cmd == 58) { txq.push_back(ready ? 0x00 : 0x01); txq.push_back(sdsc ? 0x80 : 0xC0); txq.push_back(0); txq.push_back(0); txq.push_back(0); }   // OCR: powered up, CCS = 1 (SDHC) or 0 (-sdsc)
-        else if (cmd == 17) {
         else if (cmd == 9) {                                    // CSD (version 2.0): C_SIZE from the image size (rounded up to 1024 blocks); csd_mode: 1 reserved bits set, 2 CSD_STRUCTURE 0, 3 R1 error, 4 no token
             if (csd_mode == 3 || !ready) txq.push_back(0x04);
             else {
@@ -83,6 +83,7 @@ struct Sd {
                 }
             }
         }
+        else if (cmd == 17) {
             if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
             else {
                 txq.push_back(0x00);
@@ -125,12 +126,14 @@ int main(int argc, char **argv)
     uint64_t maxclk = 100000000ull;
     unsigned bit = 60;
     bool stats = false;
+    int ratio = 18;                                    // clk_ps periods per CPU clock (-R n: 2 for the SDRAM path of the Tang Nano 20K)
     uint64_t logfrom = ~0ull, nacc = 0;
     const char *sdf = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
+        else if (!strcmp(argv[i], "-R") && i + 1 < argc) ratio = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-L") && i + 1 < argc) logfrom = strtoull(argv[++i], NULL, 0);     // print the bus accesses from the n-th one (30 of them)
     }
@@ -141,11 +144,11 @@ int main(int argc, char **argv)
     t->rst_n = 0; t->uart_rxd = 1; t->sd_miso = 1; t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1; t->clk = 0; t->clk_ps = 0;
     double pphase = 0;
     auto step = [&](int i) {                           // one clk_ps period (clk_ps rises, clk rises with the first one and falls in the middle)
-        t->clk = (i < 9);
+        t->clk = (i < ratio / 2);
         t->clk_ps = 1; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval();
         t->clk_ps = 0; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval();
     };
-    auto cycle = [&]() { for (int i = 0; i < 18; i++) step(i); };
+    auto cycle = [&]() { for (int i = 0; i < ratio; i++) step(i); };
     for (int i = 0; i < 4; i++) cycle();
     t->rst_n = 1;
     for (int i = 0; i < 16; i++) cycle();

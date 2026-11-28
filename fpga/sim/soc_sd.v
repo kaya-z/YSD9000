@@ -1,0 +1,78 @@
+// ============================================================
+// YSD9000_poc  fpga/sim/soc_sd.v
+// Version : 0.1.0
+// Date    : 2026-11-28
+// History :
+//   0.1.0  2026-11-28  Initial release.
+// ============================================================
+// ysd_soc with the RAM path of the Tang Nano 20K: sdram_if (CPU clock -> SDRAM clock, 2 x the CPU clock) and a model of the SDRAM (sdram_model.v).  The module has the
+// name and the ports of ysd_soc_ps (soc_ps.v) so that the testbench tb_ps.cpp (-R 2) drives it; the HDMI screen is not built, the NPU is.
+module ysd_soc_ps #(
+    parameter ROM_FILE = "bootrom.mem",
+    parameter [15:0] BAUD_RST = 16'd3515,
+    parameter [31:0] PERIOD_RST = 32'd337500,
+    parameter FONT_FILE = "ysd8005_font.hex",
+    parameter ROM_FOLD = 1'b1,
+    parameter SD_WRITE_EN = 1'b1,
+    parameter [7:0] SD_SLOW_DIV = 8'd41,
+    parameter [7:0] SD_FAST_DIV = 8'd1,
+    parameter [31:0] CLK_HZ = 32'd33750000,
+    parameter CPU_PREFETCH = 1'b0,
+    parameter RAM_SEQ = 1'b0
+) (
+    input  wire        clk,
+    input  wire        clk_ps,
+    input  wire        rst_n,
+    output wire        uart_txd,
+    input  wire        uart_rxd,
+    output wire        sd_cs,
+    output wire        sd_clk,
+    output wire        sd_mosi,
+    input  wire        sd_miso,
+    input  wire        clk_pix,
+    input  wire        rst_pix,
+    input  wire        pix_locked,
+    output wire [9:0]  tmds_b,
+    output wire [9:0]  tmds_g,
+    output wire [9:0]  tmds_r,
+    output wire        halted,
+    output wire        done,
+    output wire [7:0]  exit_code,
+    output wire [4:0]  dbg_state,
+    output wire        os_run,
+    output wire [15:0] dbg_pc,
+    output wire        dbg_boundary
+);
+    wire        ram_req, ram_we, ram_byte, ram_ack;
+    wire [18:0] ram_addr;
+    wire [15:0] ram_wdata, ram_rdata;
+    reg [1:0] rs = 2'b00;
+    always @(posedge clk_ps) rs <= {rs[0], rst_n};
+    wire rst_ps_n = rs[1];
+    wire sd_ready;
+    ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
+              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(1'b0), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
+              .HDMI(1'b0), .NPU(1'b1)) soc (
+        .clk(clk), .rst_n(rst_n & sd_ready_c), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
+        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
+        .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(1'b0),
+        .x1_req(), .x1_addr(), .x1_ack(1'b0), .x1_rdata(16'd0), .x2_req(), .x2_addr(), .x2_ack(1'b0), .x2_rdata(16'd0),
+        .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg_state), .os_run(os_run),
+        .dbg_pc(dbg_pc), .dbg_boundary(dbg_boundary));
+    // the CPU is held in reset until the SDRAM has been initialised (as the board does: SYSTEM READY)
+    reg [1:0] sd_ready_s = 2'b00;
+    always @(posedge clk) sd_ready_s <= {sd_ready_s[0], sd_ready};
+    wire sd_ready_c = sd_ready_s[1];
+    wire        sd_cke, sd_cs_n, sd_ras_n, sd_cas_n, sd_we_n, dq_oe, m_oe;
+    wire [3:0]  sd_dqm;
+    wire [10:0] sd_a;
+    wire [1:0]  sd_ba;
+    wire [31:0] dq_o, m_o, dq_bus;
+    wire [31:0] m_err;
+    assign dq_bus = dq_oe ? dq_o : (m_oe ? m_o : 32'hFFFFFFFF);
+    sdram_if ram (.clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+                  .ack(ram_ack), .rdata(ram_rdata), .ready(sd_ready), .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
+                  .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(dq_bus));
+    sdram_model mdl (.clk(clk_ps), .cs_n(sd_cs_n), .ras_n(sd_ras_n), .cas_n(sd_cas_n), .we_n(sd_we_n), .dqm(sd_dqm), .a(sd_a), .ba(sd_ba),
+                     .dq_i(dq_bus), .dq_o(m_o), .dq_oe(m_oe), .errors(m_err));
+endmodule

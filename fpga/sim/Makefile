@@ -67,3 +67,17 @@ $(BUILD)/soc_full/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME \
 	  -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -I$(abspath $(RTL)) --top-module ysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 -GNPU=1\'b1 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_full $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
+
+# the SoC with the RAM path of the Tang Nano 20K (docs/FPGA20K.md): sdram_if.v, a model of the SDRAM (sdram_model.v), 2 x the CPU clock for the SDRAM (tb_ps -R 2), the NPU, no HDMI screen
+SD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v sdram_if.v) $(CURDIR)/sdram_model.v $(CURDIR)/soc_sd.v
+soc_sd: $(BUILD)/soc_sd/Vysd_soc
+$(BUILD)/soc_sd/Vysd_soc: $(SD_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_sd $(SD_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+# the same with the folded 8 KB boot ROM of the board: the OS boots from the SD card image (the RAM of the machine is in the SDRAM model)
+soc_sdf: $(BUILD)/soc_sdf/Vysd_soc
+$(BUILD)/soc_sdf/Vysd_soc: $(SD_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b1 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_sdf $(SD_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
