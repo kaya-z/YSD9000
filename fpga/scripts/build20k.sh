@@ -5,6 +5,7 @@
 # Date    : 2026-11-28
 # History :
 #   0.2.2  2026-11-28  The HDMI pairs are true LVDS (the TLVDS option is gone).
+#   0.3.0  2026-11-28  CPU_MHZ: 4 (default: the clock of the specification, SDRAM 72 MHz / 18) or 33 (33.75 MHz, SDRAM 67.5 MHz: build/fpga/tn20k_f...).
 #   0.2.1  2026-11-28  SDRAM_PSDA defaults to 1010 (225 degrees), the middle of the error free range measured on the board.
 #   0.2.0  2026-11-28  TLVDS=1: true LVDS outputs for the HDMI pairs (build/fpga/tn20k_tl).
 #   0.2.0  2026-11-28  The HDMI screen (default); HDMI=0: the stage 1 machine (build/fpga/tn20k_nh).
@@ -12,7 +13,8 @@
 # ============================================================
 # Build the bitstream for the Tang Nano 20K with the Gowin IDE (command line): the 33.75 MHz machine with the NPU, the RAM in the SDRAM of the package.
 #   fpga/scripts/build20k.sh [IDE_DIR]
-# The boot ROM image is build/fpga33/kernel_fpga.hex (`make build/fpga33/kernel_fpga.hex`: the SORA kernel with the UART-boot loader).
+# The boot ROM image is build/fpga/kernel_fpga.hex (4 MHz) or build/fpga33/kernel_fpga.hex (CPU_MHZ=33): `make build/fpga/kernel_fpga.hex`: the SORA kernel with the UART-boot loader.
+# CPU_MHZ=4 (default) | 33: the CPU clock (4 MHz = 72 MHz / 18 as the specification and the Tang Nano 9K; 33 = 33.75 MHz, suffix _f).
 # Result: build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs (the kanji image: openFPGALoader -b tangnano20k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin, after the bitstream with -f)      program it with:  openFPGALoader -c ft2232 FILE (docs/FPGA20K.md 4.1)
 # SDRAM_OPEN=0: the SDRAM controller of the HDMI build without open rows (build/fpga/tn20k_c0..., for comparing the speed).
 # DBG=1: a debug build (build/fpga/tn20k_dbg...): the UART line prints "PC=XXXX F=XXXX" 4 times a second (the CPU's PC, flags) instead of the console (ysd_dbgtx.v).
@@ -27,14 +29,17 @@ DB=0
 if [ "${HDMI:-1}" = 0 ]; then SUF=_nh; HD=0; fi
 if [ "${DBG:-0}" = 1 ]; then SUF=${SUF}_dbg; DB=1; fi
 if [ "${SDRAM_OPEN:-1}" = 0 ]; then SUF=${SUF}_c0; fi
+FAST=0; ROMD=fpga
+if [ "${CPU_MHZ:-4}" != 4 ]; then SUF=${SUF}_f; FAST=1; ROMD=fpga33; fi
 B=$ROOT/build/fpga/tn20k$SUF
 mkdir -p "$B"
-printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n\`define SDRAM_OPEN 1'b${SDRAM_OPEN:-1}\n" > "$B/tn20k_cfg.vh"
+printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n\`define SDRAM_OPEN 1'b${SDRAM_OPEN:-1}\n\`define CPU_FAST 1'b$FAST\n" > "$B/tn20k_cfg.vh"
 [ $HD = 1 ] && printf "\`define TN20K_HDMI\n" >> "$B/tn20k_cfg.vh"
 [ $DB = 1 ] && printf "\`define TN20K_DBG\n" >> "$B/tn20k_cfg.vh"
-python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga33/kernel_fpga.hex" "$B/bootrom.mem" --fold
+python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/$ROMD/kernel_fpga.hex" "$B/bootrom.mem" --fold
 if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.cst" "$HERE/constraints/tn20k_hdmi.cst" > "$B/pins.cst"; else cp "$HERE/constraints/tn20k.cst" "$B/pins.cst"; fi
-if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.sdc" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"; else cp "$HERE/constraints/tn20k.sdc" "$B/timing.sdc"; fi
+SDC=tn20k.sdc; [ $FAST = 0 ] && SDC=tn20k_4m.sdc
+if [ $HD = 1 ]; then cat "$HERE/constraints/$SDC" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"; else cp "$HERE/constraints/$SDC" "$B/timing.sdc"; fi
 cp "$HERE/rtl/ysd8005_font.hex" "$B/ysd8005_font.hex"
 cp "$HERE/rtl/ysd8005_kanji.vh" "$B/ysd8005_kanji.vh"
 cat > "$B/build.tcl" <<TCL

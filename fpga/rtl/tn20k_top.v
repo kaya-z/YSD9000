@@ -4,6 +4,7 @@
 // Date    : 2026-11-28
 // History :
 //   0.2.1  2026-11-28  The HDMI pairs are true LVDS (TLVDS_OBUF, LVDS25), the pixel clock divider has CALIB 1 and the PLL DEVICE GW2AR-18C: as in the matenro system, whose HDMI picture was seen on a monitor on this board.
+//   0.3.0  2026-11-28  `CPU_FAST (build20k.sh CPU_MHZ): 0 = the 4 MHz CPU clock of the specification (SDRAM 72 MHz, the default), 1 = 33.75 MHz (SDRAM 67.5 MHz); the parameters as in tn9k_top.v.
 //   0.2.2  2026-11-28  The reset key S1 (pin 88).
 //   0.2.0  2026-11-28  The HDMI screen (YSD8005) with the kanji image from the SPI flash: psram_if + the arbiter + sdram_ctl share the SDRAM between the CPU, the screen and the loader (`TN20K_HDMI = 1, the default); `TN20K_HDMI 0: the stage 1 machine (sdram_if, no screen).
 //   0.1.0  2026-11-28  Initial release: the machine of the Tang Nano 9K (33.75 MHz build) on the Tang Nano 20K, with the YSD8007 NPU; RAM in the SDRAM of the package; no HDMI screen yet.
@@ -53,9 +54,13 @@ module tn20k_top (
 `else
     localparam HDMI = 0;
 `endif
-    localparam [31:0] CPU_HZ = 32'd33_750_000;
+`ifndef CPU_FAST
+ `define CPU_FAST 1'b0
+`endif
+    localparam FAST = `CPU_FAST;                    // 0: CPU 4 MHz, SDRAM 72 MHz (the clock of the specification, as the Tang Nano 9K);  1: CPU 33.75 MHz, SDRAM 67.5 MHz
+    localparam [31:0] CPU_HZ = FAST ? 32'd33_750_000 : 32'd4_000_000;
     wire clk67, clk_p, clk, locked;                 // clk67: SDRAM controller;  clk_p: SDRAM clock pin;  clk: CPU and SoC
-    tn20k_pll #(.PSDA(`SDRAM_PSDA)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
+    tn20k_pll #(.PSDA(`SDRAM_PSDA), .FAST(FAST)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk), .lock(locked));
 
     reg [15:0] por = 16'd0;
     always @(posedge clk) begin
@@ -127,7 +132,7 @@ module tn20k_top (
 `ifndef SDRAM_OPEN
  `define SDRAM_OPEN 1'b1
 `endif
-        sdram_ctl #(.OPEN(`SDRAM_OPEN)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
+        sdram_ctl #(.OPEN(`SDRAM_OPEN), .INIT_CLKS(FAST ? 13500 : 14400)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
                        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                        .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
         // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
@@ -159,7 +164,7 @@ module tn20k_top (
             .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
 `else                                                 // stage 1: the SoC's RAM port straight on the SDRAM, no screen
         wire rdy;
-        sdram_if ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+        sdram_if #(.INIT_CLKS(FAST ? 13500 : 14400)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                       .ack(ram_ack), .rdata(ram_rdata), .ready(rdy), .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
                       .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
         assign sdr_ready67 = rdy;
@@ -184,8 +189,8 @@ module tn20k_top (
     wire       soc_txd;
     wire [15:0] dbg_pc;
     wire        dbg_bd;
-    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd3515), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1), .CLK_HZ(CPU_HZ), .CPU_MERGE(1'b0), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .NPU(1'b1)) soc (
+    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
+                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(soc_txd), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
@@ -194,12 +199,12 @@ module tn20k_top (
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
         .dbg_pc(dbg_pc), .dbg_boundary(dbg_bd));
 `ifdef TN20K_DBG                                       // a debug build: the UART line shows the PC and the state of the CPU (ysd_dbgtx.v) instead of the console
-    ysd_dbgtx dbgtx (.clk(clk), .v(dbg_pc), .f({halted, done, os_run, dbg[4:0], sys_ready, 3'd0, sdr_ready_s[1], dbg_bd}), .tx(uart_tx));
+    ysd_dbgtx #(.DIV(FAST ? 3516 : 417), .TICK(FAST ? 8437500 : 1000000)) dbgtx (.clk(clk), .v(dbg_pc), .f({halted, done, os_run, dbg[4:0], sys_ready, 3'd0, sdr_ready_s[1], dbg_bd}), .tx(uart_tx));
 `else
     assign uart_tx = soc_txd;
 `endif
 
     reg [24:0] hb;
     always @(posedge clk) hb <= hb + 25'd1;
-    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[22] : dbg[3], sys_ready, hb[24]};
+    assign led = ~{halted | done, os_run, dbg[2], dbg[4] ? hb[FAST ? 22 : 19] : dbg[3], sys_ready, hb[FAST ? 24 : 21]};
 endmodule
