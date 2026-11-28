@@ -1,10 +1,12 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008_scan.v
-// Version : 0.1.0
-// Date    : 2026-11-28
+// Version : 0.1.1
+// Date    : 2026-11-29
 // History :
 //   0.1.0  2026-11-28  Initial release: the picture of the YSD8008 GPU on the HDMI screen.  After hdmi_fb.v of the matenro system (MIT), with one 32 bit read for each word
 //                      (the arbiter ysd_sdram_arb.v, master s) in place of its bursts.
+//   0.1.1  2026-11-29  The line number y (pixel clock) is used in the SDRAM clock only when two samples in a row are equal (a bus sampled while it changes gave wrong
+//                      lines on the board: black lines, noise at the edges).
 // ============================================================
 // The picture of the YSD8008 (docs/YSD8008.md): 320 x 240 pixels of 8 bits (an index into a palette of 256 colours) from the SDRAM, shown doubled on the 640 x 480 screen.
 // The line of the next pair of screen lines is read (80 words of 4 pixels) while the pair before it is shown, into a line buffer of two halves.  The text screen (t_*, from
@@ -91,8 +93,15 @@ module ysd8008_scan (
     reg [2:0] on_s;
     reg [1:0] show_s;
     always @(posedge clk_ps) begin on_s <= {on_s[1:0], on}; show_s <= {show_s[0], show}; end
-    reg [8:0] y1, y2, y3;                                // y, sampled (it changes once per line); y2 is the newest, y3 the one before
-    always @(posedge clk_ps) begin y1 <= y; y2 <= y1; y3 <= y2; end
+    // y comes from the pixel clock domain as a 9 bit bus: sampled while it changes, the bits may be seen at different times (0x0FF -> 0x100 can look like 0x1FF or 0x000),
+    // which started a "new frame" and fetched the wrong lines (black lines, noise at the edges on the board).  A value is taken only when two samples in a row are equal
+    // (y changes once per line, the settling time is much shorter than a clock of the SDRAM).
+    reg [8:0] y1, y1d, y2, y3;                           // y2 is the stable value, y3 the one before
+    always @(posedge clk_ps) begin
+        y1 <= y; y1d <= y1;
+        if (y1 == y1d) y2 <= y1d;
+        y3 <= y2;
+    end
     wire [8:0] yh   = {1'b0, y2[8:1]};                   // the picture line that is shown (0 .. 239; 240 in the blanking)
     wire [8:0] need = (yh + 9'd2 > 9'd240) ? 9'd240 : yh + 9'd2;
     reg [8:0]  got;                                      // the lines fetched in this frame

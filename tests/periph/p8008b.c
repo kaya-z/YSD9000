@@ -161,6 +161,8 @@ int main(void)
     GPU_STATUS = GPU_DONE | GPU_ERR;
     GPU_SRC = 1; run(10); CHECK((GPU_STATUS & GPU_ERR) != 0); GPU_STATUS = GPU_DONE | GPU_ERR;   /* 10 is not a command */
 
+    /* the random operations read up to 8 + 29 * 11 + 39 bytes of the RAM source: fill 512 bytes (nothing may depend on what the RAM held before; 0 is the colour key) */
+    for (x = 0; x < 512; x++) bmp[x] = (x % 5 == 0) ? 0 : (unsigned char)(x * 7 + 3);
     /* ---- random operations: the hash of both surfaces */
     for (n = 0; n < 40; n++) {
         unsigned op = rnd() % 6, w, h; int dx, dy, sx, sy, src;
@@ -174,7 +176,7 @@ int main(void)
             GPU_SADDR_L = (unsigned)(rnd() % 8); GPU_SADDR_H = 1; GPU_SPITCH = 8 + (rnd() % 4);
             blit(op == 2 ? GPU_BLIT : GPU_BLITK, src, sx, sy, w, h, dx, dy, rnd() % 4 == 0 ? 0 : (1 + (rnd() % 100)));
         }
-        runs++; mix(GPU_STATUS);
+        runs++; mix(GPU_STATUS & 7);
         GPU_STATUS = GPU_DONE | GPU_ERR;
     }
     for (k = 0; k < 2; k++) {                                                                   /* both surfaces, the whole picture */
