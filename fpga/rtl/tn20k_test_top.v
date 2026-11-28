@@ -25,15 +25,20 @@ module tn20k_test_top (
     output wire [1:0]  O_sdram_ba,
     inout  wire [31:0] IO_sdram_dq
 );
+`ifdef CPU_FAST
+    localparam FAST = 1'b1;                  // SDRAM 67.5 MHz
+`else
+    localparam FAST = 1'b0;                  // SDRAM 72 MHz (the 4 MHz CPU clock of the specification)
+`endif
     wire clk67, clk_p, clk33, locked;
-    tn20k_pll #(.PSDA(`SDRAM_PSDA)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk33), .lock(locked));
+    tn20k_pll #(.PSDA(`SDRAM_PSDA), .FAST(FAST)) pll (.clkin(sys_clk), .clkout(clk67), .clkoutp(clk_p), .clkoutd(clk33), .lock(locked));
     reg [1:0] rst67 = 2'b00;
     always @(posedge clk67) rst67 <= {rst67[0], locked};
     wire rst_n = rst67[1];
     wire dq_oe;
     wire [31:0] dq_o;
     wire [5:0] led_on;
-    tn20k_memtest mt (.clk(clk67), .rst_n(rst_n), .locked(locked), .sd_cke(O_sdram_cke), .sd_cs_n(O_sdram_cs_n), .sd_ras_n(O_sdram_ras_n), .sd_cas_n(O_sdram_cas_n),
+    tn20k_memtest #(.INIT_CLKS(FAST ? 13500 : 14400), .BAUD_DIV(FAST ? 7031 : 7500), .TICK_CLKS(FAST ? 67500000 : 72000000)) mt (.clk(clk67), .rst_n(rst_n), .locked(locked), .sd_cke(O_sdram_cke), .sd_cs_n(O_sdram_cs_n), .sd_ras_n(O_sdram_ras_n), .sd_cas_n(O_sdram_cas_n),
         .sd_we_n(O_sdram_wen_n), .sd_dqm(O_sdram_dqm), .sd_a(O_sdram_addr), .sd_ba(O_sdram_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq), .led(led_on), .tx(uart_tx));
     assign IO_sdram_dq = dq_oe ? dq_o : 32'bz;
     assign O_sdram_clk = clk_p;

@@ -4,6 +4,7 @@
 # Version : 0.1.1
 # Date    : 2026-11-28
 # History :
+#   0.2.0  2026-11-28  CPU_MHZ (default 4: SDRAM 72 MHz; 33: 67.5 MHz).
 #   0.1.1  2026-11-28  No SD pins in the constraints (this design does not use them).
 #   0.1.0  2026-11-28  Initial release.
 # ============================================================
@@ -18,8 +19,9 @@ for P in ${PHASES:-0000 0100 1000 1100}; do
 B=$ROOT/build/fpga/tn20k_test_$P
 mkdir -p "$B"
 printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b$P\n" > "$B/tn20k_cfg.vh"
+[ "${CPU_MHZ:-4}" != 4 ] && printf "\`define CPU_FAST 1'b1\n" >> "$B/tn20k_cfg.vh"
 grep -v "sd_\|\"s1\"" "$HERE/constraints/tn20k.cst" > "$B/pins.cst"      # (the SD pins are not in this design)
-cp "$HERE/constraints/tn20k.sdc" "$B/timing.sdc"
+if [ "${CPU_MHZ:-4}" = 4 ]; then cp "$HERE/constraints/tn20k_4m.sdc" "$B/timing.sdc"; else cp "$HERE/constraints/tn20k.sdc" "$B/timing.sdc"; fi
 cat > "$B/build.tcl" <<TCL
 set_device -name GW2AR-18C GW2AR-LV18QN88C8/I7
 add_file -type verilog $HERE/rtl/tn20k_test_top.v
