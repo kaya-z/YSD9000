@@ -1,6 +1,6 @@
-# Tang Nano 20K への移植 v0.4
+# Tang Nano 20K への移植 v0.5
 
-<!-- 状態: v0.4 第 2 段(HDMI 画面つき)まで。実機: ボード試験(LED、UART、SDRAM)は確認済み。マシン全体(CPU、SD、NPU、HDMI)は未確認。Gowin の合成・配置配線は通りタイミングも満たす(ビットストリームができる)。SDRAM の経路と画面は Verilator のモデルで確認。実機(ボード)では未確認 -->
+<!-- 状態: v0.5 実機(Tang Nano 20K)でマシン全体を確認済み: SDRAM、ブート ROM、SD、SORA、NPU(p8007 / p8007r)、HDMI 画面と漢字。未確認: NPU の DMA、SDRAM の高速化 -->
 
 YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的は YSD8007 NPU(`docs/YSD8007.md`)を実機で動かすこと。Tang Nano 9K では BSRAM が 26/26 で NPU の 16 個が入らない。20K は BSRAM が 46 個ある。
 
@@ -119,3 +119,4 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 | 0.2 | 2026-11-28 | 第 2 段: HDMI 画面(YSD8005、漢字つき)。`sdram_ctl.v`(調停器につなぐ SDRAM コントローラ)、SPI フラッシュのピン、HDMI のピン、`soc_sdh`(フラッシュのモデルと画面の試験)、合成結果(BSRAM 42/46、タイミング違反なし) |
 | 0.3 | 2026-11-28 | 実機での確認の準備: 手順書(§4)、ボード試験(`tn20k_memtest.v`、`make fpga20-test`: LED、UART、SDRAM のメモリ試験、位相 4 通り)、NPU の実機試験(`fpga/hwtest/npu.sh`)、HDMI の TRUE LVDS 版(`TLVDS=1`)、ピンの出典(Sipeed のサンプルとの突き合わせ) |
 | 0.4 | 2026-11-28 | **実機(Tang Nano 20K)での最初の確認**: ボード試験で LED のチェイス(6 つが順に点く)、PLL、UART、SDRAM の初期化と 4 MB の書込み・読出しを確認。SDRAM クロックの位相の範囲 112.5°〜337.5° がエラーなし。既定を 225°(`SDRAM_PSDA=1010`)に。matenro の SDRAM(180°、CL 2、READ の 3 クロック後に取り込み)と同じ結論 |
+| 0.5 | 2026-11-28 | **実機でマシン全体を確認**: SDRAM(位相 225°、エラーなし)、ブート ROM + SD(SORA の起動)、NPU(`p8007: PASS`、`p8007r hash 23781 runs 468 errors 0`)、HDMI 画面と漢字(`jwp`、漢字の画像は SPI フラッシュ 0x100000)、SD なしの UART ブート待ち。注意: ① `openFPGALoader -r` は**フラッシュのビットストリームを読み込み直す**(古い別の構成が動く。SD を抜くと止まるように見えたのはこれだった)。リセットはビットストリームの再ロードで行う。② 1 回きりの UART の出力はロード中に失われる。ファイルへ読み、ロードの直後に読む(パイプの `head` は出力を失う)。③ SD への書込みには `sudo dd` が必要(`disk` グループ外) |

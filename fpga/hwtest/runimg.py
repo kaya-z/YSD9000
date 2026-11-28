@@ -8,7 +8,7 @@
 #   0.1.0  2026-11-28  YSD_PORT (the serial port, default /dev/ttyUSB2) and YSD_RESET (the command that resets the board, default the 9K's; empty: you reset the board by hand, the script waits for the prompt); stops at PASS / FAILURES.
 # ============================================================
 # run_img.py IMAGE [seconds]: reset the board, boot it over the UART from an SD card image (the card must be out), print what the board says
-#   YSD_PORT=/dev/ttyUSB1  YSD_RESET='openFPGALoader -c ft2232 -r'  (Tang Nano 20K; YSD_RESET='' = reset the board yourself: start this script first, then press the reset / power-cycle)
+#   YSD_PORT=/dev/ttyUSB1  YSD_RESET='openFPGALoader -c ft2232 -r'  (Tang Nano 20K: -r loads the bitstream in the FLASH, so write ours there first, or reload the SRAM image instead; YSD_RESET='' = reset the board yourself: start this script first, then press the reset / power-cycle)
 def rd(fd):
     try: return os.read(fd, 4096)
     except BlockingIOError: return b''

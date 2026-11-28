@@ -38,11 +38,11 @@ module ysd_soc #(
     input  wire        clk,
     input  wire        rst_n,
     // external RAM (word access with byte write)
-    output reg         ram_req,
-    output reg         ram_we,
-    output reg         ram_byte,
-    output reg  [18:0] ram_addr,
-    output reg  [15:0] ram_wdata,
+    output wire        ram_req,
+    output wire        ram_we,
+    output wire        ram_byte,
+    output wire [18:0] ram_addr,
+    output wire [15:0] ram_wdata,
     input  wire        ram_ack,
     input  wire [15:0] ram_rdata,
     // pins
@@ -110,12 +110,33 @@ module ysd_soc #(
                      .irq0_ack(irq0_ack), .cyc(cyc), .halted(halted), .dfault(dfault), .dbg_pc(dbg_pc), .dbg_psw(), .dbg_boundary(dbg_boundary));
 
     // ---------------------------------------------------------------- address decode
+    // ---------------------------------------------------------------- the RAM port: the CPU (cr_*) and the NPU's DMA (dm_*)
+    // The owner changes only while no access is on (no request, no acknowledge).  The CPU wins a tie (a posted write of the CPU goes first), the DMA takes the gaps.
+    reg        cr_req, cr_we, cr_byte;
+    reg [18:0] cr_addr;
+    reg [15:0] cr_wdata;
+    wire       dm_req, dm_we;
+    wire [18:0] dm_addr;
+    wire [15:0] dm_wdata;
+    reg        own_dma;
+    assign ram_req   = own_dma ? dm_req   : cr_req;
+    assign ram_we    = own_dma ? dm_we    : cr_we;
+    assign ram_byte  = own_dma ? 1'b0     : cr_byte;
+    assign ram_addr  = own_dma ? dm_addr  : cr_addr;
+    assign ram_wdata = own_dma ? dm_wdata : cr_wdata;
+    wire       cr_ack = ram_ack && !own_dma;
+    wire       dm_ack = ram_ack && own_dma;
+    always @(posedge clk) begin
+        if (!rst_n_i) own_dma <= 1'b0;
+        else if (!ram_req && !ram_ack) own_dma <= (dm_req && !cr_req);
+    end
+
     wire is_ram = (b_addr[19] == 1'b0);
     wire is_rom = (b_addr[19:15] == 5'b11110);              // F0000-F7FFF
     wire is_bram = (b_addr[19:14] == 6'b111110);            // F8000-FBFFF
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
-    wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4) && (b_addr[5:0] < 6'h2C);   // FFD00-FFD2B (YSD8007)
+    wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4) && (b_addr[5:0] < 6'h38);   // FFD00-FFD37 (YSD8007)
 
     // the states of the bus FSM (below)
     localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_RAMW = 4'd8;
@@ -158,7 +179,7 @@ module ysd_soc #(
     wire        sel_hdmi = (d_a >= 12'hCC0 && d_a <= 12'hCC7);
     wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
     wire        sel_sim  = (d_a[11:4] == 8'hF0);
-    wire        sel_npu  = NPU && (d_a[11:6] == 6'b110100) && (d_a[5:0] < 6'h2C);
+    wire        sel_npu  = NPU && (d_a[11:6] == 6'b110100) && (d_a[5:0] < 6'h38);
     wire [7:0]  n_rd;
     wire        sd_ready;
     reg         x_exit;
@@ -200,9 +221,11 @@ module ysd_soc #(
         assign tmds_r = 10'd0;
     end endgenerate
     generate if (NPU) begin : gnpu
-        ysd8007 npu (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_npu), .wr(d_wr && sel_npu), .a(d_a[5:0]), .wdata(d_wd), .rdata(n_rd));
+        ysd8007 npu (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_npu), .wr(d_wr && sel_npu), .a(d_a[5:0]), .wdata(d_wd), .rdata(n_rd),
+                      .m_req(dm_req), .m_we(dm_we), .m_addr(dm_addr), .m_wdata(dm_wdata), .m_ack(dm_ack), .m_rdata(ram_rdata));
     end else begin : gnn
         assign n_rd = 8'h00;
+        assign dm_req = 1'b0; assign dm_we = 1'b0; assign dm_addr = 19'd0; assign dm_wdata = 16'd0;
     end endgenerate
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
@@ -227,21 +250,21 @@ module ysd_soc #(
     reg [19:0] ad_r;
     reg        we_r, by_r, rg_rom, hi_byte, err_r;
     reg [7:0]  lo_r;
-    assign b_ack   = (bst == B_ROM2) || (bst == B_ACK) || (bst == B_BRAMW) || (bst == B_RAMW) || (bst == B_RAM && ram_ack);
+    assign b_ack   = (bst == B_ROM2) || (bst == B_ACK) || (bst == B_BRAMW) || (bst == B_RAMW) || (bst == B_RAM && cr_ack);
     assign b_err   = (bst == B_ACK) && err_r;
     assign b_rdata = (bst == B_ROM2) ? (rg_rom ? rom_q : {bram_q_hi, bram_q_lo}) : (bst == B_RAM) ? ram_rdata : b_rdata_r;
     always @(posedge clk) begin
         dbg_wr <= 1'b0; bram_we_lo <= 1'b0; bram_we_hi <= 1'b0; d_rd <= 1'b0; d_wr <= 1'b0; reset_wr <= 1'b0;
-        if (ram_req && ram_ack && bst != B_RAM) ram_req <= 1'b0;                 // the posted write has reached the PSRAM
+        if (cr_req && cr_ack && bst != B_RAM) cr_req <= 1'b0;                 // the posted write has reached the PSRAM
         if (!rst_n_i) begin
-            bst <= B_IDLE; ram_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata_r <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
-            a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; ram_we <= 1'b0; ram_byte <= 1'b0; ram_addr <= 19'd0; ram_wdata <= 16'd0;
+            bst <= B_IDLE; cr_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata_r <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
+            a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; cr_we <= 1'b0; cr_byte <= 1'b0; cr_addr <= 19'd0; cr_wdata <= 16'd0;
         end else case (bst)
-            B_IDLE: if (b_req && !x_exit && !(is_ram && (ram_ack || ram_req))) begin
+            B_IDLE: if (b_req && !x_exit && !(is_ram && (cr_ack || cr_req))) begin
                 ad_r <= b_addr; wd_r <= b_wdata; we_r <= b_we; by_r <= b_byte; err_r <= 1'b0; hi_byte <= 1'b0; rg_rom <= is_rom;
                 if (is_ram) begin
-                    ram_req <= 1'b1; ram_we <= b_we; ram_byte <= b_byte; ram_addr <= b_addr[18:0]; ram_wdata <= b_wdata;
-                    bst <= (RAM_POST && b_we) ? B_RAMW : B_RAM;                // a posted write: acknowledged in the next clock, ram_req goes down when the PSRAM has it
+                    cr_req <= 1'b1; cr_we <= b_we; cr_byte <= b_byte; cr_addr <= b_addr[18:0]; cr_wdata <= b_wdata;
+                    bst <= (RAM_POST && b_we) ? B_RAMW : B_RAM;                // a posted write: acknowledged in the next clock, cr_req goes down when the PSRAM has it
                 end else if (is_rom) begin
                     if (b_we) begin err_r <= 1'b1; bst <= B_ACK; end
                     else begin a_r <= b_addr[14:1]; bst <= B_ROM2; end
@@ -262,7 +285,7 @@ module ysd_soc #(
             B_BRAMW: bst <= B_IDLE;                                         // (the write enables were set in IDLE: the byte is written at the end of this clock)
             B_ROM2: bst <= B_IDLE;
             B_RAMW: bst <= B_IDLE;
-            B_RAM: if (ram_ack) begin ram_req <= 1'b0; bst <= B_IDLE; end
+            B_RAM: if (cr_ack) begin cr_req <= 1'b0; bst <= B_IDLE; end
             B_IO_S: begin
                 if (we_r) d_wr <= 1'b1; else d_rd <= 1'b1;
                 bst <= B_IO_T;

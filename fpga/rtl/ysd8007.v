@@ -4,6 +4,7 @@
 // Date    : 2026-11-28
 // History :
 //   0.1.0  2026-11-28  Initial release (docs/YSD8007.md 0.2).
+//   0.2.0  2026-11-28  DMA (docs/YSD8007.md 0.4): the commands DMA_IN / DMA_OUT move words between the RAM (a master port: m_*) and the local memory.
 // ============================================================
 // YSD8007 NPU: INT8 GEMV / ARGMAX / RELU on a 32 KB local memory (docs/YSD8007.md).
 // The memory is 8 byte lanes of 4096 words (64 bit words, 16 block RAMs): port A (the CPU window, the bias read, the result writes, the RELU writes,
@@ -17,10 +18,18 @@ module ysd8007 (
     input  wire       wr,
     input  wire [5:0] a,
     input  wire [7:0] wdata,
-    output reg  [7:0] rdata
+    output reg  [7:0] rdata,
+    // the RAM port of the DMA (the SoC's RAM port: a level request held until the acknowledge; the same protocol as sdram_if / psram_if; word accesses)
+    output reg        m_req,
+    output reg        m_we,
+    output reg [18:0] m_addr,
+    output reg [15:0] m_wdata,
+    input  wire       m_ack,
+    input  wire [15:0] m_rdata
 );
-    localparam IDLE = 4'd0, CHK0 = 4'd1, CHK1 = 4'd2, CHK2 = 4'd3, ISSUE = 4'd4, DRAIN = 4'd5, ROWI = 4'd6, EB0 = 4'd7, EB1 = 4'd8, EQ0 = 4'd9, EQ1 = 4'd10, EW = 4'd11, FIN = 4'd12;
-    reg [3:0]  st;
+    localparam IDLE = 5'd0, CHK0 = 5'd1, CHK1 = 5'd2, CHK2 = 5'd3, ISSUE = 5'd4, DRAIN = 5'd5, ROWI = 5'd6, EB0 = 5'd7, EB1 = 5'd8, EQ0 = 5'd9, EQ1 = 5'd10, EW = 5'd11, FIN = 5'd12,
+               DCHK = 5'd13, DR0 = 5'd14, DR1 = 5'd15, DRQ = 5'd16, DWT = 5'd17, DWR = 5'd18, DGP = 5'd19;      // the DMA states
+    reg [4:0]  st;
     wire       busy = (st != IDLE);
 
     // ---------------------------------------------------------------- registers
@@ -33,7 +42,13 @@ module ysd8007 (
     reg [15:0] r_res, r_max, cyc;
 
     // ---------------------------------------------------------------- the engine
-    reg [1:0]  cmd_e;                       // 1 GEMV, 2 ARGMAX, 3 RELU
+    reg [2:0]  cmd_e;                       // 1 GEMV, 2 ARGMAX, 3 RELU, 4 DMA_IN, 5 DMA_OUT
+    wire       dma = cmd_e[2];
+    reg [15:0] p_rl, p_rh, p_loc, p_len;    // DMA parameters: RAM address (low 16 bits, bits 18:16), the local address, the length in bytes
+    reg [18:0] d_ra;                        // the RAM address of the word
+    reg [14:0] d_loc;                       // the local address of the word
+    reg [15:0] d_wl;                        // words still to move
+    reg [15:0] dw;                          // the word in flight
     reg [13:0] gw;                          // words per row = ceil(COLS / 8)
     reg [2:0]  rem;                         // COLS mod 8 (0: the last word is full)
     reg [29:0] prod;                        // ROWS * gw
@@ -80,10 +95,10 @@ module ysd8007 (
     wire [7:0]  e_byte = p_fl[2] ? e_wbyte : res8;
     reg  [63:0] relu_d;
     reg  [7:0]  relu_we;
-    assign addr_a = busy ? ((cmd_e == 2'd3) ? yw2 : (st == EW) ? yp[14:3] : (st == EB0) ? bp[14:3] : aw) : ea[14:3];
+    assign addr_a = busy ? (dma ? d_loc[14:3] : (cmd_e == 3'd3) ? yw2 : (st == EW) ? yp[14:3] : (st == EB0) ? bp[14:3] : aw) : ea[14:3];
     assign addr_b = xw;
-    assign we_a   = busy ? (e_relu_w ? relu_we : (st == EW) ? e_lane : 8'd0) : ((wr && win) ? (8'd1 << ea[2:0]) : 8'd0);
-    assign wd_a   = busy ? (e_relu_w ? relu_d : {8{e_byte}}) : {8{wdata}};
+    assign we_a   = busy ? (dma ? ((st == DWR) ? (8'h03 << d_loc[2:0]) : 8'd0) : e_relu_w ? relu_we : (st == EW) ? e_lane : 8'd0) : ((wr && win) ? (8'd1 << ea[2:0]) : 8'd0);
+    assign wd_a   = busy ? (dma ? {4{dw}} : e_relu_w ? relu_d : {8{e_byte}}) : {8{wdata}};
 
     // ---------------------------------------------------------------- pipeline of the compute
     // stage 1 (q valid): the lane values of x (masked in the last word), 8 products
@@ -120,6 +135,9 @@ module ysd8007 (
                            || (p_fl[1] && ((p_b[1:0] != 2'b00) || (b_end > 32'd32768)));
     wire        bad_arg = (p_n == 16'd0) || bad_x;
     wire        bad_rel = (p_n == 16'd0) || bad_x || (p_y[2:0] != 3'd0) || ({2'b00, p_y[15:3]} + {1'b0, gw} > 16'd4096);
+    wire [31:0] ld_end  = {17'd0, p_loc[14:0]} + {16'd0, p_len};
+    wire [31:0] ra_end  = {13'd0, p_rh[2:0], p_rl} + {16'd0, p_len};
+    wire        bad_dma = (p_len == 16'd0) || p_len[0] || p_rl[0] || p_loc[0] || p_loc[15] || (p_rh[15:3] != 13'd0) || (ld_end > 32'd32768) || (ra_end > 32'd524288);
     wire        bad     = (cmd_e == 2'd1) ? bad_gemv : (cmd_e == 2'd2) ? bad_arg : bad_rel;
 
     task finish;                                                  // the command is over: DONE
@@ -130,14 +148,16 @@ module ysd8007 (
         if (!rst_n) begin
             st <= IDLE; cmd_r <= 8'd0; done_r <= 1'b0; err_r <= 1'b0; addr <= 15'd0;
             p_a <= 16'd0; p_x <= 16'd0; p_y <= 16'd0; p_m <= 16'd0; p_n <= 16'd0; p_b <= 16'd0; p_sh <= 5'd0; p_fl <= 3'd0;
-            r_res <= 16'd0; r_max <= 16'd0; cyc <= 16'd0; cmd_e <= 2'd0;
+            r_res <= 16'd0; r_max <= 16'd0; cyc <= 16'd0; cmd_e <= 3'd0;
+            p_rl <= 16'd0; p_rh <= 16'd0; p_loc <= 16'd0; p_len <= 16'd0; m_req <= 1'b0; m_we <= 1'b0; m_addr <= 19'd0; m_wdata <= 16'd0;
+            d_ra <= 19'd0; d_loc <= 15'd0; d_wl <= 16'd0; dw <= 16'd0;
             v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; l1 <= 1'b0;
         end else begin
             // ---- the CPU side
             if (wr && a == 6'h00) begin
                 cmd_r <= wdata;
                 if (busy) begin err_r <= 1'b1; done_r <= 1'b1; end
-                else begin cmd_e <= (wdata == 8'd1) ? 2'd1 : (wdata == 8'd2) ? 2'd2 : (wdata == 8'd3) ? 2'd3 : 2'd0; st <= CHK0; cyc <= 16'd0; end
+                else begin cmd_e <= (wdata >= 8'd1 && wdata <= 8'd5) ? wdata[2:0] : 3'd0; st <= CHK0; cyc <= 16'd0; end
             end
             if (wr && a == 6'h02) begin
                 if (wdata[1]) done_r <= 1'b0;
@@ -157,6 +177,10 @@ module ysd8007 (
                     6'h1A: p_b[7:0] <= wdata;  6'h1B: p_b[15:8] <= wdata;
                     6'h1C: p_sh <= wdata[4:0];
                     6'h1E: p_fl <= wdata[2:0];
+                    6'h2C: p_rl[7:0] <= wdata;  6'h2D: p_rl[15:8] <= wdata;
+                    6'h2E: p_rh[7:0] <= wdata;  6'h2F: p_rh[15:8] <= wdata;
+                    6'h30: p_loc[7:0] <= wdata; 6'h31: p_loc[15:8] <= wdata;
+                    6'h32: p_len[7:0] <= wdata; 6'h33: p_len[15:8] <= wdata;
                     default: ;
                 endcase
             end
@@ -164,7 +188,7 @@ module ysd8007 (
             if (busy && !(wr && a == 6'h04 && wdata[0])) cyc <= (cyc == 16'hFFFF) ? cyc : cyc + 16'd1;
             v1 <= 1'b0; l1 <= 1'b0;
             case (st)
-                CHK0: begin gw <= (p_n + 16'd7) >> 3; rem <= p_n[2:0]; st <= CHK1; end
+                CHK0: begin gw <= (p_n + 16'd7) >> 3; rem <= p_n[2:0]; st <= dma ? DCHK : CHK1; end
                 CHK1: begin prod <= p_m * gw; st <= CHK2; end
                 CHK2: begin
                     if (cmd_e == 2'd0 || bad) begin err_r <= 1'b1; done_r <= 1'b1; cyc <= 16'd0; st <= IDLE; end
@@ -199,6 +223,20 @@ module ysd8007 (
                         if (rows == 16'd1) finish; else st <= ROWI;
                     end
                 end
+                // ---- DMA: one word at a time.  DMA_IN (4): RAM -> local (request, wait, write the lanes).  DMA_OUT (5): local -> RAM (read the lanes, request, wait).
+                DCHK: begin
+                    if (bad_dma) begin err_r <= 1'b1; done_r <= 1'b1; cyc <= 16'd0; st <= IDLE; end
+                    else begin d_ra <= {p_rh[2:0], p_rl}; d_loc <= p_loc[14:0]; d_wl <= {1'b0, p_len[15:1]}; st <= (cmd_e == 3'd4) ? DRQ : DR0; end
+                end
+                DR0: st <= DR1;                                           // the address is on the memory: the word is there in the next clock
+                DR1: begin dw <= q_a[16*d_loc[2:1] +: 16]; st <= DRQ; end
+                DRQ: begin m_req <= 1'b1; m_we <= (cmd_e == 3'd5); m_addr <= d_ra; m_wdata <= dw; st <= DWT; end
+                DWT: if (m_ack) begin m_req <= 1'b0; dw <= m_rdata; st <= (cmd_e == 3'd4) ? DWR : DGP; end
+                DWR: st <= DGP;                                           // (the lanes are written in this clock)
+                DGP: if (!m_ack) begin                                    // the access is over (the acknowledge fell): the next word
+                    d_ra <= d_ra + 19'd2; d_loc <= d_loc + 15'd2; d_wl <= d_wl - 16'd1;
+                    if (d_wl == 16'd1) finish; else st <= (cmd_e == 3'd4) ? DRQ : DR0;
+                end
                 FIN: begin r_res <= besti; r_max <= {{8{bestv[7]}}, bestv}; finish; end
                 default: ;
             endcase
@@ -226,7 +264,7 @@ module ysd8007 (
                 relu_we <= xmask;
                 yw2 <= yw1 - 12'd1;                               // (yw1 has run one word ahead of the word that is in stage 1)
             end
-            if (wr && a == 6'h04 && wdata[0]) begin st <= IDLE; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; end      // ABORT (last: it wins over the state machine)
+            if (wr && a == 6'h04 && wdata[0]) begin st <= IDLE; m_req <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; end      // ABORT (last: it wins over the state machine)
         end
     end
     // ARGMAX stage 2 input (the four candidates of stage 1, reduced in pairs)
@@ -258,6 +296,11 @@ module ysd8007 (
             6'h26: rdata = 8'h07;       6'h27: rdata = 8'h80;
             6'h28: rdata = 8'd8;
             6'h2A: rdata = 8'h80;
+            6'h2C: rdata = p_rl[7:0];  6'h2D: rdata = p_rl[15:8];
+            6'h2E: rdata = p_rh[7:0];  6'h2F: rdata = p_rh[15:8];
+            6'h30: rdata = p_loc[7:0]; 6'h31: rdata = p_loc[15:8];
+            6'h32: rdata = p_len[7:0]; 6'h33: rdata = p_len[15:8];
+            6'h34: rdata = 8'h01;                                   // FEATURES: bit0 DMA
             default: rdata = 8'd0;
         endcase
     end

@@ -58,6 +58,13 @@
 #define NPU_ID      (*(volatile unsigned int *)0xFD26)    /* 0x8007 */
 #define NPU_MACS    (*(volatile unsigned int *)0xFD28)
 #define NPU_MEMSZ   (*(volatile unsigned int *)0xFD2A)    /* in units of 256 bytes */
+#define NPU_DMA_RAM_L (*(volatile unsigned int *)0xFD2C)  /* DMA: RAM byte address (physical), bits 15:0 */
+#define NPU_DMA_RAM_H (*(volatile unsigned int *)0xFD2E)  /* DMA: RAM byte address bits 18:16 */
+#define NPU_DMA_LOC   (*(volatile unsigned int *)0xFD30)  /* DMA: local memory byte address */
+#define NPU_DMA_LEN   (*(volatile unsigned int *)0xFD32)  /* DMA: length in bytes (even, 2..32768) */
+#define NPU_FEATURES  (*(volatile unsigned int *)0xFD34)  /* bit0 DMA */
+#define NPU_DMA_IN  4                                     /* RAM -> local memory */
+#define NPU_DMA_OUT 5                                     /* local memory -> RAM */
 #define NPU_GEMV 1
 #define NPU_ARGMAX 2
 #define NPU_RELU_CMD 3

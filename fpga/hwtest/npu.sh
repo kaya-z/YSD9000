@@ -20,7 +20,7 @@ mkdir -p $D
 make -s build/os/kernel.hex build/lib/libc.a >/dev/null
 bin/ysd-as -o $D/hwstart.o fpga/hwtest/hwstart.s
 head -c 512 /dev/zero > $D/tiny.rom
-for t in p8007 p8007r; do
+for t in p8007 p8007r p8007d; do
     bin/ysd-cc -c -O2 -I lib/include -I tests/periph tests/periph/$t.c -o $D/$t.o
     bin/ysd-ld -T os/ld/kernel.ld -o $D/$t.k -m $D/$t.map $D/hwstart.o $D/$t.o build/lib/libc.a
     bin/ysd-ld -T os/ld/kernel.ld -f bin -o $D/${t}b $D/hwstart.o $D/$t.o build/lib/libc.a
@@ -28,7 +28,7 @@ for t in p8007 p8007r; do
     echo "simulator: $(bin/ysd-sim -q -F -R 3000000 -S $D/$t.img build/os/kernel.hex 2>&1 | grep -E "PASS|FAIL" | tr '\n' ' ')"
 done
 [ "$1" = "--build-only" ] && exit 0
-for t in p8007 p8007r; do
+for t in p8007 p8007r p8007d; do
     echo "== $t on the board"
     python3 fpga/hwtest/runimg.py $D/$t.img 120
 done
