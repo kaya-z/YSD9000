@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8003.v
-// Version : 0.2.3
-// Date    : 2026-11-26
+// Version : 0.2.4
+// Date    : 2026-11-28
 // History :
+//   0.2.4  2026-11-28  YSD8003A only (the YSD8003 is unchanged): the card size is read from the CSD (CMD9, after CMD58): SD_DISK (+E..+11) is a register, 0 until the initialisation succeeds, then (C_SIZE + 1) * 1024 (saturated at 0xFFFFFFFF); a SD_DISK read waits (`ready` low) while the initialisation runs (the OS reads it at boot);
+//                      a write with LBA >= SD_DISK ends with SD_ERRCODE 2 (RANGE); a CSD that is not version 2.0 (CSD_STRUCTURE 1), or no answer to CMD9, is an INIT error.  (From the YSD8006 of the YSD8800, checked on the Tang Nano 9K.)
 //   0.2.3  2026-11-26  c_ocr is reset in the command FSM only (it had two drivers: Gowin synthesis error EX2000, found on the board by the Tang Nano 9K check)
 //   0.2.2  2026-11-26  YSD8003A only (WRITE_EN = 1; the YSD8003 is unchanged): (1) initialisation ends with CMD58: OCR bit 31 (power-up done) and bit 30 (CCS) must both be 1, else INIT error (a byte addressed SDSC v2 card would write
 //                      another block); (2) EXEC takes WRITE_SETUP at once (exec_wr): a SD_CMD written while the EXEC is pended during the initialisation no longer changes it.
@@ -55,11 +57,18 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     reg        exec_wr;                          // the accepted EXEC is a write (WRITE_SETUP taken at the EXEC, not when it starts)
     reg  [1:0] c_ocr;                            // OCR bit 31 (power-up done) and 30 (CCS) of the last command with a 4 byte answer (CMD58)
     reg [3:0]  errcode;                          // SD_ERRCODE
+    reg [31:0] disk_sec;                         // YSD8003A: the card size in blocks, from the CSD (0 until the initialisation succeeds)
+    reg [1:0]  csd_struct;                       // CSD byte 0 [7:6]
+    reg [21:0] csd_csize;                        // C_SIZE = {byte 7 [5:0], byte 8, byte 9}
+    reg        csd_bad;                          // CMD9 failed (R1, token)
+    wire [32:0] csd_total = {1'b0, csd_csize, 10'b0} + 33'd1024;   // (C_SIZE + 1) * 1024
+    wire [31:0] disk_size = WRITE_EN ? disk_sec : DISK_SECTORS;
     reg [7:0]  sbuf [0:511];
     reg [7:0]  sbuf_rd;
     wire [7:0] stat = {5'b0, stat_bits[1], stat_bits[0], 1'b0};
     wire       stat_idle = (stat[2:1] != 2'b00);
-    assign ready = !(rd && a == 5'h02 && exec_active && !stat_idle);
+    // a SD_DISK read (YSD8003A) waits for the end of the initialisation: the size comes from the CSD, and the OS reads it at boot (a card that does not answer ends the wait in INIT_TMO)
+    assign ready = !(rd && a == 5'h02 && exec_active && !stat_idle) && !(WRITE_EN && rd && a >= 5'h0E && a <= 5'h11 && init_active);
     assign dbg = {!init_active && !init_ok, init_ok, in_flight | init_active};
 
     // buffer port (CPU side)
@@ -132,7 +141,8 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                M_APPR = 5'd7, M_ACMD = 5'd8, M_ACMDR = 5'd9, M_IDLE = 5'd10, M_READ = 5'd11, M_READR = 5'd12, M_TOKEN = 5'd13,
                M_DATA = 5'd14, M_CRC = 5'd15,
                M_WRITE = 5'd16, M_WRITER = 5'd17, M_WGAP = 5'd18, M_WTOK = 5'd19, M_WDATA = 5'd20, M_WCRC = 5'd21,
-               M_WRESP = 5'd22, M_WBUSY = 5'd23, M_CMD58 = 5'd24, M_CMD58R = 5'd25;
+               M_WRESP = 5'd22, M_WBUSY = 5'd23, M_CMD58 = 5'd24, M_CMD58R = 5'd25,
+               M_CMD9 = 5'd26, M_CMD9R = 5'd27, M_CTOK = 5'd28, M_CDAT = 5'd29, M_CCRC = 5'd30, M_CFIN = 5'd31;   // YSD8003A: read the CSD (the card size)
     reg [4:0]  ms;
     reg [23:0] tmo;                              // the power-up wait
     reg [31:0] wd;                               // watchdog of the phase (init, a transfer, the programming wait of a write)
@@ -159,7 +169,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             cmd <= 8'd0; irqctrl <= 8'd0; stat_bits <= 2'b10; lba <= 32'd0; bufptr <= 9'd0; busy_latch <= 1'b0;
             init_active <= 1'b1; init_ok <= 1'b0; exec_pending <= 1'b0; exec_active <= 1'b0; in_flight <= 1'b0;
             ms <= M_POR; sp_div <= SLOW_DIV; tmo <= 24'd0; wd <= 32'd0; tries <= 16'd0; want_exec <= 1'b0; m_tx <= 8'hFF; blk <= 1'b0;
-            nb <= 10'd0; c_r7 <= 1'b0; c_keep <= 1'b0;
+            nb <= 10'd0; c_r7 <= 1'b0; c_keep <= 1'b0; disk_sec <= 32'd0; csd_struct <= 2'd0; csd_csize <= 22'd0; csd_bad <= 1'b0;
         end else begin
             // ---- register interface ----
             if (rd && a == 5'h02) busy_latch <= 1'b0;
@@ -218,16 +228,54 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             end
             M_CMD58: begin c_num <= 6'd58; c_arg <= 32'd0; c_crc <= 8'hFD; c_r7 <= 1'b1; c_keep <= 1'b0; c_go <= 1'b1; ms <= M_CMD58R; end
             M_CMD58R: if (c_done) begin
-                if (c_r1 == 8'h00 && c_ocr == 2'b11) begin                                // powered up and CCS = 1: block addressing (SDHC / SDXC)
-                    init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV; ms <= M_IDLE;
-                    if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
-                end else begin ms <= M_IDLE; fail_init(); end                            // CMD58 refused, or a byte addressed SDSC card
+                if (c_r1 == 8'h00 && c_ocr == 2'b11) ms <= M_CMD9;                       // powered up and CCS = 1: block addressing (SDHC / SDXC); next the card size
+                else begin ms <= M_IDLE; fail_init(); end                                // CMD58 refused, or a byte addressed SDSC card
+            end
+            // ---- CMD9 (YSD8003A): R1, token FE (up to 1000 bytes), the 16 bytes of the CSD, CRC 2 bytes; CS is released with one dummy byte, also on a failure ----
+            M_CMD9: begin blk <= 1'b1; csd_bad <= 1'b0; c_num <= 6'd9; c_arg <= 32'd0; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_CMD9R; end
+            M_CMD9R: if (c_done) begin
+                if (c_r1 != 8'h00) begin csd_bad <= 1'b1; blk <= 1'b0; wait_byte <= 1'b0; ms <= M_CFIN; end
+                else begin nb <= 10'd0; wait_byte <= 1'b0; ms <= M_CTOK; end
+            end
+            M_CTOK: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (sp_rx == 8'hFE) begin nb <= 10'd0; ms <= M_CDAT; end
+                    else if (nb == 10'd999) begin csd_bad <= 1'b1; blk <= 1'b0; ms <= M_CFIN; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_CDAT: if (sp_free && !m_start) begin
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (nb == 10'd0) csd_struct <= sp_rx[7:6];
+                    if (nb == 10'd7) csd_csize[21:16] <= sp_rx[5:0];                       // (bits 7:6 are reserved)
+                    if (nb == 10'd8) csd_csize[15:8] <= sp_rx;
+                    if (nb == 10'd9) csd_csize[7:0] <= sp_rx;
+                    if (nb == 10'd15) begin nb <= 10'd0; ms <= M_CCRC; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_CCRC: if (sp_free && !m_start) begin                                       // the value is not checked
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; nb <= nb + 10'd1;
+                    if (nb == 10'd1) begin blk <= 1'b0; ms <= M_CFIN; end
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
+            end
+            M_CFIN: if (sp_free && !m_start) begin                                       // CS is high: one dummy byte, then the result
+                if (wait_byte) begin
+                    wait_byte <= 1'b0; ms <= M_IDLE;
+                    if (!csd_bad && csd_struct == 2'd1) begin                             // CSD version 2.0 (SDHC / SDXC): C_SIZE gives the size
+                        disk_sec <= csd_total[32] ? 32'hFFFFFFFF : csd_total[31:0];
+                        init_active <= 1'b0; init_ok <= 1'b1; sp_div <= FAST_DIV;
+                        if (exec_pending) begin exec_pending <= 1'b0; want_exec <= 1'b1; end
+                    end else fail_init();                                                // no answer to CMD9, or another CSD version: DISK stays 0
+                end else begin m_tx <= 8'hFF; m_start <= 1'b1; wait_byte <= 1'b1; end
             end
             M_IDLE: if (want_exec) begin
                 want_exec <= 1'b0;
                 op_write <= exec_wr;
                 if (!init_ok) begin stat_bits <= 2'b01; errcode <= 4'd1; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
                 else if (WRITE_EN && exec_wr && wp) begin stat_bits <= 2'b01; errcode <= 4'd8; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end
+                else if (WRITE_EN && exec_wr && lba >= disk_sec) begin stat_bits <= 2'b01; errcode <= 4'd2; exec_active <= 1'b0; if (irqctrl[0]) irq_pulse <= 1'b1; end   // RANGE (a write only)
                 else begin in_flight <= 1'b1; wd <= 32'd0; ms <= exec_wr ? M_WRITE : M_READ; end
             end
             M_READ: begin blk <= 1'b1; c_num <= 6'd17; c_arg <= lba; c_crc <= 8'hFF; c_r7 <= 1'b0; c_keep <= 1'b1; c_go <= 1'b1; ms <= M_READR; end
@@ -297,7 +345,7 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             default: ms <= M_IDLE;
             endcase
             // ---- time-outs (design doc 4.7): they end the phase with an error so that the CPU never waits for ever
-            if (init_active && wd >= INIT_LIM) begin fail_init(); ms <= M_IDLE; end
+            if (init_active && wd >= INIT_LIM) begin fail_init(); blk <= 1'b0; ms <= M_IDLE; end
             else if (in_flight && (ms == M_WBUSY ? wd >= WR_LIM : wd >= EXEC_LIM)) begin
                 finish_exec(1'b0, (ms == M_WBUSY) ? 4'd7 : (ms >= M_WRITE) ? 4'd6 : 4'd4); ms <= M_IDLE;
             end
@@ -325,10 +373,10 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             5'h0A: rdata = sbuf_rd;
             5'h0C: rdata = irqctrl;
             5'h0D: rdata = WRITE_EN ? {6'b0, wp, 1'b1} : 8'd0;
-            5'h0E: rdata = DISK_SECTORS[7:0];
-            5'h0F: rdata = DISK_SECTORS[15:8];
-            5'h10: rdata = DISK_SECTORS[23:16];
-            5'h11: rdata = DISK_SECTORS[31:24];
+            5'h0E: rdata = disk_size[7:0];
+            5'h0F: rdata = disk_size[15:8];
+            5'h10: rdata = disk_size[23:16];
+            5'h11: rdata = disk_size[31:24];
             default: rdata = 8'd0;
         endcase
     end

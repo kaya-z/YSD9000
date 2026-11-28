@@ -404,7 +404,7 @@ static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
  * writes the sector to the image file. */
 #define STOR_BASE      0xFFCA0
 #define SD_INIT_OK_CLK 6872
-#define SD_INIT_OK_CLK_A (SD_INIT_OK_CLK + 224)             /* YSD8003A: + CMD58 (the initialisation ends with CMD58; the OCR must have CCS = 1) */
+#define SD_INIT_OK_CLK_A (SD_INIT_OK_CLK + 224 + 970)       /* YSD8003A: + CMD58 (the OCR must have CCS = 1) + CMD9 (the CSD gives the card size; scaled from the RTL: CMD9 adds 2661 of the 18869 clocks the first EXEC takes) */
 #define SD_INIT_NO_CLK 4100
 #define SD_READ_CLK    (16 * (6 + 2 + 2 + 512 + 2) + 20)
 #define SD_ERR_CLK     (16 * (6 + 10) + 20)

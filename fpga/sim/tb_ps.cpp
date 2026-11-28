@@ -28,7 +28,7 @@ struct Sd {
     int bits = 0; uint8_t rx_sh = 0, tx_cur = 0xFF; int tx_bit = 0;
     std::deque<uint8_t> txq;
     uint8_t frame[6]; int fl = 0;
-    bool app = false; int acmd_tries = 0; bool ready = false; bool sdsc = false;
+    bool app = false; int acmd_tries = 0; bool ready = false; bool sdsc = false; int csd_mode = 0;
     int miso = 1;
     // block write (CMD24): 0 idle, 1 waiting for the token, 2 receiving 512 data + 2 CRC bytes
     int wst = 0; uint32_t wlba = 0; std::vector<uint8_t> wbuf; int bad_lba = -1, bad_resp = 0x0B, busy_bytes = 40; bool persist = false; const char *path = NULL;
@@ -66,6 +66,23 @@ struct Sd {
         }
         else if (cmd == 58) { txq.push_back(ready ? 0x00 : 0x01); txq.push_back(sdsc ? 0x80 : 0xC0); txq.push_back(0); txq.push_back(0); txq.push_back(0); }   // OCR: powered up, CCS = 1 (SDHC) or 0 (-sdsc)
         else if (cmd == 17) {
+        else if (cmd == 9) {                                    // CSD (version 2.0): C_SIZE from the image size (rounded up to 1024 blocks); csd_mode: 1 reserved bits set, 2 CSD_STRUCTURE 0, 3 R1 error, 4 no token
+            if (csd_mode == 3 || !ready) txq.push_back(0x04);
+            else {
+                txq.push_back(0x00);
+                for (int i = 0; i < 3; i++) txq.push_back(0xFF);
+                if (csd_mode != 4) {
+                    uint32_t csize = (uint32_t)((sdimg.size() / 512 + 1023) / 1024) - 1;
+                    uint8_t csd[16] = {0};
+                    csd[0] = csd_mode == 2 ? 0x00 : 0x40;
+                    csd[7] = (csize >> 16) & 0x3F; if (csd_mode == 1) csd[7] |= 0xC0;
+                    csd[8] = (csize >> 8) & 0xFF; csd[9] = csize & 0xFF;
+                    txq.push_back(0xFE);
+                    for (int i = 0; i < 16; i++) txq.push_back(csd[i]);
+                    txq.push_back(0x12); txq.push_back(0x34);
+                }
+            }
+        }
             if ((uint64_t)(arg + 1) * 512 > sdimg.size() || !ready) txq.push_back(0x40);
             else {
                 txq.push_back(0x00);

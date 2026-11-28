@@ -194,6 +194,10 @@ out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd8003a.hex 2>&1); [ "$out" = "PASS"
 make build/t_sd8003a_p.hex build/t_sd8003a_sc.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a_p.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: a pended write stays a write when READ_SETUP is written after the EXEC (WRITE_SETUP taken at the EXEC)" || bad "t_sd8003a_p" "$out"
 out=$(bin/ysd-sim -q -sd 8003a -sdsc -S $B/pat8.img build/t_sd8003a_sc.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: a byte addressed SDSC card: INIT error (SD_ERRCODE 1), no write is possible" || bad "t_sd8003a_sc 8003A" "$out"
+bin/ysd-mkdisk -o $B/pat2048.img -p 2048
+make build/t_sd8003a_c.hex >/dev/null 2>&1
+out=$(bin/ysd-sim -q -sd 8003a -S $B/pat2048.img build/t_sd8003a_c.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: SD_DISK is the card size, a write to LBA >= SD_DISK ends in ERROR code 2 (the last block works)" || bad "t_sd8003a_c" "$out"
+out=$(bin/ysd-sim -q -S $B/pat2048.img build/t_sd8003a_c.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003: t_sd8003a_c does nothing (no writes)" || bad "t_sd8003a_c on 8003" "$out"
 for c in 5 6 7; do
     out=$(bin/ysd-sim -q -sd 8003a -sdbad 6:$c -S $B/pat8.img build/t_sd8003a_f.hex 2>&1 | tr '\n' ' ')
     want="code=$c clocks=short PASS "; [ $c = 7 ] && want="code=7 clocks=long PASS "
@@ -560,7 +564,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 soc_sd soc_sdf >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_inline t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         make -s build/$t.hex >/dev/null 2>&1             # (a program that is new is not built by anything else)
@@ -576,10 +580,23 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     for t in t_sd8003a_p t_sd8003a_sc; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
     out=$(rv t_sd8003a_p -S build/sd/pat8.img); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "1 block writes" && ok "YSD8003A (RTL): a pended write stays a write when READ_SETUP is written after the EXEC" || bad "t_sd8003a_p (RTL)" "$out"
     out=$(rv t_sd8003a_sc -S build/sd/pat8.img -sdsc); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "sd_fail 1" && ok "YSD8003A (RTL): CMD58 with CCS = 0 (byte addressed SDSC card) fails the initialisation" || bad "t_sd8003a_sc (RTL)" "$out"
+    python3 fpga/scripts/hex2mem.py build/t_sd8003a_c.hex build/periph/t_sd8003a_c.mem
+    for m in 0 1; do
+        out=$(rv t_sd8003a_c -S build/sd/pat2048.img -csd $m); echo "$out" | grep -q "^PASS" && ok "YSD8003A (RTL): the card size from the CSD (CMD9) = 2048, a write beyond it ends in code 2 (CSD reserved bits: -csd $m)" || bad "t_sd8003a_c (RTL, -csd $m)" "$out"
+    done
+    for m in 2 3 4; do
+        out=$(rv t_sd8003a_sc -S build/sd/pat2048.img -csd $m); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "sd_fail 1" && ok "YSD8003A (RTL): a CSD that is not version 2.0 / no R1 / no token (-csd $m) fails the initialisation" || bad "t_sd8003a_sc (RTL, -csd $m)" "$out"
+    done
     out=$(rv p8004); echo "$out" | grep -q "p8004: PASS" && ok "conformance YSD8004 (RTL)" || bad "p8004 (RTL)" "$out"
     out=$(rv p8007); echo "$out" | grep -q "p8007: PASS" && ok "conformance YSD8007 NPU (RTL): the same program as the simulator (registers, GEMV, ARGMAX, RELU, clock counts, errors)" || bad "p8007 (RTL)" "$out"
     outs=$(bin/ysd-sim -q build/p8007r.hex 2>&1 | grep "^p8007r hash"); outr=$(rv p8007r | grep "^p8007r hash")
     [ -n "$outs" ] && [ "$outs" = "$outr" ] && ok "YSD8007 NPU (RTL): random GEMV / ARGMAX / RELU runs give the same results, status and clock counts as the simulator ($outr)" || bad "p8007r (RTL) != sim" "sim: $outs / rtl: $outr"
+    # the RAM path of the Tang Nano 20K (sdram_if.v against a model of the SDRAM that checks the protocol): the NPU tests, and the OS from the SD card
+    rs() { _t=$1; shift; timeout 600 build/fpga/soc_sd/Vysd_soc +rom=build/periph/$_t.mem -R 2 "$@" 2>&1; }
+    out=$(rs p8007); echo "$out" | grep -q "p8007: PASS" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path (sdram_if + SDRAM model, no protocol error): YSD8007 conformance" || bad "p8007 (SDRAM path)" "$out"
+    out=$(rs p8007r | grep "^p8007r hash"); [ -n "$outs" ] && [ "$out" = "$outr" ] && ok "Tang Nano 20K RAM path: the random NPU runs give the same hash as the simulator" || bad "p8007r (SDRAM path)" "$out"
+    out=$(timeout 900 build/fpga/soc_sdf/Vysd_soc -S build/disk.img -R 2 -b 60 -c 100000000 2>&1)
+    echo "$out" | grep -q "^sora> " && echo "$out" | grep -q "512 KB RAM" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path: SORA boots from the SD card image to the shell with its RAM in the SDRAM model (all of the 512 KB, refresh, no protocol error)" || bad "SDRAM path boot" "$(echo "$out" | tail -5)"
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
