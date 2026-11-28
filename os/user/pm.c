@@ -30,6 +30,10 @@ static const struct { const char *name; unsigned flags; } policy[] = {       /* 
     { "fstest", F_SPAWN },      /* the file system test also exercises SYS_EXEC directly */
     { 0, 0 }
 };
+static const struct { const char *name; unsigned flags; } sd_policy[] = {    /* privileges of programs from the card, by the file name (the last component of the path) */
+    { "digits", F_NPU },        /* the NPU demo: the NPU window only */
+    { 0, 0 }
+};
 static const char *alias[][2] = { { "dhrystone", "dhry" }, { 0, 0 } };      /* ROM program names are at most 8 characters */
 
 static int get_cstr(int from, unsigned addr, char *dst, unsigned max)
@@ -83,7 +87,14 @@ static int load_exec(const char *path, int prio)
         if (r <= 0) { give_back(nbuf); return r < 0 ? r : FS_EIO; }
         off += (unsigned long)r;
     }
-    tid = ysd_exec(buf, (unsigned)size, 0, prio, 0x8000);        /* flags 0: programs from the card get no privileges */
+    {
+        unsigned fl = 0;
+        const char *base = path, *q;
+        int i;
+        for (q = path; *q; q++) if (*q == '/') base = q + 1;
+        for (i = 0; sd_policy[i].name; i++) if (!strcmp(base, sd_policy[i].name)) fl = sd_policy[i].flags;
+        tid = ysd_exec(buf, (unsigned)size, (int)fl, prio, 0x8000);        /* flags 0 unless the name is in sd_policy: programs from the card get no privileges */
+    }
     give_back(nbuf);
     return tid;
 }

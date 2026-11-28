@@ -136,7 +136,7 @@ module ysd_soc #(
     wire is_bram = (b_addr[19:14] == 6'b111110);            // F8000-FBFFF
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
-    wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4) && (b_addr[5:0] < 6'h38);   // FFD00-FFD37 (YSD8007)
+    wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4 || b_addr[19:6] == 14'h3FB4) && (b_addr[5:0] < 6'h38);   // FFD00-FFD37 (YSD8007), and the same registers at FED00-FED37 (the page that SORA maps for F_NPU)
 
     // the states of the bus FSM (below)
     localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_RAMW = 4'd8;

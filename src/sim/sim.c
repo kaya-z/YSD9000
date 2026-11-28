@@ -621,6 +621,8 @@ static inline int irq1_line(void) { return intc.stat != 0; }
  * ADDR / DATA read 0), so the program cannot see the result early. */
 #define NPU_BASE   0xFFD00
 #define NPU_END    0xFFD38
+#define NPU2_BASE  0xFED00                    /* the same registers at FED00-FED37: the page that SORA maps for a program with F_NPU (it must not see the rest of the I/O page) */
+#define NPU2_END   0xFED38
 #define NPU_MEMSZ  0x8000
 #define NPU_MACS   8
 static uint8_t npu_mem[NPU_MEMSZ];
@@ -808,6 +810,7 @@ static uint8_t io_read8(uint32_t pa)
         }
     }
     if (pa >= NPU_BASE && pa < NPU_END) return npu_read8(pa - NPU_BASE);
+    if (pa >= NPU2_BASE && pa < NPU2_END) return npu_read8(pa - NPU2_BASE);
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return 0;
     exc_vec = VEC_BUS;
     longjmp(jb, 1);
@@ -876,6 +879,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         return;
     }
     if (pa >= NPU_BASE && pa < NPU_END) { npu_write8(pa - NPU_BASE, v); return; }
+    if (pa >= NPU2_BASE && pa < NPU2_END) { npu_write8(pa - NPU2_BASE, v); return; }
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) {
         switch (pa - SIMCTL_BASE) {
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
@@ -981,6 +985,7 @@ static inline int region(uint32_t pa)
     if (pa >= BRAM_BASE && pa < BRAM_BASE + BRAM_SIZE) return RG_RAM;
     if (pa >= 0xFFC80 && pa < 0xFFD00) return RG_IO;
     if (pa >= NPU_BASE && pa < NPU_END) return RG_IO;
+    if (pa >= NPU2_BASE && pa < NPU2_END) return RG_IO;
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return RG_IO;
     return RG_NONE;
 }
