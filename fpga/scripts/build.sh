@@ -45,6 +45,7 @@ add_file -type verilog $HERE/rtl/ysd9000_cpu.v
 add_file -type verilog $HERE/rtl/ysd8001.v
 add_file -type verilog $HERE/rtl/ysd8002.v
 add_file -type verilog $HERE/rtl/ysd8004.v
+add_file -type verilog $HERE/rtl/ysd8007.v
 add_file -type verilog $HERE/rtl/ysd8003.v
 add_file -type verilog $HERE/rtl/ysd8003_spi.v
 add_file -type verilog $HERE/rtl/ysd8005.v

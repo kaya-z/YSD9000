@@ -12,7 +12,7 @@
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
  *   0.1.0  2026-10-24  TSTZ (UNARY 11; its E is e.cmp: it writes no register).
  *   0.1.0  2026-10-22  -mem: e.memop (extra clocks for an instruction that reads a memory operand).
- *   0.1.0  2026-11-28  YSD8007 NPU model (FFD00..FFD2B, docs/YSD8007.md): GEMV / ARGMAX / RELU on a 32 KB local memory.
+ *   0.1.0  2026-11-28  YSD8007 NPU model (FFD00..FFD2B, docs/YSD8007.md 0.2): GEMV / ARGMAX / RELU on a 32 KB local memory; rows padded to 8 bytes, the clock counts of the RTL.
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
  *
@@ -646,17 +646,18 @@ static void npu_start(uint8_t cmd)
     unsigned sh = npu.p[NP_SHIFT] & 31, fl = npu.p[NP_FLAGS];
     uint64_t clk = 0;
     int bad = 0;
+    uint32_t G = (N + 7) / 8, CP = 8 * G;                                      /* words per row; the row stride in bytes (rows are padded to 8 bytes) */
     if (cmd == 1) {
-        bad = M == 0 || N == 0 || A + M * N > NPU_MEMSZ || X + N > NPU_MEMSZ || Y + ((fl & 4) ? 4 : 1) * M > NPU_MEMSZ
-              || ((fl & 2) && B + 4 * M > NPU_MEMSZ);
+        bad = M == 0 || N == 0 || (A & 7) || (X & 7) || A + M * CP > NPU_MEMSZ || X + CP > NPU_MEMSZ || Y + ((fl & 4) ? 4 : 1) * M > NPU_MEMSZ
+              || ((fl & 2) && ((B & 3) || B + 4 * M > NPU_MEMSZ));
     } else if (cmd == 2 || cmd == 3) {
-        bad = N == 0 || X + N > NPU_MEMSZ || (cmd == 3 && Y + N > NPU_MEMSZ);
+        bad = N == 0 || (X & 7) || X + CP > NPU_MEMSZ || (cmd == 3 && ((Y & 7) || Y + CP > NPU_MEMSZ));
     } else bad = 1;
     if (bad) { npu.err = 1; npu.done = 1; npu.cyc = 0; return; }
     if (cmd == 1) {
         for (uint32_t i = 0; i < M; i++) {
             uint32_t acc = 0;
-            for (uint32_t j = 0; j < N; j++) acc += (uint32_t)((int)(int8_t)npu_mem[A + i * N + j] * (int)(int8_t)npu_mem[X + j]);
+            for (uint32_t j = 0; j < N; j++) acc += (uint32_t)((int)(int8_t)npu_mem[A + i * CP + j] * (int)(int8_t)npu_mem[X + j]);
             if (fl & 2) acc += npu_mem[B + 4 * i] | (npu_mem[B + 4 * i + 1] << 8) | (npu_mem[B + 4 * i + 2] << 16) | ((uint32_t)npu_mem[B + 4 * i + 3] << 24);
             if (fl & 4) {
                 for (int k = 0; k < 4; k++) npu_mem[Y + 4 * i + k] = (acc >> (8 * k)) & 0xFF;
@@ -667,15 +668,15 @@ static void npu_start(uint8_t cmd)
                 npu_mem[Y + i] = (uint8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
             }
         }
-        clk = (uint64_t)M * ((N + NPU_MACS - 1) / NPU_MACS) + M + 4;
+        clk = 3 + (uint64_t)M * (G + 8 + ((fl & 4) ? 4 : 1));
     } else if (cmd == 2) {
         int best = (int8_t)npu_mem[X]; uint32_t at = 0;
         for (uint32_t j = 1; j < N; j++) if ((int8_t)npu_mem[X + j] > best) { best = (int8_t)npu_mem[X + j]; at = j; }
         npu.result = at; npu.resmax = (uint16_t)(int16_t)best;
-        clk = N + 4;
+        clk = G + 7;
     } else {
         for (uint32_t j = 0; j < N; j++) { int8_t v = (int8_t)npu_mem[X + j]; npu_mem[Y + j] = (uint8_t)(v < 0 ? 0 : v); }
-        clk = N + 4;
+        clk = G + 5;
     }
     npu.cyc = clk > 0xFFFF ? 0xFFFF : (uint16_t)clk;
     npu.running = 1; npu.busy_until = cycles + clk;
@@ -722,8 +723,8 @@ static void npu_write8(uint32_t off, uint8_t v)
         break;
     case 0x0A:
         if (npu.running) break;
-        if (!hi) { npu.wlat = v; break; }                                         /* the word is written when its upper byte comes */
-        npu_mem[npu.addr] = npu.wlat; npu_mem[(npu.addr + 1) & (NPU_MEMSZ - 1)] = v;
+        if (!hi) { npu_mem[npu.addr] = v; break; }                                /* each byte is written when it comes; the upper byte advances ADDR by 2 */
+        npu_mem[(npu.addr + 1) & (NPU_MEMSZ - 1)] = v;
         npu.addr = (npu.addr + 2) & (NPU_MEMSZ - 1);
         break;
     case 0x10: case 0x12: case 0x14: case 0x16: case 0x18: case 0x1A: case 0x1C: case 0x1E: {

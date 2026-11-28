@@ -160,13 +160,14 @@ make -s build/t_sd.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card: reads, BUSY latch, wait-state, errors, IRQ pulse" || bad "t_sd with card" "$out"
 out=$(bin/ysd-sim -q -I A5 -S $B/pat8.img build/t_sd.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003 with a card, -I A5" || bad "t_sd -I A5" "$out"
 # peripheral conformance (docs/PERIPHERALS.md, "仕様との適合確認"): the same programs run on the simulator here and on the RTL below
-make build/p8001.hex build/p8002.hex build/p8003.hex build/p8004.hex build/p8007.hex build/p8f00.hex >/dev/null 2>&1
+make build/p8001.hex build/p8002.hex build/p8003.hex build/p8004.hex build/p8007.hex build/p8007r.hex build/p8f00.hex >/dev/null 2>&1
 printf 'ABCDEFGHIJKLMNOPQRST' > $B/in20.txt
 out=$(bin/ysd-sim -q -R 20000 -i $B/in20.txt build/p8001.hex 2>&1); echo "$out" | grep -q "^p8001: PASS" && ok "conformance YSD8001 (sim): reset state, FIFOs, W2C pop, last value, interrupt levels" || bad "p8001 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8002.hex 2>&1); echo "$out" | grep -q "^p8002: PASS" && ok "conformance YSD8002 (sim): TCR, PERIOD, CYCLE latch, SW_*, AND enable, ACK" || bad "p8002 (sim)" "$out"
 out=$(bin/ysd-sim -q -S $B/pat8.img build/p8003.hex 2>&1); echo "$out" | grep -q "^p8003: PASS" && ok "conformance YSD8003 (sim): registers, BUF_PTR, BUSY latch, STAT, IRQ pulse" || bad "p8003 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8004.hex 2>&1); echo "$out" | grep -q "^p8004: PASS" && ok "conformance YSD8004 (sim): reset, W2C, mask at latch, upper bytes, IRQ1" || bad "p8004 (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8007.hex 2>&1); echo "$out" | grep -q "^p8007: PASS" && ok "conformance YSD8007 NPU (sim): ID, memory window, GEMV (rounding, saturation, ReLU, bias, OUT32), ARGMAX, RELU, timing, errors, BUSY, ABORT" || bad "p8007 (sim)" "$out"
+out=$(bin/ysd-sim -q build/p8007r.hex 2>&1); echo "$out" | grep -q "^p8007r: PASS" && echo "$out" | grep -q " errors 0" && ok "YSD8007 NPU (sim): random data, $(echo "$out" | sed -n 's/.* runs \([0-9]*\) .*/\1/p') GEMV / ARGMAX / RELU runs (sizes, shifts, flags, odd output addresses, garbage in the padding)" || bad "p8007r (sim)" "$out"
 out=$(bin/ysd-sim -q build/p8f00.hex 2>&1); echo "$out" | grep -q "^p8f00: PASS" && ok "conformance YSD8F00 RESET (sim): the reset waits for the UART, resets the CPU, the cycle counter and the peripherals, keeps RAM" || bad "p8f00 (sim)" "$out"
 # YSD8005 HDMI text display (docs/YSD8005.md): registers and the terminal; the screen is written to a file
 make build/p8005.hex >/dev/null 2>&1
@@ -567,7 +568,7 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
         echo "$r" | grep -q "traces identical" && ok "fpga: RTL = simulator, instruction trace of $t ($(echo "$r" | sed 's/.*(\([0-9]*\) instr.*/\1/') instructions)" || bad "fpga: trace $t" "$r"
     done
     mkdir -p build/periph
-    for t in p8001 p8002 p8003 p8004 p8f00; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
+    for t in p8001 p8002 p8003 p8004 p8007 p8007r p8f00; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
     rv() { _t=$1; shift; timeout 300 build/fpga/soc_full/Vysd_soc +rom=build/periph/$_t.mem "$@" 2>&1; }
     out=$(rv p8001 -R 2000 -i build/sd/in20.txt); echo "$out" | grep -q "p8001: PASS" && ok "conformance YSD8001 (RTL): same program as the simulator" || bad "p8001 (RTL)" "$out"
     out=$(rv p8002); echo "$out" | grep -q "p8002: PASS" && ok "conformance YSD8002 (RTL)" || bad "p8002 (RTL)" "$out"
@@ -576,6 +577,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(rv t_sd8003a_p -S build/sd/pat8.img); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "1 block writes" && ok "YSD8003A (RTL): a pended write stays a write when READ_SETUP is written after the EXEC" || bad "t_sd8003a_p (RTL)" "$out"
     out=$(rv t_sd8003a_sc -S build/sd/pat8.img -sdsc); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "sd_fail 1" && ok "YSD8003A (RTL): CMD58 with CCS = 0 (byte addressed SDSC card) fails the initialisation" || bad "t_sd8003a_sc (RTL)" "$out"
     out=$(rv p8004); echo "$out" | grep -q "p8004: PASS" && ok "conformance YSD8004 (RTL)" || bad "p8004 (RTL)" "$out"
+    out=$(rv p8007); echo "$out" | grep -q "p8007: PASS" && ok "conformance YSD8007 NPU (RTL): the same program as the simulator (registers, GEMV, ARGMAX, RELU, clock counts, errors)" || bad "p8007 (RTL)" "$out"
+    outs=$(bin/ysd-sim -q build/p8007r.hex 2>&1 | grep "^p8007r hash"); outr=$(rv p8007r | grep "^p8007r hash")
+    [ -n "$outs" ] && [ "$outs" = "$outr" ] && ok "YSD8007 NPU (RTL): random GEMV / ARGMAX / RELU runs give the same results, status and clock counts as the simulator ($outr)" || bad "p8007r (RTL) != sim" "sim: $outs / rtl: $outr"
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"

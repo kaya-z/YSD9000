@@ -3,6 +3,7 @@
 // Version : 0.3.3
 // Date    : 2026-10-25
 // History :
+//   0.3.4  2026-11-28  Parameter NPU: the YSD8007 NPU (ysd8007.v) at FFD00-FFD2B.
 //   0.3.3  2026-10-25  The boot RAM is a single-port RAM (one address for the read and the write: a_m): the two address buses of 0.3.2 made the tool build a dual-port RAM, and single bits were stored wrongly on the board.
 //   0.3.2  2026-10-25  The boot RAM is not read at the address it is being written to (the cycle B_BRAMW): a read and a write of the same word in the same clock of the block RAM flipped single bits on the board (found with the BRAM test of the SORA; the simulator does not show it).
 //   0.1.0  2026-10-12  Initial release.
@@ -31,6 +32,7 @@ module ysd_soc #(
     parameter        CPU_MERGE   = 1'b1,           // 1: the CPU starts the instruction fetch in its boundary state (the 4 MHz build); 0: the 33.75 MHz build
     parameter        CPU_PREFETCH = 1'b1,          // 1: the CPU prefetches one word (needs CPU_MERGE)
     parameter        HDMI        = 1'b1,           // 0: no HDMI screen (it is not instantiated; its outputs are 0): a faster Verilator model for the tests that do not look at the screen (fpga/sim, soc_nh)
+    parameter        NPU         = 1'b0,           // 1: the YSD8007 NPU at FFD00-FFD2B (16 block RAMs: not for the Tang Nano 9K, which has none to spare); 0: absent (bus error)
     parameter        RAM_POST    = 1'b1            // 1: a write to the RAM is acknowledged when the bus FSM has taken it over (it goes on to the PSRAM behind the CPU)
 ) (
     input  wire        clk,
@@ -113,6 +115,7 @@ module ysd_soc #(
     wire is_bram = (b_addr[19:14] == 6'b111110);            // F8000-FBFFF
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
+    wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4) && (b_addr[5:0] < 6'h2C);   // FFD00-FFD2B (YSD8007)
 
     // the states of the bus FSM (below)
     localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_RAMW = 4'd8;
@@ -155,6 +158,8 @@ module ysd_soc #(
     wire        sel_hdmi = (d_a >= 12'hCC0 && d_a <= 12'hCC7);
     wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
     wire        sel_sim  = (d_a[11:4] == 8'hF0);
+    wire        sel_npu  = NPU && (d_a[11:6] == 6'b110100) && (d_a[5:0] < 6'h2C);
+    wire [7:0]  n_rd;
     wire        sd_ready;
     reg         x_exit;
     reg  [7:0]  x_code;
@@ -194,6 +199,11 @@ module ysd_soc #(
         assign tmds_g = 10'd0;
         assign tmds_r = 10'd0;
     end endgenerate
+    generate if (NPU) begin : gnpu
+        ysd8007 npu (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_npu), .wr(d_wr && sel_npu), .a(d_a[5:0]), .wdata(d_wd), .rdata(n_rd));
+    end else begin : gnn
+        assign n_rd = 8'h00;
+    end endgenerate
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
     always @* begin
@@ -203,6 +213,7 @@ module ysd_soc #(
         else if (sel_sd) d_rdata = s_rd;
         else if (sel_intc) d_rdata = c_rd;
         else if (sel_hdmi) d_rdata = h_rd;
+        else if (sel_npu) d_rdata = n_rd;
         else if (sel_sim) d_rdata = 8'd0;
         else begin d_rdata = 8'd0; d_err = 1'b1; end
     end
@@ -244,7 +255,7 @@ module ysd_soc #(
                         end
                         bst <= B_BRAMW;
                     end else bst <= B_ROM2;
-                end else if (is_io || is_sim) begin
+                end else if (is_io || is_sim || is_npu) begin
                     d_a <= b_addr[11:0]; d_wd <= b_wdata[7:0]; bst <= B_IO_S;
                 end else begin err_r <= 1'b1; bst <= B_ACK; end
             end

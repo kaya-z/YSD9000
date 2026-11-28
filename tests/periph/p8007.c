@@ -36,17 +36,22 @@ int main(void)
     CHECK(NPU_ADDR == 0x7FFF);
     NPU_DATAB = 0x5A;
     CHECK(NPU_ADDR == 0);
+    /* ---- a word across a word boundary of the memory (the upper byte is the next byte) */
+    NPU_ADDR = 0x107; NPU_DATAW = 0xABCD;
+    CHECK(NPU_ADDR == 0x109);
+    NPU_ADDR = 0x107; CHECK(NPU_DATAB == 0xCD && NPU_DATAB == 0xAB);
+    NPU_ADDR = 0x107; CHECK(NPU_DATAW == 0xABCD);
     /* ---- parameter registers: masks */
     NPU_SHIFT = 0xFFFF; CHECK(NPU_SHIFT == 31);
     NPU_FLAGS = 0xFFFF; CHECK(NPU_FLAGS == 7);
     NPU_SHIFT = 0; NPU_FLAGS = 0;
     /* ---- GEMV: 2 x 3, no shift, saturation: 60 and -320 -> 60 and -128 */
-    wr(0x0000, A, 6); wr(0x0100, X, 3);
+    wr(0x0000, A, 3); wr(0x0008, A + 3, 3); wr(0x0100, X, 3);          /* the rows are padded to 8 bytes */
     NPU_A_BASE = 0; NPU_X_BASE = 0x100; NPU_Y_BASE = 0x200; NPU_ROWS = 2; NPU_COLS = 3;
     NPU_CMD = NPU_GEMV;                                          /* (8 clocks: BUSY is checked with a long command below) */
     while (NPU_STATUS & NPU_BUSY) ;
     CHECK((NPU_STATUS & 7) == NPU_DONE);
-    CHECK(NPU_CYCLES == 2 * 1 + 2 + 4);                          /* ROWS * ceil(3/8) + ROWS + 4 */
+    CHECK(NPU_CYCLES == 3 + 2 * (1 + 8 + 1));                    /* 3 + ROWS * (G + 8 + W), G = 1, W = 1 */
     CHECK(rd8(0x200) == 60 && rd8(0x201) == -128);
     NPU_STATUS = NPU_DONE;
     CHECK(NPU_STATUS == 0);
@@ -58,24 +63,24 @@ int main(void)
     /* ---- bias (INT32 at 0x300: 1000, -5) and OUT32 */
     NPU_ADDR = 0x300; NPU_DATAW = 1000; NPU_DATAW = 0; NPU_DATAW = (unsigned)-5; NPU_DATAW = 0xFFFF;
     NPU_B_BASE = 0x300; NPU_FLAGS = NPU_F_BIAS | NPU_F_OUT32; NPU_SHIFT = 0; run(NPU_GEMV);
-    CHECK(rd32(0x200) == 1060L && rd32(0x204) == -325L);
+    CHECK(rd32(0x200) == 1060L && rd32(0x204) == -325L && NPU_CYCLES == 3 + 2 * (1 + 8 + 4));      /* OUT32: W = 4 */
     NPU_FLAGS = NPU_F_BIAS; NPU_SHIFT = 4; run(NPU_GEMV);        /* 1060: (1060 + 8) >> 4 = 66 -> saturates at 127? no: 66 */
     CHECK(rd8(0x200) == 66 && rd8(0x201) == -20);                /* (-325 + 8) >> 4 = -20 (arithmetic shift of -317) */
-    /* ---- timing: a longer GEMV (5 x 20, MACS = 8: 5 * 3 + 5 + 4 = 24 clocks) */
+    /* ---- timing: a longer GEMV (5 x 20: G = 3, 3 + 5 * (3 + 8 + 1) = 63 clocks) */
     NPU_ROWS = 5; NPU_COLS = 20; NPU_SHIFT = 0; NPU_FLAGS = 0; run(NPU_GEMV);
-    CHECK(NPU_CYCLES == 24 && (NPU_STATUS & NPU_ERR) == 0);
+    CHECK(NPU_CYCLES == 63 && (NPU_STATUS & NPU_ERR) == 0);
     NPU_STATUS = 7;
     /* ---- ARGMAX: first maximum, negative values */
     { static const signed char V[5] = { -7, 9, 3, 9, -128 };
       wr(0x400, V, 5); NPU_X_BASE = 0x400; NPU_COLS = 5; run(NPU_ARGMAX);
-      CHECK(NPU_RESULT == 1 && NPU_RESMAX == 9 && NPU_CYCLES == 9);
+      CHECK(NPU_RESULT == 1 && NPU_RESMAX == 9 && NPU_CYCLES == 8);
       static const signed char W[3] = { -5, -3, -9 };
       wr(0x400, W, 3); NPU_COLS = 3; run(NPU_ARGMAX);
       CHECK(NPU_RESULT == 1 && NPU_RESMAX == -3); }
     /* ---- RELU, in place and apart */
     { static const signed char V[4] = { -1, 2, -3, 4 };
       wr(0x500, V, 4); NPU_X_BASE = 0x500; NPU_Y_BASE = 0x500; NPU_COLS = 4; run(NPU_RELU_CMD);
-      CHECK(rd8(0x500) == 0 && rd8(0x501) == 2 && rd8(0x502) == 0 && rd8(0x503) == 4 && NPU_CYCLES == 8); }
+      CHECK(rd8(0x500) == 0 && rd8(0x501) == 2 && rd8(0x502) == 0 && rd8(0x503) == 4 && NPU_CYCLES == 6); }
     NPU_STATUS = 7;
     /* ---- errors: nothing is written, DONE and ERR are set, no BUSY */
     wr(0x600, X, 3);
@@ -84,9 +89,12 @@ int main(void)
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR) && NPU_CYCLES == 0);
     CHECK(rd8(0x600) == 10);
     NPU_STATUS = 7;
-    NPU_ROWS = 2; NPU_A_BASE = 0x7FFD; NPU_CMD = NPU_GEMV;          /* A runs out of the memory */
+    NPU_ROWS = 2; NPU_A_BASE = 0x7FF8; NPU_CMD = NPU_GEMV;          /* A runs out of the memory (2 rows of 8 bytes) */
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR));
     NPU_STATUS = 7;
+    NPU_A_BASE = 0x0001; NPU_CMD = NPU_GEMV;                     /* A is not on an 8 byte boundary */
+    CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR));
+    NPU_STATUS = 7; NPU_A_BASE = 0;
     NPU_CMD = 9;                                                 /* no such command */
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR) && NPU_CMD == 9);
     NPU_STATUS = 7;
