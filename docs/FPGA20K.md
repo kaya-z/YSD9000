@@ -1,6 +1,6 @@
-# Tang Nano 20K への移植 v0.2
+# Tang Nano 20K への移植 v0.4
 
-<!-- 状態: v0.2 第 2 段(HDMI 画面つき)まで。Gowin の合成・配置配線は通りタイミングも満たす(ビットストリームができる)。SDRAM の経路と画面は Verilator のモデルで確認。実機(ボード)では未確認 -->
+<!-- 状態: v0.4 第 2 段(HDMI 画面つき)まで。実機: ボード試験(LED、UART、SDRAM)は確認済み。マシン全体(CPU、SD、NPU、HDMI)は未確認。Gowin の合成・配置配線は通りタイミングも満たす(ビットストリームができる)。SDRAM の経路と画面は Verilator のモデルで確認。実機(ボード)では未確認 -->
 
 YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的は YSD8007 NPU(`docs/YSD8007.md`)を実機で動かすこと。Tang Nano 9K では BSRAM が 26/26 で NPU の 16 個が入らない。20K は BSRAM が 46 個ある。
 
@@ -16,7 +16,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 | LED | 9K と同じ割り当て(0 生存、1 SYSTEM READY(PLL ロックと SDRAM 初期化の後)、2 SD の状態、3 SD の動作、4 OS 起動、5 停止) |
 | HDMI 画面(YSD8005) | 640 × 480 の文字画面、漢字つき(第 2 段)。画面の読出し(復号器、グリフ)と漢字ローダは SDRAM を CPU と共有する(§2)。HDMI を入れない構成(第 1 段)は `HDMI=0 make fpga20-bit`(`build/fpga/tn20k_nh`) |
 
-トップは `fpga/rtl/tn20k_top.v`(`TN20K_HDMI` が定義されていれば画面つき。`build20k.sh` の既定)、ピン制約は `fpga/constraints/tn20k.cst`、タイミング制約は `tn20k.sdc`、ビルドは `make fpga20-bit`(`fpga/scripts/build20k.sh`)で `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs` ができる。書込みは `make fpga20-load`(`openFPGALoader -b tangnano20k`)。
+トップは `fpga/rtl/tn20k_top.v`(`TN20K_HDMI` が定義されていれば画面つき。`build20k.sh` の既定)、ピン制約は `fpga/constraints/tn20k.cst`、タイミング制約は `tn20k.sdc`、ビルドは `make fpga20-bit`(`fpga/scripts/build20k.sh`)で `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs` ができる。書込みは `make fpga20-load`(§4.1)。
 
 ## 2. SDRAM(sdram_if.v、sdram_ctl.v)
 **画面つきの構成**(既定)は 9K の PSRAM の経路と同じ作り: CPU の `psram_if.v`(マスタ 0)、HDMI の復号器(マスタ 1)とグリフ(マスタ 2)、漢字ローダ(マスタ 3)を調停器 `ysd_psram_arb.v` が 1 つずつ通し、PSRAM のコントローラの代わりに **`sdram_ctl.v`**(PSRAM コントローラと同じインターフェース: rd / wr のパルス、22 ビットのバイトアドレス = 4 MB、busy、dout)が SDRAM に出す。漢字の画像は SPI フラッシュの 0x100000(9K と同じ。ビットストリームは約 0.9 MB なので重ならない)から SDRAM の 0x200000 へ、リセットの後に写す(`openFPGALoader -b tangnano20k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin`。先にビットストリームを `-f` で書く)。フラッシュのピンは MCS_N 60、MCLK 59、MO 61、MI 62(9K と同じ番号。デバイスのデータで設定ピンと確認した)。画面なしの構成(`HDMI=0`)は、CPU の RAM ポートを `sdram_if.v` が直接受ける(1 アクセス 7 クロック。調停器の分だけ速い)。
@@ -48,13 +48,64 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
   9K の同じ構成の CPU 側 Fmax は 33.76 MHz(制約ぎりぎり)だった。20K のほうが速い。
   ビットストリームは約 907 KB で、フラッシュの 0x100000(1 MB)の漢字画像とは重ならない。
 
-## 4. 実機で確かめること(未確認)
-1. **ピン番号**: `tn20k.cst` の番号は nestang プロジェクトの同じ基板のファイル(`src/boards/nano20k.cst`)から採った。そのファイルでは SD のピンはコメントアウトされていた。基板の回路図とは**突き合わせていない**。27 MHz クロックのピン 4 は PLL の入力ピン(`LPLL1_T_in`)であることをデバイスのデータで確かめた。LED(15〜20)、UART(69 / 70)、SD(81〜84)は、回路図で確かめてから電源を入れる。
-2. **SDRAM の位相と入出力のタイミング**: SDC に SDRAM の入出力遅延の制約はない(PLL の位相 0 度でコマンドは次の縁で取り込まれ、読出しは 67.5 MHz の 1 周期の余裕がある、という見積り)。動かなければ `SDRAM_PSDA` を変える。
-3. **リセットボタン**: 無い(キー S1 / S2 の極性を確かめていない)。ソフトリセット(`reboot`)と電源の入れ直しだけ。
-4. **HDMI のピン**(33/34 がクロック、35/36 が d0、37/38 が d1、39/40 が d2)も同じ board file から。デバイスのデータでは、どれも TRUE LVDS の対(P、N)であることだけ確かめた。**画素クロック・TMDS の信号は実機の画面で確かめる**(9K では ELVDS の出力と 126 MHz の PLL が同じ構成で動いた)。漢字の画像を書き込んでから画面を見る。
-5. SD カードのスロットのピンが SPI モードの DAT0〜3 と CMD に正しく当たっているか。
-6. NPU の実機での動作(`p8007` を実機で実行)。
+## 4. 実機での確認(手順書)
+**実機では何も確かめていない。** 下の順に、前の段階が通ってから次に進む。各段階の結果(LED、UART の行、モニタ)を書き留める。
+
+### 4.1 準備
+- **書き込みツール**: この環境の openFPGALoader は v0.10.0 で、`-b tangnano20k` が無い(`GW2A(R)-18(C)` の ID は知っている)。次の順に試す(どれも**未確認**): ① `openFPGALoader -c ft2232 --detect`(BL616 は FT2232 に見えるはず)、② 新しい openFPGALoader(`-b tangnano20k`)、③ Gowin Programmer。SRAM への書き込み(電源を切ると消える。試験向き)は `openFPGALoader -c ft2232 FILE.fs`、外付けフラッシュへは `-f` を足す(GW2A には内蔵フラッシュがなく、ビットストリームは外付けの SPI フラッシュの先頭に入る)。`make fpga20-load` は `OFL20`(既定 `-c ft2232`。新しい版なら `make fpga20-load OFL20='-b tangnano20k'`)を使う。
+- **シリアルポート**: ボードを USB につないで `ls /dev/ttyUSB* /dev/ttyACM*`(増えたものがボードの UART)。`fpga/hwtest/runimg.py` は `YSD_PORT=/dev/ttyXXX`、`uartboot.py` は `-p /dev/ttyXXX` で指定する。端末は 9600 8N1(`stty -F /dev/ttyXXX 9600 raw -echo`、`cat /dev/ttyXXX`)。
+- **ピン番号の出典**(`fpga/constraints/tn20k*.cst`):
+
+  | 信号 | ピン | 出典と確認 |
+  |---|---|---|
+  | 27 MHz クロック | 4 | Sipeed のサンプル(`led`、`uart`、`hdmi` の .cst)と nestang が一致。PLL 入力ピン(デバイスのデータ) ✔ |
+  | UART TX(FPGA の出力)/ RX | 69 / 70 | Sipeed の `uart` サンプルと nestang が一致 ✔ |
+  | HDMI のクロックとデータ 0〜2 | 33/34、35/36、37/38、39/40(P,N) | Sipeed の `hdmi` サンプルと nestang が一致。TRUE LVDS の対(デバイスのデータ) ✔ |
+  | LED | 15〜20 | Sipeed の wiki と `blink_led` で LED0 = ピン 15。`hdmi` サンプルは 19〜15 を `O_led[0..4]`、20 を `running` と逆順に使う。**ボードの LED と番号の対応は回路図で確かめる**(§4.2 の LED 試験でも分かる) |
+  | SD カード CLK / CMD / DAT0 / DAT3(CS) | 83 / 82 / 84 / 81 | nestang の .cst だけ(その中でコメントアウトされていた)。Sipeed のサンプルに SD は無い。**未確認**。回路図で確かめる |
+  | SPI フラッシュ(漢字画像) MCS_N / MCLK / MO / MI | 60 / 59 / 61 / 62 | デバイスの設定ピン(デバイスのデータ)。ボードの配線は未確認(ビットストリームをフラッシュから読むので、つながっているはず) |
+  | SDRAM | (パッケージ内) | LOC なし。ポート名は Gowin のツールの文字列で確認 ✔ |
+  回路図は https://dl.sipeed.com/shareURL/TANG/Nano_20K/2_Schematic(Sipeed の wiki のリンク)。
+
+### 4.2 段階 1: ボード試験(CPU なし)— LED、UART、SDRAM
+`make fpga20-test`(約 4 分)で、SDRAM のクロックピンの位相が違う 4 つのビットストリームを作る(`build/fpga/tn20k_test_PPPP/impl/pnr/ysd9000_tn20k_test_PPPP.fs`。`PPPP` = 0000 / 0100 / 1000 / 1100 が 0 / 90 / 180 / 270 度)。まず `0000` から SRAM に書く。
+1. **LED**: 6 つの LED が 0.3 秒ずつ順に 1 つだけ点く。**点いた順に、ボードの LED の位置を書き留める**(これが `led[0]`〜`led[5]` = ピン 15〜20 の順。`tn20k_top.v` の割り当て(0 生存、1 準備、2 SD、3 SD 動作、4 OS、5 停止)の見え方が変わるだけで、動作には影響しない)。
+2. 次に、LED0 が 1 秒周期で点滅、LED1 が点灯(PLL ロック)、LED2 が点灯(**SDRAM の初期化が終わった**)、LED3 がチカチカ(試験中)。数秒後に LED4 が点灯すれば合格(1 周期の全アドレスを書いて読み戻して食い違いなし)。LED5 が点けば食い違いがある。
+3. **UART**(9600 baud)に、1 秒ごとに次の行が出る:
+   `SDRAM TEST cyc=0003 err=0000 first=000000 exp=0000 got=0000`
+   `cyc` は完了した周期、`err` は読み出しの食い違いの数、`first` は最初の食い違いのバイトアドレス、`exp` と `got` はそのときの期待値と読んだ値(**`exp` と `got` の XOR が 1 になっているビットが、おかしいデータ線**)。UART の行が出れば、UART のピンと BL616 の経路は正しい。
+
+| 結果 | 意味と次の手 |
+|---|---|
+| LED が全く点かない | ビットストリームが入っていない、LED のピン違い(回路図)、LED が点灯 = 低でない |
+| LED1 が点かない | PLL がロックしない(27 MHz の入力ピン 4) |
+| LED2 が点かない | SDRAM の初期化が終わらない: ありえないはず(コントローラの待ちだけ)。LED1 が点いていてこうなら報告 |
+| LED5 が点く、`err` が増える | 位相が悪い、またはデータ線の問題。`exp`/`got` を書き留め、位相 `0100`、`1000`、`1100` を試す。**うまく動く位相の範囲の真ん中**を選ぶ |
+| UART が出ない | UART のピン、ポート、速度。LED4 が点いていればボードの試験自体は動いている |
+**実機での結果(2026-11-28、ボード試験、16 通りの位相)**:
+
+| 位相(PSDA、角度) | 結果 |
+|---|---|
+| 0000〜0010(0°〜45°) | 失敗(読み出しが FFFF) |
+| 0011、0100(67.5°、90°) | ぎりぎり(1 ビットだけ食い違い。例: `exp=A55B got=E55B`) |
+| **0101〜1111(112.5°〜337.5°)** | **エラーなし(連続 11 通り)** |
+
+動く範囲の中央 225°(`1010`)を既定にした。matenro システム(`/export/nas/archives/matenro/fpga/rtl/sdram_ctl.v`)も SDRAM クロックを 180° 反転にしていて、READ の 3 クロック後に取り込む(こちらは 4 クロック後。窓の中なので両方動く)。LED は 6 つが 0.3 秒ずつ順に点き、LED1 の 1 秒点滅、LED2・LED3 の点灯、LED4 の高速点滅を確認した。
+
+全部の位相で LED5 が点くなら、`exp`/`got` と位相ごとの様子を知らせてほしい(DQM、アドレス、バンクの配線など、位相以外の原因を探す)。動いた位相を `SDRAM_PSDA=0100 make fpga20-bit` のようにして次の段階に使う。
+
+### 4.3 段階 2〜4: マシン全体(画面なし)
+`SDRAM_PSDA=<段階 1 で選んだ位相> HDMI=0 make fpga20-bit` → `build/fpga/tn20k_nh/impl/pnr/ysd9000_tn20k_nh.fs`(`make` のターゲットは位相の変数を渡さないので、`sh fpga/scripts/build20k.sh` を直接使ってもよい)。SRAM に書いて UART を見る。
+1. **ブート ROM**: `YSD9000_poc boot ROM 1.1.0`、`MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K`(RAM 512 KB の検査。CPU が SDRAM 全体を読み書きする)。LED1(SYSTEM READY)が点灯。`NG @xxxxx` は SDRAM のアドレスの食い違い。
+2. **NPU の試験**(SD カードを抜く): `sh fpga/hwtest/npu.sh`(UART から試験の「カーネル」を起動する。`YSD_PORT`、`YSD_RESET` はこのスクリプトの先頭と `runimg.py` を見る。リセットの方法が分からなければ `YSD_RESET=` と空にして、スクリプトを先に起動してからボードの電源を入れ直す)。答えは `p8007: PASS` と `p8007r hash 23781 runs 468 errors 0`。SD カードに書いて起動することもできる(`npu.sh` の先頭の `dd`)。
+3. **OS**: SD カード(SORA か MK09 のイメージ)を入れて電源を入れる。LED2 が点灯し、OS が起動してシェルが出る。
+
+### 4.4 段階 5: HDMI 画面
+`make fpga20-bit` → `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs`。漢字の画像は SPI フラッシュの 0x100000 に書く(9K と同じ。ビットストリームを先に `-f` で書いてから `openFPGALoader -c ft2232 --external-flash -f --verify -o 1048576 fpga/data/kanji.bin`。**未確認**: 20K でのフラッシュ書き込みの `-o` と `--external-flash`)。モニタを HDMI につなぐ。ブート ROM の表示、メモリ検査(`>` が緑)、OS の画面が出る。漢字が箱になるときは、画像のフラッシュへの書き込みを確かめる(STATUS の KANJI ビット)。
+- **画面が出ない**: まず `TLVDS=1 make fpga20-bit`(`build/fpga/tn20k_tl`)を試す。Sipeed の 20K の HDMI サンプルは、TRUE LVDS の出力(`TLVDS_OBUF`、`IO_TYPE=LVDS25`)を使っていて、9K 用の擬似差動(`ELVDS_OBUF`)をそのまま持ってきたのが既定のこちら。それでも出なければ、モニタが 640 × 480 @ 60 Hz を受けるか、ケーブルを確かめる。
+
+### 4.5 結果を知らせてほしいこと
+LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモリ検査、NPU 試験の出力、画面の様子(どの方式で出たか)、書き込みツールのコマンド。**ピン番号の食い違いが見つかったら、`tn20k*.cst` を直す。**
 
 ## 5. 次の段階
 - SDRAM の行を開いたままにする、読み先読み(性能)。今は 1 アクセス 7 クロック(調停器を通すと CPU から見て約 12 クロック)。9K の PSRAM の約 19 クロックよりは短い。
@@ -66,3 +117,5 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 |---|---|---|
 | 0.1 | 2026-11-28 | 初版。SDRAM コントローラ、PLL、トップ、制約、ビルド、Verilator のモデルと試験、合成結果 |
 | 0.2 | 2026-11-28 | 第 2 段: HDMI 画面(YSD8005、漢字つき)。`sdram_ctl.v`(調停器につなぐ SDRAM コントローラ)、SPI フラッシュのピン、HDMI のピン、`soc_sdh`(フラッシュのモデルと画面の試験)、合成結果(BSRAM 42/46、タイミング違反なし) |
+| 0.3 | 2026-11-28 | 実機での確認の準備: 手順書(§4)、ボード試験(`tn20k_memtest.v`、`make fpga20-test`: LED、UART、SDRAM のメモリ試験、位相 4 通り)、NPU の実機試験(`fpga/hwtest/npu.sh`)、HDMI の TRUE LVDS 版(`TLVDS=1`)、ピンの出典(Sipeed のサンプルとの突き合わせ) |
+| 0.4 | 2026-11-28 | **実機(Tang Nano 20K)での最初の確認**: ボード試験で LED のチェイス(6 つが順に点く)、PLL、UART、SDRAM の初期化と 4 MB の書込み・読出しを確認。SDRAM クロックの位相の範囲 112.5°〜337.5° がエラーなし。既定を 225°(`SDRAM_PSDA=1010`)に。matenro の SDRAM(180°、CL 2、READ の 3 クロック後に取り込み)と同じ結論 |

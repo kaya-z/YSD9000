@@ -90,3 +90,10 @@ $(BUILD)/soc_sdh/Vysd_soc: $(SDH_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -CFLAGS -DHAS_SCREEN -Mdir $(BUILD)/soc_sdh $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+
+# the board test of the Tang Nano 20K (tn20k_memtest.v: LEDs, UART, SDRAM) on the SDRAM model: build/fpga/memtest/Vmemtest_sim [-F] (-F: a wrong DQ line)
+MT_SRC = $(addprefix $(abspath $(RTL))/,tn20k_memtest.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/memtest_sim.v
+memtest: $(BUILD)/memtest/Vmemtest_sim
+$(BUILD)/memtest/Vmemtest_sim: $(MT_SRC) tb_memtest.cpp
+	verilator --cc --exe --build -O2 -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-CASEINCOMPLETE \
+	  -I$(abspath $(RTL)) --top-module memtest_sim -Mdir $(BUILD)/memtest $(MT_SRC) $(CURDIR)/tb_memtest.cpp -o Vmemtest_sim

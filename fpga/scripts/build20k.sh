@@ -4,25 +4,32 @@
 # Version : 0.2.0
 # Date    : 2026-11-28
 # History :
+#   0.2.2  2026-11-28  The HDMI pairs are true LVDS (the TLVDS option is gone).
+#   0.2.1  2026-11-28  SDRAM_PSDA defaults to 1010 (225 degrees), the middle of the error free range measured on the board.
+#   0.2.0  2026-11-28  TLVDS=1: true LVDS outputs for the HDMI pairs (build/fpga/tn20k_tl).
 #   0.2.0  2026-11-28  The HDMI screen (default); HDMI=0: the stage 1 machine (build/fpga/tn20k_nh).
 #   0.1.0  2026-11-28  Initial release.
 # ============================================================
 # Build the bitstream for the Tang Nano 20K with the Gowin IDE (command line): the 33.75 MHz machine with the NPU, the RAM in the SDRAM of the package.
 #   fpga/scripts/build20k.sh [IDE_DIR]
 # The boot ROM image is build/fpga33/kernel_fpga.hex (`make build/fpga33/kernel_fpga.hex`: the SORA kernel with the UART-boot loader).
-# Result: build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs (the kanji image: openFPGALoader -b tangnano20k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin, after the bitstream with -f)      program it with:  openFPGALoader -b tangnano20k FILE
+# Result: build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs (the kanji image: openFPGALoader -b tangnano20k --external-flash -f --verify -o 1048576 fpga/data/kanji.bin, after the bitstream with -f)      program it with:  openFPGALoader -c ft2232 FILE (docs/FPGA20K.md 4.1)
+# DBG=1: a debug build (build/fpga/tn20k_dbg...): the UART line prints "PC=XXXX F=XXXX" 4 times a second (the CPU's PC, flags) instead of the console (ysd_dbgtx.v).
 # HDMI=0: without the screen (the SoC's RAM port straight on the SDRAM; build/fpga/tn20k_nh/impl/pnr/ysd9000_tn20k_nh.fs).
-# SDRAM_PSDA (0000 default, 0100, 1000, 1100): the phase of the SDRAM clock pin against the controller clock (22.5 degrees per step of the PLL's PSDA).
+# SDRAM_PSDA (1010 default = 225 degrees: the middle of the range 112.5 - 337.5 degrees that is error free on the board (docs/FPGA20K.md 4.2); 16 values, 22.5 degrees per step): the phase of the SDRAM clock pin against the controller clock (22.5 degrees per step of the PLL's PSDA).
 set -e
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 IDE=${1:-${GOWIN_IDE:-/usr/local/IDE}}
 SUF=; HD=1
+DB=0
 if [ "${HDMI:-1}" = 0 ]; then SUF=_nh; HD=0; fi
+if [ "${DBG:-0}" = 1 ]; then SUF=${SUF}_dbg; DB=1; fi
 B=$ROOT/build/fpga/tn20k$SUF
 mkdir -p "$B"
-printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-0000}\n" > "$B/tn20k_cfg.vh"
+printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n" > "$B/tn20k_cfg.vh"
 [ $HD = 1 ] && printf "\`define TN20K_HDMI\n" >> "$B/tn20k_cfg.vh"
+[ $DB = 1 ] && printf "\`define TN20K_DBG\n" >> "$B/tn20k_cfg.vh"
 python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/fpga33/kernel_fpga.hex" "$B/bootrom.mem" --fold
 if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.cst" "$HERE/constraints/tn20k_hdmi.cst" > "$B/pins.cst"; else cp "$HERE/constraints/tn20k.cst" "$B/pins.cst"; fi
 if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.sdc" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"; else cp "$HERE/constraints/tn20k.sdc" "$B/timing.sdc"; fi
@@ -33,6 +40,7 @@ set_device -name GW2AR-18C GW2AR-LV18QN88C8/I7
 add_file -type verilog $HERE/rtl/tn20k_top.v
 add_file -type verilog $HERE/rtl/tn20k_pll.v
 add_file -type verilog $HERE/rtl/sdram_if.v
+add_file -type verilog $HERE/rtl/ysd_dbgtx.v
 add_file -type verilog $HERE/rtl/sdram_ctl.v
 add_file -type verilog $HERE/rtl/psram_if.v
 add_file -type verilog $HERE/rtl/ysd_psram_arb.v

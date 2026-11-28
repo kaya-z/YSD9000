@@ -10,7 +10,11 @@
 // for the three data channels and the clock.  The PLL settings are those of Sipeed's HDMI example for this
 // board (27 MHz * 14 / 3 = 126 MHz, VCO 504 MHz).  Synthesis only: the simulation uses hdmi_text directly.
 
-module ysd8005_phy (
+module ysd8005_phy #(
+    parameter TLVDS = 1'b0,             // 0: ELVDS_OBUF (two single-ended outputs: the Tang Nano 9K); 1: TLVDS_OBUF (the true LVDS pairs of the Tang Nano 20K, as in Sipeed's HDMI example)
+    parameter CALIB = 1'b0,             // the CALIB input of the pixel clock divider (the Tang Nano 20K: 1)
+    parameter DEVICE = "GW1N-4"         // the DEVICE parameter of the PLL (the default of the primitive; the Tang Nano 20K: "GW2AR-18C")
+) (
     input  wire       clkin,                // 27 MHz
     output wire       clk_pix,              // 25.2 MHz
     output wire       locked,
@@ -32,7 +36,7 @@ module ysd8005_phy (
         .PSDA_SEL("0000"), .DYN_DA_EN("false"), .DUTYDA_SEL("1000"),
         .CLKOUT_FT_DIR(1'b1), .CLKOUTP_FT_DIR(1'b1), .CLKOUT_DLY_STEP(0), .CLKOUTP_DLY_STEP(0),
         .CLKFB_SEL("internal"), .CLKOUT_BYPASS("false"), .CLKOUTP_BYPASS("false"), .CLKOUTD_BYPASS("false"),
-        .DYN_SDIV_SEL(2), .CLKOUTD_SRC("CLKOUT"), .CLKOUTD3_SRC("CLKOUT")
+        .DYN_SDIV_SEL(2), .CLKOUTD_SRC("CLKOUT"), .CLKOUTD3_SRC("CLKOUT"), .DEVICE(DEVICE)
     ) pll (
         .CLKOUT(clk_5x), .LOCK(locked), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
         .RESET(gnd), .RESET_P(gnd), .CLKIN(clkin), .CLKFB(gnd),
@@ -41,7 +45,7 @@ module ysd8005_phy (
     );
 
     CLKDIV #(.DIV_MODE("5"), .GSREN("false")) hdiv (
-        .CLKOUT(clk_pix), .HCLKIN(clk_5x), .RESETN(locked), .CALIB(gnd)
+        .CLKOUT(clk_pix), .HCLKIN(clk_5x), .RESETN(locked), .CALIB(CALIB)
     );
 
     wire [2:0] ser;
@@ -55,8 +59,15 @@ module ysd8005_phy (
                   .D5(tmds_r[5]), .D6(tmds_r[6]), .D7(tmds_r[7]), .D8(tmds_r[8]), .D9(tmds_r[9]),
                   .PCLK(clk_pix), .FCLK(clk_5x), .RESET(rst_pix));
 
-    ELVDS_OBUF obuf_d0 (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
-    ELVDS_OBUF obuf_d1 (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
-    ELVDS_OBUF obuf_d2 (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
-    ELVDS_OBUF obuf_ck (.I(clk_pix), .O(tmds_clk_p), .OB(tmds_clk_n));
+    generate if (TLVDS) begin : g_t
+        TLVDS_OBUF obuf_d0 (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
+        TLVDS_OBUF obuf_d1 (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
+        TLVDS_OBUF obuf_d2 (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
+        TLVDS_OBUF obuf_ck (.I(clk_pix), .O(tmds_clk_p), .OB(tmds_clk_n));
+    end else begin : g_e
+        ELVDS_OBUF obuf_d0 (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
+        ELVDS_OBUF obuf_d1 (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
+        ELVDS_OBUF obuf_d2 (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
+        ELVDS_OBUF obuf_ck (.I(clk_pix), .O(tmds_clk_p), .OB(tmds_clk_n));
+    end endgenerate
 endmodule

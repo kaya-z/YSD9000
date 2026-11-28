@@ -4,7 +4,13 @@
 # Date    : 2026-10-12
 # History :
 #   0.1.0  2026-10-12  Initial release.
-#   0.1.0  2026-11-28  fpga20-bit / fpga20-load: the Tang Nano 20K.
+#   0.1.0  2026-11-28  fpga20-bit / # the board test (LEDs, UART, SDRAM; no CPU), one bitstream per phase of the SDRAM clock pin: build/fpga/tn20k_test_PPPP/impl/pnr/ysd9000_tn20k_test_PPPP.fs
+fpga20-test:
+	sh fpga/scripts/build20k_test.sh
+# the NPU tests (p8007, p8007r) as "kernels" for the UART boot / SD card: build/hwtest/p8007.img, p8007r.img  (sh fpga/hwtest/npu.sh runs them over the UART)
+fpga20-npu-img:
+	sh fpga/hwtest/npu.sh --build-only
+fpga20-load: the Tang Nano 20K.
 #   0.1.0  2026-10-21  UART_WAIT 4 -> 5 and 33 -> 41: a turn of the wait loop takes about 62 clocks since the bus handshake is faster (it was 78).
 #   0.1.0  2026-10-22  UART_WAIT 5 -> 7 and 41 -> 59: a turn of the wait loop takes 48 clocks since the CPU states are merged (it was 62): the wait is 5.5 s.
 #   0.1.0  2026-10-22  UART_WAIT 7 -> 8 and 59 -> 50: a turn of the wait loop takes 42 clocks at 4 MHz since the CPU prefetches (it was 48); the 33.75 MHz build has no merged fetch and no prefetch (about 57).
@@ -50,8 +56,10 @@ fpga-load:
 # Tang Nano 20K (docs/FPGA20K.md): the 33.75 MHz machine with the YSD8007 NPU, the RAM in the SDRAM of the package: build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs
 fpga20-bit: $(BUILD)/fpga33/kernel_fpga.hex
 	sh fpga/scripts/build20k.sh
+# (openFPGALoader v0.10.0 has no board tangnano20k: OFL20 selects the cable; newer versions: make fpga20-load OFL20='-b tangnano20k')
+OFL20 ?= -c ft2232
 fpga20-load:
-	openFPGALoader -b tangnano20k $(BUILD)/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs
+	openFPGALoader $(OFL20) $(BUILD)/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs
 fpga-sim: $(BUILD)/fpga/bootrom_sim.mem
 	$(MAKE) -C fpga/sim all soc soc_full
-.PHONY: fpga-bit fpga-bit-ro fpga-bit-fast fpga-bit-ro-fast fpga-load fpga-sim fpga20-bit fpga20-load
+.PHONY: fpga-bit fpga-bit-ro fpga-bit-fast fpga-bit-ro-fast fpga-load fpga-sim fpga20-bit fpga20-load fpga20-test fpga20-npu-img
