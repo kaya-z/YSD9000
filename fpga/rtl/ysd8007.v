@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8007.v
-// Version : 0.1.0
+// Version : 0.3.0
 // Date    : 2026-11-28
 // History :
+//   0.3.0  2026-11-28  GEMV16 (command 6, docs/YSD8007.md 0.5): INT16 elements, 4 to a word, 48 bit accumulation; FEATURES bit1.  The commands 1-5 and their clock counts are unchanged.
 //   0.1.0  2026-11-28  Initial release (docs/YSD8007.md 0.2).
 //   0.2.0  2026-11-28  DMA (docs/YSD8007.md 0.4): the commands DMA_IN / DMA_OUT move words between the RAM (a master port: m_*) and the local memory.
 // ============================================================
@@ -43,21 +44,23 @@ module ysd8007 (
 
     // ---------------------------------------------------------------- the engine
     reg [2:0]  cmd_e;                       // 1 GEMV, 2 ARGMAX, 3 RELU, 4 DMA_IN, 5 DMA_OUT
-    wire       dma = cmd_e[2];
+    wire       dma = (cmd_e == 3'd4) || (cmd_e == 3'd5);
     reg [15:0] p_rl, p_rh, p_loc, p_len;    // DMA parameters: RAM address (low 16 bits, bits 18:16), the local address, the length in bytes
     reg [18:0] d_ra;                        // the RAM address of the word
     reg [14:0] d_loc;                       // the local address of the word
     reg [15:0] d_wl;                        // words still to move
     reg [15:0] dw;                          // the word in flight
-    reg [13:0] gw;                          // words per row = ceil(COLS / 8)
-    reg [2:0]  rem;                         // COLS mod 8 (0: the last word is full)
-    reg [29:0] prod;                        // ROWS * gw
-    reg [13:0] gcnt;                        // words still to issue in this row
+    reg [14:0] gw;                          // words per row = ceil(COLS / 8) (GEMV16: ceil(COLS / 4))
+    reg [2:0]  rem;                         // COLS mod 8 (GEMV16: mod 4) (0: the last word is full)
+    reg [30:0] prod;                        // ROWS * gw
+    reg [14:0] gcnt;                        // words still to issue in this row
     reg [2:0]  dcnt;
     reg [11:0] aw, xw;                      // word addresses of the A stream and of the x stream
     reg [15:0] rows;
     reg [14:0] yp, bp;
     reg [31:0] acc, acc2, sum;
+    reg [47:0] acc48, acc48b, sum48;        // GEMV16
+    reg [15:0] res16;
     reg [7:0]  res8;
     reg [31:0] res32;
     reg [1:0]  wcnt;
@@ -92,7 +95,7 @@ module ysd8007 (
     wire        e_relu_w = (cmd_e == 2'd3) && v2;
     wire [7:0]  e_lane = 8'd1 << yp[2:0];
     wire [7:0]  e_wbyte = (wcnt == 2'd0) ? res32[7:0] : (wcnt == 2'd1) ? res32[15:8] : (wcnt == 2'd2) ? res32[23:16] : res32[31:24];
-    wire [7:0]  e_byte = p_fl[2] ? e_wbyte : res8;
+    wire [7:0]  e_byte = p_fl[2] ? e_wbyte : (cmd_e == 3'd6) ? ((wcnt[0]) ? res16[15:8] : res16[7:0]) : res8;
     reg  [63:0] relu_d;
     reg  [7:0]  relu_we;
     assign addr_a = busy ? (dma ? d_loc[14:3] : (cmd_e == 3'd3) ? yw2 : (st == EW) ? yp[14:3] : (st == EB0) ? bp[14:3] : aw) : ea[14:3];
@@ -104,9 +107,12 @@ module ysd8007 (
     // stage 1 (q valid): the lane values of x (masked in the last word), 8 products
     reg signed [15:0] pr [0:7];
     reg signed [18:0] s8;
+    reg signed [31:0] pq [0:3];            // GEMV16: 4 products of 16 x 16 bits
+    reg signed [33:0] s16;
     reg signed [7:0]  xl, al;
     integer k;
     wire [7:0] xmask = (l1 && rem != 3'd0) ? ((8'd1 << rem) - 8'd1) : 8'hFF;
+    wire [3:0] xm16  = (l1 && rem[1:0] != 2'd0) ? ((4'd1 << rem[1:0]) - 4'd1) : 4'hF;
     // argmax stages
     reg signed [7:0] a1v [0:3];
     reg [2:0]        a1i [0:3];
@@ -126,9 +132,12 @@ module ysd8007 (
     wire signed [31:0] shv = $signed(sum) >>> p_sh;
     wire signed [31:0] rv  = (p_fl[0] && shv < 0) ? 32'sd0 : shv;
     wire [7:0] q8 = (rv > 32'sd127) ? 8'd127 : (rv < -32'sd128) ? 8'h80 : rv[7:0];
+    wire signed [47:0] shv48 = $signed(sum48) >>> p_sh;             // GEMV16: the same in 48 bits, saturated to INT16
+    wire signed [47:0] rv48  = (p_fl[0] && shv48 < 0) ? 48'sd0 : shv48;
+    wire [15:0] q16 = (rv48 > 48'sd32767) ? 16'h7FFF : (rv48 < -48'sd32768) ? 16'h8000 : rv48[15:0];
 
     // ---------------------------------------------------------------- the checks (CHK2)
-    wire [31:0] y_end   = {16'd0, p_y} + (p_fl[2] ? {14'd0, p_m, 2'b00} : {16'd0, p_m});
+    wire [31:0] y_end   = {16'd0, p_y} + (p_fl[2] ? {14'd0, p_m, 2'b00} : (cmd_e == 3'd6) ? {15'd0, p_m, 1'b0} : {16'd0, p_m});
     wire [31:0] b_end   = {16'd0, p_b} + {14'd0, p_m, 2'b00};
     wire        bad_x   = (p_x[2:0] != 3'd0) || ({2'b00, p_x[15:3]} + {1'b0, gw} > 16'd4096);
     wire        bad_gemv = (p_m == 16'd0) || (p_n == 16'd0) || (p_a[2:0] != 3'd0) || bad_x || ({16'd0, p_a[15:3]} + prod > 32'd4096) || (y_end > 32'd32768)
@@ -138,7 +147,7 @@ module ysd8007 (
     wire [31:0] ld_end  = {17'd0, p_loc[14:0]} + {16'd0, p_len};
     wire [31:0] ra_end  = {13'd0, p_rh[2:0], p_rl} + {16'd0, p_len};
     wire        bad_dma = (p_len == 16'd0) || p_len[0] || p_rl[0] || p_loc[0] || p_loc[15] || (p_rh[15:3] != 13'd0) || (ld_end > 32'd32768) || (ra_end > 32'd524288);
-    wire        bad     = (cmd_e == 2'd1) ? bad_gemv : (cmd_e == 2'd2) ? bad_arg : bad_rel;
+    wire        bad     = (cmd_e == 2'd1 || cmd_e == 3'd6) ? bad_gemv : (cmd_e == 2'd2) ? bad_arg : bad_rel;
 
     task finish;                                                  // the command is over: DONE
         begin st <= IDLE; done_r <= 1'b1; end
@@ -157,7 +166,7 @@ module ysd8007 (
             if (wr && a == 6'h00) begin
                 cmd_r <= wdata;
                 if (busy) begin err_r <= 1'b1; done_r <= 1'b1; end
-                else begin cmd_e <= (wdata >= 8'd1 && wdata <= 8'd5) ? wdata[2:0] : 3'd0; st <= CHK0; cyc <= 16'd0; end
+                else begin cmd_e <= (wdata >= 8'd1 && wdata <= 8'd6) ? wdata[2:0] : 3'd0; st <= CHK0; cyc <= 16'd0; end
             end
             if (wr && a == 6'h02) begin
                 if (wdata[1]) done_r <= 1'b0;
@@ -188,37 +197,45 @@ module ysd8007 (
             if (busy && !(wr && a == 6'h04 && wdata[0])) cyc <= (cyc == 16'hFFFF) ? cyc : cyc + 16'd1;
             v1 <= 1'b0; l1 <= 1'b0;
             case (st)
-                CHK0: begin gw <= (p_n + 16'd7) >> 3; rem <= p_n[2:0]; st <= dma ? DCHK : CHK1; end
+                CHK0: begin
+                    if (cmd_e == 3'd6) begin gw <= (p_n + 16'd3) >> 2; rem <= {1'b0, p_n[1:0]}; end
+                    else begin gw <= (p_n + 16'd7) >> 3; rem <= p_n[2:0]; end
+                    st <= dma ? DCHK : CHK1;
+                end
                 CHK1: begin prod <= p_m * gw; st <= CHK2; end
                 CHK2: begin
                     if (cmd_e == 2'd0 || bad) begin err_r <= 1'b1; done_r <= 1'b1; cyc <= 16'd0; st <= IDLE; end
                     else begin
                         aw <= p_a[14:3]; xw <= p_x[14:3]; rows <= p_m; yp <= p_y[14:0]; bp <= p_b[14:0]; yw1 <= p_y[14:3];
                         gcnt <= gw; first <= 1'b1; widx <= 13'd0;
-                        st <= (cmd_e == 2'd1) ? ROWI : ISSUE;
+                        st <= (cmd_e == 2'd1 || cmd_e == 3'd6) ? ROWI : ISSUE;
                     end
                 end
-                ROWI: begin acc <= 32'd0; gcnt <= gw; xw <= p_x[14:3]; st <= ISSUE; end
+                ROWI: begin acc <= 32'd0; acc48 <= 48'd0; gcnt <= gw; xw <= p_x[14:3]; st <= ISSUE; end
                 ISSUE: begin
-                    aw <= aw + 12'd1; xw <= xw + 12'd1; gcnt <= gcnt - 14'd1; yw1 <= yw1 + 12'd1;
-                    v1 <= 1'b1; l1 <= (gcnt == 14'd1);
-                    if (gcnt == 14'd1) begin st <= DRAIN; dcnt <= (cmd_e == 2'd3) ? 3'd2 : 3'd3; end
+                    aw <= aw + 12'd1; xw <= xw + 12'd1; gcnt <= gcnt - 15'd1; yw1 <= yw1 + 12'd1;
+                    v1 <= 1'b1; l1 <= (gcnt == 15'd1);
+                    if (gcnt == 15'd1) begin st <= DRAIN; dcnt <= (cmd_e == 2'd3) ? 3'd2 : 3'd3; end
                 end
                 DRAIN: begin
                     dcnt <= dcnt - 3'd1;
                     if (dcnt == 3'd1) begin
-                        if (cmd_e == 2'd1) st <= EB0;
+                        if (cmd_e == 2'd1 || cmd_e == 3'd6) st <= EB0;
                         else if (cmd_e == 2'd2) st <= FIN;
                         else finish;
                     end
                 end
                 EB0: st <= EB1;
-                EB1: begin acc2 <= acc + (p_fl[1] ? (bp[2] ? q_a[63:32] : q_a[31:0]) : 32'd0); bp <= bp + 15'd4; st <= EQ0; end
-                EQ0: begin sum <= acc2 + ((p_sh == 5'd0) ? 32'd0 : (32'd1 << (p_sh - 5'd1))); st <= EQ1; end
-                EQ1: begin res8 <= q8; res32 <= acc2; wcnt <= 2'd0; st <= EW; end
+                EB1: begin
+                    acc2 <= acc + (p_fl[1] ? (bp[2] ? q_a[63:32] : q_a[31:0]) : 32'd0);
+                    acc48b <= acc48 + (p_fl[1] ? {{16{(bp[2] ? q_a[63] : q_a[31])}}, (bp[2] ? q_a[63:32] : q_a[31:0])} : 48'd0);
+                    bp <= bp + 15'd4; st <= EQ0;
+                end
+                EQ0: begin sum <= acc2 + ((p_sh == 5'd0) ? 32'd0 : (32'd1 << (p_sh - 5'd1))); sum48 <= acc48b + ((p_sh == 5'd0) ? 48'd0 : (48'd1 << (p_sh - 5'd1))); st <= EQ1; end
+                EQ1: begin res8 <= q8; res16 <= q16; res32 <= (cmd_e == 3'd6) ? acc48b[31:0] : acc2; wcnt <= 2'd0; st <= EW; end
                 EW: begin
                     yp <= yp + 15'd1; wcnt <= wcnt + 2'd1;
-                    if (!p_fl[2] || wcnt == 2'd3) begin
+                    if (p_fl[2] ? (wcnt == 2'd3) : (cmd_e == 3'd6) ? (wcnt == 2'd1) : 1'b1) begin
                         rows <= rows - 16'd1;
                         if (rows == 16'd1) finish; else st <= ROWI;
                     end
@@ -246,6 +263,11 @@ module ysd8007 (
                 for (k = 0; k < 8; k = k + 1) pr[k] <= $signed(q_a[8*k +: 8]) * $signed(xmask[k] ? q_b[8*k +: 8] : 8'd0);
                 s8 <= pr[0] + pr[1] + pr[2] + pr[3] + pr[4] + pr[5] + pr[6] + pr[7];
                 if (v3) acc <= acc + {{13{s8[18]}}, s8};
+            end
+            if (cmd_e == 3'd6) begin                              // GEMV16: 4 products of 16 x 16 bits, their sum, the 48 bit accumulator
+                for (k = 0; k < 4; k = k + 1) pq[k] <= $signed(q_a[16*k +: 16]) * $signed(xm16[k] ? q_b[16*k +: 16] : 16'd0);
+                s16 <= pq[0] + pq[1] + pq[2] + pq[3];
+                if (v3) acc48 <= acc48 + {{14{s16[33]}}, s16};
             end
             if (cmd_e == 2'd2) begin
                 for (k = 0; k < 4; k = k + 1) begin
@@ -300,7 +322,7 @@ module ysd8007 (
             6'h2E: rdata = p_rh[7:0];  6'h2F: rdata = p_rh[15:8];
             6'h30: rdata = p_loc[7:0]; 6'h31: rdata = p_loc[15:8];
             6'h32: rdata = p_len[7:0]; 6'h33: rdata = p_len[15:8];
-            6'h34: rdata = 8'h01;                                   // FEATURES: bit0 DMA
+            6'h34: rdata = 8'h03;                                   // FEATURES: bit0 DMA, bit1 INT16 (GEMV16)
             default: rdata = 8'd0;
         endcase
     end

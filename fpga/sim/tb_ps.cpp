@@ -129,12 +129,13 @@ int main(int argc, char **argv)
     bool stats = false;
     int ratio = 18;                                    // clk_ps periods per CPU clock (-R n: 2 for the SDRAM path of the Tang Nano 20K)
     uint64_t logfrom = ~0ull, nacc = 0;
-    const char *sdf = NULL, *screen_file = NULL;
+    const char *sdf = NULL, *screen_file = NULL, *tmds_file = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) ratio = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames (tests/periph/hdmi_check.py, gfx_check.py)
         else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];       // at the end: write the YSD8005 screen (the format of ysd-sim -screen; the model must have the screen: soc_sdh)
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-L") && i + 1 < argc) logfrom = strtoull(argv[++i], NULL, 0);     // print the bus accesses from the n-th one (30 of them)
@@ -145,10 +146,17 @@ int main(int argc, char **argv)
     auto *r = t->rootp;
     t->rst_n = 0; t->uart_rxd = 1; t->sd_miso = 1; t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1; t->clk = 0; t->clk_ps = 0;
     double pphase = 0;
+    FILE *tg = NULL; long tn = 0; bool tpp = false;      // the TMDS recorder
+    auto rec = [&]() {
+#ifdef HAS_SCREEN
+        if (tg && t->clk_pix && !tpp) { uint16_t v[3] = { (uint16_t)t->tmds_b, (uint16_t)t->tmds_g, (uint16_t)t->tmds_r }; fwrite(v, 2, 3, tg); tn++; }
+        tpp = t->clk_pix;
+#endif
+    };
     auto step = [&](int i) {                           // one clk_ps period (clk_ps rises, clk rises with the first one and falls in the middle)
         t->clk = (i < ratio / 2);
-        t->clk_ps = 1; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval();
-        t->clk_ps = 0; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval();
+        t->clk_ps = 1; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval(); rec();
+        t->clk_ps = 0; pphase += 25.2 / 72.0 * 2; if (pphase >= 1.0) { pphase -= 1.0; t->clk_pix = !t->clk_pix; } t->eval(); rec();
     };
     auto cycle = [&]() { for (int i = 0; i < ratio; i++) step(i); };
     for (int i = 0; i < 4; i++) cycle();
@@ -191,6 +199,11 @@ int main(int argc, char **argv)
 #ifdef HAS_SCREEN                                       // (only the model with the screen, soc_sdh: the others have no such signals)
     if (screen_file) {                                   // let the terminal finish what it has queued, then write the screen
         for (int i = 0; i < 600000; i++) cycle();
+        if (tmds_file) {                                 // two frames of the TMDS symbols (blue, green, red: 3 x 16 bit per pixel clock)
+            tg = fopen(tmds_file, "wb"); tn = 0;
+            while (tg && tn < 2 * 800 * 525 + 100) cycle();
+            if (tg) { fclose(tg); tg = NULL; }
+        }
         auto *r = t->rootp;
         FILE *f = fopen(screen_file, "w");
         if (f) {

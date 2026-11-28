@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.3.3
+// Version : 0.4.0
 // Date    : 2026-10-25
 // History :
+//   0.4.0  2026-11-28  Parameter GPU: the YSD8008 GPU (ysd8008.v) at FFD40-FFD7F, with its two SDRAM masters (g_*: the engine, s_*: the picture read, in the clk_ps domain) and the picture on the HDMI screen (ysd8005 t_* / m_*).
 //   0.3.4  2026-11-28  Parameter NPU: the YSD8007 NPU (ysd8007.v) at FFD00-FFD2B.
 //   0.3.3  2026-10-25  The boot RAM is a single-port RAM (one address for the read and the write: a_m): the two address buses of 0.3.2 made the tool build a dual-port RAM, and single bits were stored wrongly on the board.
 //   0.3.2  2026-10-25  The boot RAM is not read at the address it is being written to (the cycle B_BRAMW): a read and a write of the same word in the same clock of the block RAM flipped single bits on the board (found with the BRAM test of the SORA; the simulator does not show it).
@@ -32,6 +33,7 @@ module ysd_soc #(
     parameter        CPU_MERGE   = 1'b1,           // 1: the CPU starts the instruction fetch in its boundary state (the 4 MHz build); 0: the 33.75 MHz build
     parameter        CPU_PREFETCH = 1'b1,          // 1: the CPU prefetches one word (needs CPU_MERGE)
     parameter        HDMI        = 1'b1,           // 0: no HDMI screen (it is not instantiated; its outputs are 0): a faster Verilator model for the tests that do not look at the screen (fpga/sim, soc_nh)
+    parameter        GPU         = 1'b0,           // 1: the YSD8008 GPU at FFD40-FFD7F (with the HDMI screen: HDMI = 1; Tang Nano 20K); 0: absent (bus error)
     parameter        NPU         = 1'b0,           // 1: the YSD8007 NPU at FFD00-FFD2B (16 block RAMs: not for the Tang Nano 9K, which has none to spare); 0: absent (bus error)
     parameter        RAM_POST    = 1'b1            // 1: a write to the RAM is acknowledged when the bus FSM has taken it over (it goes on to the PSRAM behind the CPU)
 ) (
@@ -70,6 +72,18 @@ module ysd_soc #(
     output wire [21:0] x2_addr,
     input  wire        x2_ack,
     input  wire [15:0] x2_rdata,
+    // YSD8008 GPU: two wide SDRAM masters (clk_ps domain; ysd_sdram_arb.v)
+    output wire        g_req,
+    output wire        g_we,
+    output wire [21:0] g_addr,
+    output wire [31:0] g_din,
+    output wire [3:0]  g_be,
+    input  wire        g_ack,
+    input  wire [31:0] g_rdata,
+    output wire        s_req,
+    output wire [21:0] s_addr,
+    input  wire        s_ack,
+    input  wire [31:0] s_rdata,
     // status
     output wire        halted,
     output wire        done,           // the exit port was written
@@ -137,6 +151,7 @@ module ysd_soc #(
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
     wire is_sim = (b_addr[19:4] == 16'hFFF0);               // FFF00-FFF0F
     wire is_npu = NPU && (b_addr[19:6] == 14'h3FF4) && (b_addr[5:0] < 6'h38);   // FFD00-FFD37 (YSD8007)
+    wire is_gpu = GPU && HDMI && (b_addr[19:6] == 14'h3FF5);                    // FFD40-FFD7F (YSD8008)
 
     // the states of the bus FSM (below)
     localparam B_IDLE = 4'd0, B_ROM2 = 4'd2, B_RAM = 4'd3, B_IO_S = 4'd4, B_IO_T = 4'd5, B_ACK = 4'd6, B_BRAMW = 4'd7, B_RAMW = 4'd8;
@@ -180,6 +195,8 @@ module ysd_soc #(
     wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
     wire        sel_sim  = (d_a[11:4] == 8'hF0);
     wire        sel_npu  = NPU && (d_a[11:6] == 6'b110100) && (d_a[5:0] < 6'h38);
+    wire        sel_gpu  = GPU && HDMI && (d_a[11:6] == 6'b110101);
+    wire [7:0]  p_rd;
     wire [7:0]  n_rd;
     wire        sd_ready;
     reg         x_exit;
@@ -203,12 +220,26 @@ module ysd_soc #(
     ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
+    wire [23:0] hd_t_rgb, hd_m_rgb;
+    wire        hd_t_de, hd_t_hs, hd_t_vs, hd_m_de, hd_m_hs, hd_m_vs;
     generate if (HDMI) begin : gh
         ysd8005 #(.FONT_FILE(FONT_FILE), .CHARSET(CHARSET)) hdmi (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_hdmi), .wr(d_wr && sel_hdmi), .a(d_a[2:0]),
             .wdata(d_wd), .rdata(h_rd), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(hdmi_hold),
             .clk_pix(clk_pix), .rst_pix(rst_pix), .locked(pix_locked), .clk_ps(clk_ps), .rst_ps(rst_ps), .kanji_ok(kanji_ok),
             .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+            .t_rgb(hd_t_rgb), .t_de(hd_t_de), .t_hs(hd_t_hs), .t_vs(hd_t_vs), .m_rgb(hd_m_rgb), .m_de(hd_m_de), .m_hs(hd_m_hs), .m_vs(hd_m_vs),
             .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r));
+        if (GPU) begin : ggpu
+            ysd8008 gpu (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_gpu), .wr(d_wr && sel_gpu), .a(d_a[5:0]), .wdata(d_wd), .rdata(p_rd),
+                .clk_ps(clk_ps), .rst_ps(rst_ps), .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata),
+                .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
+                .clk_pix(clk_pix), .rst_pix(rst_pix), .t_de(hd_t_de), .t_hs(hd_t_hs), .t_vs(hd_t_vs), .t_rgb(hd_t_rgb),
+                .o_de(hd_m_de), .o_hs(hd_m_hs), .o_vs(hd_m_vs), .o_rgb(hd_m_rgb));
+        end else begin : gnogpu
+            assign p_rd = 8'h00;
+            assign g_req = 1'b0; assign g_we = 1'b0; assign g_addr = 22'd0; assign g_din = 32'd0; assign g_be = 4'd0; assign s_req = 1'b0; assign s_addr = 22'd0;
+            assign hd_m_rgb = hd_t_rgb; assign hd_m_de = hd_t_de; assign hd_m_hs = hd_t_hs; assign hd_m_vs = hd_t_vs;
+        end
     end else begin : gn                                 // no screen: it is seen as absent (no hold, no PSRAM reads, registers read 0)
         assign h_rd = 8'h00;
         assign hdmi_hold = 1'b0;
@@ -216,6 +247,9 @@ module ysd_soc #(
         assign x1_addr = 22'd0;
         assign x2_req = 1'b0;
         assign x2_addr = 22'd0;
+        assign p_rd = 8'h00;
+        assign g_req = 1'b0; assign g_we = 1'b0; assign g_addr = 22'd0; assign g_din = 32'd0; assign g_be = 4'd0; assign s_req = 1'b0; assign s_addr = 22'd0;
+        assign hd_t_rgb = 24'd0; assign hd_t_de = 1'b0; assign hd_t_hs = 1'b0; assign hd_t_vs = 1'b0; assign hd_m_rgb = 24'd0; assign hd_m_de = 1'b0; assign hd_m_hs = 1'b0; assign hd_m_vs = 1'b0;
         assign tmds_b = 10'd0;
         assign tmds_g = 10'd0;
         assign tmds_r = 10'd0;
@@ -237,6 +271,7 @@ module ysd_soc #(
         else if (sel_intc) d_rdata = c_rd;
         else if (sel_hdmi) d_rdata = h_rd;
         else if (sel_npu) d_rdata = n_rd;
+        else if (sel_gpu) d_rdata = p_rd;
         else if (sel_sim) d_rdata = 8'd0;
         else begin d_rdata = 8'd0; d_err = 1'b1; end
     end
@@ -278,7 +313,7 @@ module ysd_soc #(
                         end
                         bst <= B_BRAMW;
                     end else bst <= B_ROM2;
-                end else if (is_io || is_sim || is_npu) begin
+                end else if (is_io || is_sim || is_npu || is_gpu) begin
                     d_a <= b_addr[11:0]; d_wd <= b_wdata[7:0]; bst <= B_IO_S;
                 end else begin err_r <= 1'b1; bst <= B_ACK; end
             end

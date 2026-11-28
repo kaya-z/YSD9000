@@ -90,6 +90,10 @@ module tn20k_top (
     wire [10:0] sd_a;
     wire [1:0]  sd_ba;
     wire        x1_req, x1_ack, x2_req, x2_ack, kanji_ok;
+    wire        g_req, g_we, g_ack, s_req, s_ack;                 // the GPU YSD8008: its two wide masters of the SDRAM (ysd_sdram_arb.v)
+    wire [21:0] g_addr, s_addr;
+    wire [31:0] g_din, g_rdata, s_rdata;
+    wire [3:0]  g_be;
     wire [21:0] x1_addr, x2_addr;
     wire [15:0] x1_rdata, x2_rdata;
     wire clk_pix, hlocked, rst_pix;
@@ -118,8 +122,13 @@ module tn20k_top (
         psram_if #(.SEQ(1'b0)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                       .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                       .m0_ack(m0_ack), .m0_rdata(m0_rdata));
-        ysd_psram_arb arb (
-            .clk(clk67), .rst(!rst_n67), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_dout(ps_dout), .c_busy(ps_busy),
+        wire        ps_wide;
+        wire [31:0] ps_din32, ps_dout32;
+        wire [3:0]  ps_be;
+        ysd_sdram_arb arb (
+            .clk(clk67), .rst(!rst_n67), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_wide(ps_wide), .c_din32(ps_din32), .c_be(ps_be),
+            .c_dout(ps_dout), .c_dout32(ps_dout32), .c_busy(ps_busy),
+            .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
             .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata), .m0_ack(m0_ack), .m0_rdata(m0_rdata),
             .m1_req(x1_req), .m1_addr(x1_addr), .m1_ack(x1_ack), .m1_rdata(x1_rdata),
             .m2_req(x2_req), .m2_addr(x2_addr), .m2_ack(x2_ack), .m2_rdata(x2_rdata),
@@ -127,7 +136,7 @@ module tn20k_top (
 `ifndef SDRAM_OPEN
  `define SDRAM_OPEN 1'b1
 `endif
-        sdram_ctl #(.OPEN(`SDRAM_OPEN)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
+        sdram_ctl #(.OPEN(`SDRAM_OPEN)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .wide(ps_wide), .din32(ps_din32), .be(ps_be), .dout(ps_dout), .dout32(ps_dout32), .busy(ps_busy),
                        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                        .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
         // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
@@ -164,6 +173,7 @@ module tn20k_top (
                       .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba), .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
         assign sdr_ready67 = rdy;
         assign x1_req = 1'b0; assign x1_addr = 22'd0; assign x2_req = 1'b0; assign x2_addr = 22'd0; assign kanji_ok = 1'b0;
+        assign g_ack = 1'b0; assign g_rdata = 32'd0; assign s_ack = 1'b0; assign s_rdata = 32'd0;
         assign clk_pix = 1'b0; assign hlocked = 1'b0; assign rst_pix = 1'b1;
 `endif
     assign IO_sdram_dq   = dq_oe ? dq_o : 32'bz;
@@ -185,12 +195,13 @@ module tn20k_top (
     wire [15:0] dbg_pc;
     wire        dbg_bd;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(16'd3515), .PERIOD_RST(32'd337500), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1), .CLK_HZ(CPU_HZ), .CPU_MERGE(1'b0), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .NPU(1'b1)) soc (
+                .SD_SLOW_DIV(8'd41), .SD_FAST_DIV(8'd1), .CLK_HZ(CPU_HZ), .CPU_MERGE(1'b0), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .GPU(1'b1), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(soc_txd), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
         .clk_ps(clk67), .rst_ps(!rst_n67), .kanji_ok(kanji_ok),
         .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+        .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
         .dbg_pc(dbg_pc), .dbg_boundary(dbg_bd));
 `ifdef TN20K_DBG                                       // a debug build: the UART line shows the PC and the state of the CPU (ysd_dbgtx.v) instead of the console

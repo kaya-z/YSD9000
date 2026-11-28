@@ -62,9 +62,10 @@
 #define NPU_DMA_RAM_H (*(volatile unsigned int *)0xFD2E)  /* DMA: RAM byte address bits 18:16 */
 #define NPU_DMA_LOC   (*(volatile unsigned int *)0xFD30)  /* DMA: local memory byte address */
 #define NPU_DMA_LEN   (*(volatile unsigned int *)0xFD32)  /* DMA: length in bytes (even, 2..32768) */
-#define NPU_FEATURES  (*(volatile unsigned int *)0xFD34)  /* bit0 DMA */
+#define NPU_FEATURES  (*(volatile unsigned int *)0xFD34)  /* bit0 DMA, bit1 INT16 */
 #define NPU_DMA_IN  4                                     /* RAM -> local memory */
 #define NPU_DMA_OUT 5                                     /* local memory -> RAM */
+#define NPU_GEMV16 6                                      /* INT16 GEMV (FEATURES bit1): 4 elements per local word */
 #define NPU_GEMV 1
 #define NPU_ARGMAX 2
 #define NPU_RELU_CMD 3
@@ -74,6 +75,37 @@
 #define NPU_F_RELU 1
 #define NPU_F_BIAS 2
 #define NPU_F_OUT32 4
+/* YSD8008 GPU (docs/YSD8008.md): FD40-FD7F */
+#define GPU_CMD     (*(volatile unsigned char *)0xFD40)
+#define GPU_STATUS  (*(volatile unsigned char *)0xFD42)   /* bit0 BUSY, bit1 DONE, bit2 ERR (write 1 to clear DONE / ERR), bit3 VBLANK, bit4 FLIP */
+#define GPU_CTRL    (*(volatile unsigned char *)0xFD44)   /* bit0 ABORT */
+#define GPU_MODE    (*(volatile unsigned char *)0xFD46)   /* bit0 ON (picture), bit1 OVER (text over the picture) */
+#define GPU_DRAW    (*(volatile unsigned char *)0xFD48)   /* surface drawn to */
+#define GPU_SHOW    (*(volatile unsigned char *)0xFD4A)   /* surface shown (takes effect at the next frame) */
+#define GPU_X0      (*(volatile int *)0xFD4C)
+#define GPU_Y0      (*(volatile int *)0xFD4E)
+#define GPU_X1      (*(volatile int *)0xFD50)
+#define GPU_Y1      (*(volatile int *)0xFD52)
+#define GPU_COLOR   (*(volatile unsigned int *)0xFD54)
+#define GPU_PIDX    (*(volatile unsigned char *)0xFD56)
+#define GPU_PDAT    (*(volatile unsigned char *)0xFD58)   /* write R, G, B: the third write sets the entry PIDX and advances it */
+#define GPU_WADDR_L (*(volatile unsigned int *)0xFD5A)
+#define GPU_WADDR_H (*(volatile unsigned char *)0xFD5C)
+#define GPU_PDATA   (*(volatile unsigned char *)0xFD5E)   /* the pixel of PEEK / POKE */
+#define GPU_FRAME   (*(volatile unsigned int *)0xFD62)
+#define GPU_FEATURES (*(volatile unsigned int *)0xFD7C)
+#define GPU_ID      (*(volatile unsigned int *)0xFD7E)    /* 0x8008 */
+#define GPU_PIXEL 1
+#define GPU_LINE  2
+#define GPU_FILL  3
+#define GPU_CLS   4
+#define GPU_PEEK  5                                       /* PDATA = the pixel at WADDR, WADDR++ */
+#define GPU_POKE  6                                       /* the pixel at WADDR = PDATA, WADDR++ */
+#define GPU_BUSY  1
+#define GPU_DONE  2
+#define GPU_ERR   4
+#define GPU_VBLANK 8
+#define GPU_FLIP  16
 #define SIM_EXIT   (*(volatile unsigned char *)0xFF00)
 #define SIM_PUTC   (*(volatile unsigned char *)0xFF02)
 #define SIM_OSRUN  (*(volatile unsigned char *)0xFF04)     /* A4: the boot loader has started the OS (LED4 of the FPGA board) */

@@ -43,7 +43,7 @@ module tn20k_memtest #(
     reg  [15:0] d_r = 16'd0;
     wire [15:0] dout;
     wire        busy;
-    sdram_ctl #(.INIT_CLKS(INIT_CLKS)) ctl (.clk(clk), .rst_n(rst_n), .rd(rd), .wr(wr), .addr(a_r), .din(d_r), .bw(bw), .dout(dout), .busy(busy),
+    sdram_ctl #(.INIT_CLKS(INIT_CLKS)) ctl (.clk(clk), .rst_n(rst_n), .rd(rd), .wr(wr), .addr(a_r), .din(d_r), .bw(bw), .wide(1'b0), .din32(32'd0), .be(4'd0), .dout(dout), .dout32(), .busy(busy),
         .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
         .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(dq_i));
     localparam [1:0] E_IDLE = 2'd0, E_P1 = 2'd1, E_W = 2'd2;

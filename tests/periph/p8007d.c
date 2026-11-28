@@ -38,7 +38,7 @@ int main(void)
 {
     unsigned i;
     map_ram();
-    CHECK(NPU_FEATURES == 1);
+    CHECK((NPU_FEATURES & 1) == 1);                     /* (bit1: INT16, YSD8007 0.5) */
     NPU_DMA_RAM_L = 0x1234; NPU_DMA_RAM_H = 7; NPU_DMA_LOC = 0x4568; NPU_DMA_LEN = 0x0100;
     CHECK(NPU_DMA_RAM_L == 0x1234 && NPU_DMA_RAM_H == 7 && NPU_DMA_LOC == 0x4568 && NPU_DMA_LEN == 0x0100);
     NPU_DMA_RAM_L = 0; NPU_DMA_RAM_H = 0; NPU_DMA_LOC = 0; NPU_DMA_LEN = 0;

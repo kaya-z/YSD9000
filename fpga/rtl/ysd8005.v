@@ -45,6 +45,10 @@ module ysd8005 #(
     output wire [21:0] x2_addr,
     input  wire        x2_ack,
     input  wire [15:0] x2_rdata,
+    output wire [23:0] t_rgb,               // the text pixel (pixel clock domain) and its syncs: to the picture of the GPU (YSD8008), which gives back m_*
+    output wire        t_de, t_hs, t_vs,
+    input  wire [23:0] m_rgb,
+    input  wire        m_de, m_hs, m_vs,
     output wire [9:0]  tmds_b,
     output wire [9:0]  tmds_g,
     output wire [9:0]  tmds_r
@@ -160,8 +164,9 @@ module ysd8005 #(
     );
     reg [1:0] en_s;                         // ENABLE into the pixel clock domain
     always @(posedge clk_pix) en_s <= {en_s[0], ctrl[1]};
-    wire [23:0] rgb_o = en_s[1] ? rgb : 24'd0;
-    ysd8005_tmds enc_b (.clk(clk_pix), .rst(rst_pix), .de(de), .c({vs, hs}), .d(rgb_o[7:0]),   .q(tmds_b));
-    ysd8005_tmds enc_g (.clk(clk_pix), .rst(rst_pix), .de(de), .c(2'b00),    .d(rgb_o[15:8]),  .q(tmds_g));
-    ysd8005_tmds enc_r (.clk(clk_pix), .rst(rst_pix), .de(de), .c(2'b00),    .d(rgb_o[23:16]), .q(tmds_r));
+    assign t_rgb = rgb; assign t_de = de; assign t_hs = hs; assign t_vs = vs;
+    wire [23:0] rgb_o = en_s[1] ? m_rgb : 24'd0;
+    ysd8005_tmds enc_b (.clk(clk_pix), .rst(rst_pix), .de(m_de), .c({m_vs, m_hs}), .d(rgb_o[7:0]),   .q(tmds_b));
+    ysd8005_tmds enc_g (.clk(clk_pix), .rst(rst_pix), .de(m_de), .c(2'b00),        .d(rgb_o[15:8]),  .q(tmds_g));
+    ysd8005_tmds enc_r (.clk(clk_pix), .rst(rst_pix), .de(m_de), .c(2'b00),        .d(rgb_o[23:16]), .q(tmds_r));
 endmodule

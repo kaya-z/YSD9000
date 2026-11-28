@@ -648,8 +648,12 @@ static void npu_start(uint8_t cmd)
     uint64_t clk = 0;
     int bad = 0;
     uint32_t G = (N + 7) / 8, CP = 8 * G;                                      /* words per row; the row stride in bytes (rows are padded to 8 bytes) */
+    uint32_t G16 = (N + 3) / 4;                                                /* GEMV16: words (4 INT16 each) per row; the row stride is 8 * G16 bytes too */
     if (cmd == 1) {
         bad = M == 0 || N == 0 || (A & 7) || (X & 7) || A + M * CP > NPU_MEMSZ || X + CP > NPU_MEMSZ || Y + ((fl & 4) ? 4 : 1) * M > NPU_MEMSZ
+              || ((fl & 2) && ((B & 3) || B + 4 * M > NPU_MEMSZ));
+    } else if (cmd == 6) {                                                      /* GEMV16 (docs/YSD8007.md 0.5) */
+        bad = M == 0 || N == 0 || (A & 7) || (X & 7) || A + M * 8 * G16 > NPU_MEMSZ || X + 8 * G16 > NPU_MEMSZ || Y + ((fl & 4) ? 4 : 2) * M > NPU_MEMSZ
               || ((fl & 2) && ((B & 3) || B + 4 * M > NPU_MEMSZ));
     } else if (cmd == 2 || cmd == 3) {
         bad = N == 0 || (X & 7) || X + CP > NPU_MEMSZ || (cmd == 3 && ((Y & 7) || Y + CP > NPU_MEMSZ));
@@ -677,6 +681,27 @@ static void npu_start(uint8_t cmd)
             }
         }
         clk = 3 + (uint64_t)M * (G + 8 + ((fl & 4) ? 4 : 1));
+    } else if (cmd == 6) {
+        for (uint32_t i = 0; i < M; i++) {
+            int64_t acc = 0;                                                   /* 48 bits: wraps */
+            for (uint32_t j = 0; j < N; j++) {
+                int16_t a16 = (int16_t)(npu_mem[A + i * 8 * G16 + 2 * j] | (npu_mem[A + i * 8 * G16 + 2 * j + 1] << 8));
+                int16_t x16 = (int16_t)(npu_mem[X + 2 * j] | (npu_mem[X + 2 * j + 1] << 8));
+                acc += (int64_t)a16 * x16;
+            }
+            if (fl & 2) acc += (int32_t)(npu_mem[B + 4 * i] | (npu_mem[B + 4 * i + 1] << 8) | (npu_mem[B + 4 * i + 2] << 16) | ((uint32_t)npu_mem[B + 4 * i + 3] << 24));
+            acc = (int64_t)((uint64_t)acc << 16) >> 16;                       /* 48 bit two's complement */
+            if (fl & 4) {
+                for (int k = 0; k < 4; k++) npu_mem[Y + 4 * i + k] = ((uint64_t)acc >> (8 * k)) & 0xFF;
+            } else {
+                int64_t v = acc;
+                if (sh) { v += (int64_t)1 << (sh - 1); v = (int64_t)((uint64_t)v << 16) >> 16; v >>= sh; }
+                if (fl & 1) v = v < 0 ? 0 : v;
+                v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+                npu_mem[Y + 2 * i] = (uint8_t)(v & 0xFF); npu_mem[Y + 2 * i + 1] = (uint8_t)((v >> 8) & 0xFF);
+            }
+        }
+        clk = 3 + (uint64_t)M * (G16 + 8 + ((fl & 4) ? 4 : 2));
     } else if (cmd == 2) {
         int best = (int8_t)npu_mem[X]; uint32_t at = 0;
         for (uint32_t j = 1; j < N; j++) if ((int8_t)npu_mem[X + j] > best) { best = (int8_t)npu_mem[X + j]; at = j; }
@@ -712,7 +737,7 @@ static uint8_t npu_read8(uint32_t off)
     case 0x28: w = NPU_MACS; break;
     case 0x2A: w = NPU_MEMSZ >> 8; break;
     case 0x2C: case 0x2E: case 0x30: case 0x32: w = npu.dma[(off - 0x2C) >> 1]; break;
-    case 0x34: w = 1; break;                                                   /* FEATURES: bit0 DMA */
+    case 0x34: w = 3; break;                                                   /* FEATURES: bit0 DMA, bit1 INT16 (GEMV16) */
     default: break;
     }
     return hi ? w >> 8 : w & 0xFF;
@@ -752,6 +777,156 @@ static void npu_write8(uint32_t off, uint8_t v)
     }
     default: break;
     }
+}
+
+/* YSD8008 GPU (docs/YSD8008.md): a 320 x 240 picture of 8 bit pixels in two surfaces, a palette, PIXEL / LINE / FILL / CLS.  A command is carried out when
+ * it is written; BUSY lasts for a nominal time (the RTL depends on the SDRAM: the programs wait for BUSY).  While BUSY the parameters and the window are closed.
+ * The video is not simulated: -gfx FILE writes the shown surface at exit (the header, the 256 palette entries as rrggbb, then the palette indexes: one line of 320 hex bytes per picture line). */
+#define GPU_BASE   0xFFD40
+#define GPU_END    0xFFD80
+#define GPU_W      320
+#define GPU_H      240
+#define GPU_SURF   (GPU_W * GPU_H)
+#define GPU_WSIZE  0x12C00
+#define GPU_FRAME  66667                     /* clocks of a frame (4 MHz / 60) */
+#define GPU_VBL    5715                      /* clocks of the vertical blanking at the start of a frame (45 of 525 lines) */
+static uint8_t gpu_fb[2][GPU_SURF];
+static struct {
+    uint8_t  cmd, done, err, running, draw, show, show_next, flip, mode, palcnt, palr, palg, pidx, pdata;
+    uint16_t p[5];                           /* X0 Y0 X1 Y1 COLOR (FD4C..FD54) */
+    uint32_t waddr, flip_frame;
+    uint64_t busy_until;
+    uint8_t  pal[256][3];
+} gpu;
+static const char *gfx_file;
+
+static void gpu_pal_reset(void)
+{
+    for (int i = 0; i < 256; i++) {
+        int r = i >> 5, g = (i >> 2) & 7, b = i & 3;
+        gpu.pal[i][0] = (uint8_t)((r << 5) | (r << 2) | (r >> 1));
+        gpu.pal[i][1] = (uint8_t)((g << 5) | (g << 2) | (g >> 1));
+        gpu.pal[i][2] = (uint8_t)((b << 6) | (b << 4) | (b << 2) | b);
+    }
+}
+static void gpu_upd(void)
+{
+    if (gpu.running && cycles >= gpu.busy_until) { gpu.running = 0; gpu.done = 1; }
+    if (gpu.flip && (uint32_t)(cycles / GPU_FRAME) != gpu.flip_frame) { gpu.flip = 0; gpu.show = gpu.show_next; }
+}
+static void gpu_plot(int x, int y, uint8_t c)
+{
+    if (x >= 0 && x < GPU_W && y >= 0 && y < GPU_H) gpu_fb[gpu.draw][y * GPU_W + x] = c;
+}
+static uint8_t gpu_px_read(uint32_t a) { return a < GPU_WSIZE ? (a < GPU_SURF ? gpu_fb[gpu.draw][a] : 0) : 0; }
+static void gpu_px_write(uint32_t a, uint8_t v) { if (a < GPU_SURF) gpu_fb[gpu.draw][a] = v; }
+static void gpu_start(uint8_t cmd)
+{
+    gpu_upd();
+    gpu.cmd = cmd;
+    if (gpu.running) { gpu.err = 1; gpu.done = 1; return; }
+    int x0 = (int16_t)gpu.p[0], y0 = (int16_t)gpu.p[1], x1 = (int16_t)gpu.p[2], y1 = (int16_t)gpu.p[3];
+    uint8_t c = gpu.p[4] & 0xFF;
+    uint32_t clk = 8;
+    switch (cmd) {
+    case 1: gpu_plot(x0, y0, c); clk += 8; break;
+    case 2: {
+        int32_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+        int32_t dy = -(y1 > y0 ? y1 - y0 : y0 - y1), sy = y0 < y1 ? 1 : -1;
+        int32_t err = dx + dy, x = x0, y = y0;
+        for (;;) {
+            gpu_plot(x, y, c); clk += 8;
+            if (x == x1 && y == y1) break;
+            int32_t e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x += sx; }
+            if (e2 <= dx) { err += dx; y += sy; }
+        }
+        break;
+    }
+    case 3: {
+        int xa = x0 < x1 ? x0 : x1, xb = x0 < x1 ? x1 : x0, ya = y0 < y1 ? y0 : y1, yb = y0 < y1 ? y1 : y0;
+        if (xa < 0) xa = 0;
+        if (ya < 0) ya = 0;
+        if (xb > GPU_W - 1) xb = GPU_W - 1;
+        if (yb > GPU_H - 1) yb = GPU_H - 1;
+        for (int y = ya; y <= yb; y++) { for (int x = xa; x <= xb; x++) gpu_fb[gpu.draw][y * GPU_W + x] = c; clk += 8 + ((xb - xa + 1) / 4) * 2; }
+        break;
+    }
+    case 4: memset(gpu_fb[gpu.draw], c, GPU_SURF); clk += (GPU_SURF / 4) * 2; break;
+    case 5: gpu.pdata = gpu_px_read(gpu.waddr); gpu.waddr = (gpu.waddr + 1) & 0x1FFFF; clk += 8; break;     /* PEEK */
+    case 6: gpu_px_write(gpu.waddr, gpu.pdata); gpu.waddr = (gpu.waddr + 1) & 0x1FFFF; clk += 8; break;   /* POKE */
+    default: gpu.err = 1; gpu.done = 1; return;
+    }
+    gpu.running = 1; gpu.busy_until = cycles + clk;
+}
+static uint8_t gpu_read8(uint32_t off)
+{
+    gpu_upd();
+    int hi = off & 1;
+    uint16_t w = 0;
+    switch (off & ~1u) {
+    case 0x00: w = gpu.cmd; break;
+    case 0x02: {
+        uint32_t fc = (uint32_t)(cycles % GPU_FRAME);
+        w = (gpu.running ? 1 : 0) | (gpu.done << 1) | (gpu.err << 2) | ((fc < GPU_VBL ? 1 : 0) << 3) | (gpu.flip << 4);
+        break;
+    }
+    case 0x06: w = gpu.mode; break;
+    case 0x08: w = gpu.draw; break;
+    case 0x0A: w = gpu.flip ? gpu.show_next : gpu.show; break;
+    case 0x0C: case 0x0E: case 0x10: case 0x12: case 0x14: w = gpu.p[(off - 0x0C) >> 1]; break;
+    case 0x16: w = gpu.pidx; break;
+    case 0x1A: w = gpu.running ? 0 : (gpu.waddr & 0xFFFF); break;
+    case 0x1C: w = gpu.running ? 0 : (gpu.waddr >> 16); break;
+    case 0x1E: w = gpu.running ? 0 : gpu.pdata; break;
+    case 0x22: w = (uint16_t)(cycles / GPU_FRAME); break;
+    case 0x3C: w = 7; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE */
+    case 0x3E: w = 0x8008; break;
+    default: break;
+    }
+    return hi ? w >> 8 : w & 0xFF;
+}
+static void gpu_write8(uint32_t off, uint8_t v)
+{
+    gpu_upd();
+    int hi = off & 1;
+    switch (off & ~1u) {
+    case 0x00: if (!hi) gpu_start(v); break;
+    case 0x02: if (!hi) { if (v & 2) gpu.done = 0; if (v & 4) gpu.err = 0; } break;
+    case 0x04: if (!hi && (v & 1)) gpu.running = 0; break;                       /* ABORT */
+    case 0x06: if (!hi) gpu.mode = v & 3; break;
+    case 0x08: if (!hi && !gpu.running) gpu.draw = v & 1; break;
+    case 0x0A: if (!hi) { gpu.show_next = v & 1; gpu.flip = 1; gpu.flip_frame = (uint32_t)(cycles / GPU_FRAME); } break;
+    case 0x0C: case 0x0E: case 0x10: case 0x12: case 0x14: {
+        if (gpu.running) break;
+        unsigned r = (off - 0x0C) >> 1;
+        gpu.p[r] = hi ? (gpu.p[r] & 0xFF) | (v << 8) : (gpu.p[r] & 0xFF00) | v;
+        if (r == 4) gpu.p[r] &= 0xFF;
+        break;
+    }
+    case 0x16: if (!hi) { gpu.pidx = v; gpu.palcnt = 0; } break;
+    case 0x18:
+        if (hi) break;
+        if (gpu.palcnt == 0) { gpu.palr = v; gpu.palcnt = 1; }
+        else if (gpu.palcnt == 1) { gpu.palg = v; gpu.palcnt = 2; }
+        else { gpu.pal[gpu.pidx][0] = gpu.palr; gpu.pal[gpu.pidx][1] = gpu.palg; gpu.pal[gpu.pidx][2] = v; gpu.pidx++; gpu.palcnt = 0; }
+        break;
+    case 0x1A: if (!gpu.running) gpu.waddr = (gpu.waddr & ~(hi ? 0xFF00u : 0xFFu)) | ((uint32_t)v << (hi ? 8 : 0)); break;
+    case 0x1C: if (!gpu.running && !hi) gpu.waddr = (gpu.waddr & 0xFFFF) | ((uint32_t)(v & 1) << 16); break;
+    case 0x1E: if (!gpu.running && !hi) gpu.pdata = v; break;
+    default: break;
+    }
+}
+static void gpu_dump(void)
+{
+    if (!gfx_file) return;
+    gpu_upd();
+    FILE *f = fopen(gfx_file, "w");
+    if (!f) { fprintf(stderr, "ysd-sim: cannot write %s\n", gfx_file); return; }
+    fprintf(f, "mode %d show %d\n", gpu.mode, gpu.show);
+    for (int i = 0; i < 256; i++) fprintf(f, "%02x%02x%02x\n", gpu.pal[i][0], gpu.pal[i][1], gpu.pal[i][2]);
+    for (int y = 0; y < GPU_H; y++) { for (int x = 0; x < GPU_W; x++) fprintf(f, "%02x", gpu_fb[gpu.show][y * GPU_W + x]); fputc('\n', f); }
+    fclose(f);
 }
 
 static uint8_t io_read8(uint32_t pa)
@@ -808,6 +983,7 @@ static uint8_t io_read8(uint32_t pa)
         }
     }
     if (pa >= NPU_BASE && pa < NPU_END) return npu_read8(pa - NPU_BASE);
+    if (pa >= GPU_BASE && pa < GPU_END) return gpu_read8(pa - GPU_BASE);
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return 0;
     exc_vec = VEC_BUS;
     longjmp(jb, 1);
@@ -876,6 +1052,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         return;
     }
     if (pa >= NPU_BASE && pa < NPU_END) { npu_write8(pa - NPU_BASE, v); return; }
+    if (pa >= GPU_BASE && pa < GPU_END) { gpu_write8(pa - GPU_BASE, v); return; }
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) {
         switch (pa - SIMCTL_BASE) {
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
@@ -981,6 +1158,7 @@ static inline int region(uint32_t pa)
     if (pa >= BRAM_BASE && pa < BRAM_BASE + BRAM_SIZE) return RG_RAM;
     if (pa >= 0xFFC80 && pa < 0xFFD00) return RG_IO;
     if (pa >= NPU_BASE && pa < NPU_END) return RG_IO;
+    if (pa >= GPU_BASE && pa < GPU_END) return RG_IO;
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return RG_IO;
     return RG_NONE;
 }
@@ -1570,6 +1748,7 @@ static void report(void)
         }
     }
     hd_dump();
+    gpu_dump();
     if (opt_quiet) return;
     double secs = (double)cycles / CPU_HZ;
     if (mt.on) fprintf(stderr, "\n--- memory timing: %s", mt.name[0] ? mt.name : "(a parameter file)");
@@ -1648,6 +1827,7 @@ static void usage(void)
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
+        "  -gfx FILE    write the shown surface of the YSD8008 GPU (palette indexes, hex) to FILE at exit\n"
         "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
         "  -mem FILE   memory-cycle timing parameters (docs/MEMTIMING.md, e.g. fpga/timing/tn9k.tim): the clocks of every bus cycle by region and kind, and the other clocks of the instructions\n"
         "  -atrace FILE write every bus cycle to FILE (4 bytes: physical address << 3 | kind: 0 read, 1 write, 2 byte write, 3 fetch) for cache studies; -atracesw FILE: only between SW_START and SW_STOP\n"
@@ -1696,6 +1876,7 @@ static void soft_reset(void)
 
 int main(int argc, char **argv)
 {
+    gpu_pal_reset();
     ysd_version_check(argc, argv, "ysd-sim");
     const char *hex = NULL;
     const char *infile = NULL, *mapf = NULL, *sdfile = NULL;
@@ -1728,6 +1909,7 @@ int main(int argc, char **argv)
             else die("-sd expects 8003|8003a");
         }
         else if (!strcmp(a, "-screen") && i + 1 < argc) screen_file = argv[++i];
+        else if (!strcmp(a, "-gfx") && i + 1 < argc) gfx_file = argv[++i];
         else if (!strcmp(a, "-mem") && i + 1 < argc) mt_load(argv[++i]);
         else if ((!strcmp(a, "-atrace") || !strcmp(a, "-atracesw")) && i + 1 < argc) { atrace_sw = a[7] == 's'; atrace = fopen(argv[++i], "wb"); if (!atrace) { fprintf(stderr, "ysd-sim: cannot write %s\n", argv[i]); return 2; } }
         else if (!strcmp(a, "-kanji") && i + 1 < argc) {

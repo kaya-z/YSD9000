@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/sim/soc_sdh.v
-// Version : 0.1.0
+// Version : 0.2.0
 // Date    : 2026-11-28
 // History :
+//   0.2.0  2026-11-28  The 20K arbiter ysd_sdram_arb.v (the GPU YSD8008 and the picture read as masters), sdram_ctl 0.3.0 (wide access), ysd_soc GPU = 1.
 //   0.1.0  2026-11-28  Initial release.
 // ============================================================
 // ysd_soc with the RAM path of the Tang Nano 20K with the HDMI screen, as in tn20k_top.v: psram_if (CPU clock -> SDRAM clock), the arbiter (CPU, HDMI decoder, HDMI glyph
@@ -49,6 +50,10 @@ module ysd_soc_ps #(
     wire [18:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
     wire        x1_req, x1_ack, x2_req, x2_ack;
+    wire        g_req, g_we, g_ack, s_req, s_ack;
+    wire [21:0] g_addr, s_addr;
+    wire [31:0] g_din, g_rdata, s_rdata;
+    wire [3:0]  g_be;
     wire [21:0] x1_addr, x2_addr;
     wire [15:0] x1_rdata, x2_rdata;
     reg [1:0] rs = 2'b00;
@@ -85,18 +90,24 @@ module ysd_soc_ps #(
     end
     ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
               .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(1'b0), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
-              .HDMI(1'b1), .NPU(1'b1)) soc (
+              .HDMI(1'b1), .NPU(1'b1), .GPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n & sys_ready), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(kanji_ok),
         .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
+        .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg_state), .os_run(os_run),
         .dbg_pc(dbg_pc), .dbg_boundary(dbg_boundary));
     psram_if #(.SEQ(1'b0)) ram (.clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                   .m0_ack(m0_ack), .m0_rdata(m0_rdata));
-    ysd_psram_arb arb (
-        .clk(clk_ps), .rst(!rst_ps_n), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_dout(ps_dout), .c_busy(ps_busy),
+    wire        ps_wide;
+    wire [31:0] ps_din32, ps_dout32;
+    wire [3:0]  ps_be;
+    ysd_sdram_arb arb (
+        .clk(clk_ps), .rst(!rst_ps_n), .c_rd(ps_rd), .c_wr(ps_wr), .c_addr(ps_addr), .c_din(ps_din), .c_bw(ps_bw), .c_wide(ps_wide), .c_din32(ps_din32), .c_be(ps_be),
+        .c_dout(ps_dout), .c_dout32(ps_dout32), .c_busy(ps_busy),
+        .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
         .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata), .m0_ack(m0_ack), .m0_rdata(m0_rdata),
         .m1_req(x1_req), .m1_addr(x1_addr), .m1_ack(x1_ack), .m1_rdata(x1_rdata),
         .m2_req(x2_req), .m2_addr(x2_addr), .m2_ack(x2_ack), .m2_rdata(x2_rdata),
@@ -107,7 +118,7 @@ module ysd_soc_ps #(
     wire [1:0]  sd_ba;
     wire [31:0] dq_o, m_o, dq_bus, m_err;
     assign dq_bus = dq_oe ? dq_o : (m_oe ? m_o : 32'hFFFFFFFF);
-    sdram_ctl ctl (.clk(clk_ps), .rst_n(rst_ps_n), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .dout(ps_dout), .busy(ps_busy),
+    sdram_ctl ctl (.clk(clk_ps), .rst_n(rst_ps_n), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .wide(ps_wide), .din32(ps_din32), .be(ps_be), .dout(ps_dout), .dout32(ps_dout32), .busy(ps_busy),
                    .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                    .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(dq_bus));
     sdram_model mdl (.clk(clk_ps), .cs_n(sd_cs_n), .ras_n(sd_ras_n), .cas_n(sd_cas_n), .we_n(sd_we_n), .dqm(sd_dqm), .a(sd_a), .ba(sd_ba),

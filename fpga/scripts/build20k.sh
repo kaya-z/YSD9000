@@ -45,7 +45,9 @@ add_file -type verilog $HERE/rtl/sdram_if.v
 add_file -type verilog $HERE/rtl/ysd_dbgtx.v
 add_file -type verilog $HERE/rtl/sdram_ctl.v
 add_file -type verilog $HERE/rtl/psram_if.v
-add_file -type verilog $HERE/rtl/ysd_psram_arb.v
+add_file -type verilog $HERE/rtl/ysd_sdram_arb.v
+add_file -type verilog $HERE/rtl/ysd8008.v
+add_file -type verilog $HERE/rtl/ysd8008_scan.v
 add_file -type verilog $HERE/rtl/ysd8005_phy.v
 add_file -type verilog $HERE/rtl/ysd8005_loader.v
 add_file -type verilog $HERE/rtl/ysd_soc.v

@@ -16,7 +16,7 @@ $(BUILD)/cpu/Vysd9000_cpu: $(RTL)/ysd9000_cpu.v tb_cpu.cpp
 	  -CFLAGS -O2 --top-module ysd9000_cpu -Mdir $(BUILD)/cpu $(abspath $(RTL))/ysd9000_cpu.v $(CURDIR)/tb_cpu.cpp -o Vysd9000_cpu
 
 # the whole SoC (UART at 60 clocks per bit to keep the simulation short)
-SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v)
+SOC_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8008.v ysd8008_scan.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v)
 soc: $(BUILD)/soc/Vysd_soc
 # the same without the HDMI screen (parameter HDMI = 0): about twice as fast; for the tests that do not look at the screen
 soc_nh: $(BUILD)/soc_nh/Vysd_soc
@@ -32,7 +32,7 @@ $(BUILD)/soc_nh/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -GHDMI=1\'b0 -CFLAGS -DNOHDMI -Mdir $(BUILD)/soc_nh $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
 
 # the SoC with the RAM path of the board (psram_if, arbiter, model of the PSRAM controller; the PSRAM clock is 18 x the CPU clock): the memory timing of the board (docs/MEMTIMING.md)
-PS_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v psram_if.v ysd_psram_arb.v) $(CURDIR)/psram_model.v $(CURDIR)/soc_ps.v
+PS_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8008.v ysd8008_scan.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v psram_if.v ysd_psram_arb.v) $(CURDIR)/psram_model.v $(CURDIR)/soc_ps.v
 soc_ps: $(BUILD)/soc_ps/Vysd_soc
 soc_ps0: $(BUILD)/soc_ps0/Vysd_soc
 $(BUILD)/soc_ps/Vysd_soc: $(PS_SRC) tb_ps.cpp
@@ -69,7 +69,7 @@ $(BUILD)/soc_full/Vysd_soc: $(SOC_SRC) tb_soc.cpp
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_full $(SOC_SRC) $(CURDIR)/tb_soc.cpp -o Vysd_soc
 
 # the SoC with the RAM path of the Tang Nano 20K (docs/FPGA20K.md): sdram_if.v, a model of the SDRAM (sdram_model.v), 2 x the CPU clock for the SDRAM (tb_ps -R 2), the NPU, no HDMI screen
-SD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v sdram_if.v) $(CURDIR)/sdram_model.v $(CURDIR)/soc_sd.v
+SD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8008.v ysd8008_scan.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v sdram_if.v) $(CURDIR)/sdram_model.v $(CURDIR)/soc_sd.v
 soc_sd: $(BUILD)/soc_sd/Vysd_soc
 $(BUILD)/soc_sd/Vysd_soc: $(SD_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
@@ -84,7 +84,7 @@ $(BUILD)/soc_sdf/Vysd_soc: $(SD_SRC) tb_ps.cpp
 
 # the RAM path of the Tang Nano 20K with the HDMI screen (soc_sdh.v): psram_if, the arbiter, sdram_ctl, the SDRAM model, the kanji loader with a model of the SPI flash (build/fpga/kanji.hex);
 # `tb_ps -R 2 -screen FILE` writes the screen.  ROM_FOLD = 0 for the conformance tests
-SDH_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8005_loader.v psram_if.v ysd_psram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/spiflash_model.v $(CURDIR)/soc_sdh.v
+SDH_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8005_loader.v ysd8008.v ysd8008_scan.v psram_if.v ysd_sdram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/spiflash_model.v $(CURDIR)/soc_sdh.v
 soc_sdh: $(BUILD)/soc_sdh/Vysd_soc
 $(BUILD)/soc_sdh/Vysd_soc: $(SDH_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \

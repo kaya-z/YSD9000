@@ -56,7 +56,7 @@ module ysd_soc_ps #(
         .clk(clk), .rst_n(rst_n & sd_ready_c), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(1'b0),
-        .x1_req(), .x1_addr(), .x1_ack(1'b0), .x1_rdata(16'd0), .x2_req(), .x2_addr(), .x2_ack(1'b0), .x2_rdata(16'd0),
+        .x1_req(), .x1_addr(), .x1_ack(1'b0), .x1_rdata(16'd0), .x2_req(), .x2_addr(), .x2_ack(1'b0), .x2_rdata(16'd0), .g_ack(1'b0), .g_rdata(32'd0), .s_ack(1'b0), .s_rdata(32'd0),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg_state), .os_run(os_run),
         .dbg_pc(dbg_pc), .dbg_boundary(dbg_boundary));
     // the CPU is held in reset until the SDRAM has been initialised (as the board does: SYSTEM READY)
