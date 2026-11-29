@@ -52,11 +52,13 @@
  *                    SD_IRQCTRL bit 0 -> YSD8004 bit 1 -> IRQ1; no change of the hardware): after EXEC it waits for NFY_DISK (mk_recv(TID_HW), notifications only) instead of
  *                    reading SD_STAT in a loop, so the other tasks run during the transfer.  The kernel: xs_irq1 takes INTC bit 1 (sd_flag, k_irq1 / k_rxcheck notify the disk
  *                    server), ipc_recv / notify know TID_HW as the source to wait for.  Kernel 1.7.
+ *   1.20 2026-11-29  the RAM of the machine is 704KB (YSD9000 ISA 0.3.1): the frame pool for programs is 80 frames of 4KB (was 32; frames 20-6F), the RAM block store
+ *                    (64 frames) is at 70-AF (was 40-7F).  memmap.mk only; the kernel is unchanged (1.7).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.19"           /* the system version */
+#define MK09_VERSION    "1.20"           /* the system version */
 #define MK09_KERNEL_VERSION "1.7"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
