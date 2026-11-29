@@ -17,8 +17,8 @@
 // ============================================================
 // The YSD9000_poc machine: CPU + boot ROM / boot RAM (block RAM) + RAM (external, e.g. the PSRAM) + YSD8001 UART, YSD8002 timer,
 // YSD8003 SD controller, YSD8004 interrupt controller, YSD8005 HDMI text display and the YSD8F00 exit / debug port.
-//   00000-7FFFF RAM   F0000-F7FFF boot ROM (read only)   F8000-FBFFF boot RAM   FFC80.. I/O   anything else: bus error
-// (the program ROM at 80000-EFFFF of the reference machine is not present: DOS mode only)
+//   00000-AFFFF RAM   F0000-F7FFF boot ROM (read only)   F8000-FBFFF boot RAM   FFC80.. I/O   anything else: bus error
+// (the program ROM at B0000-EFFFF of the reference machine is not present: DOS mode only)
 module ysd_soc #(
     parameter ROM_FILE   = "bootrom.mem",
     parameter [15:0] BAUD_RST = 16'd585,
@@ -43,7 +43,7 @@ module ysd_soc #(
     output wire        ram_req,
     output wire        ram_we,
     output wire        ram_byte,
-    output wire [18:0] ram_addr,
+    output wire [19:0] ram_addr,
     output wire [15:0] ram_wdata,
     input  wire        ram_ack,
     input  wire [15:0] ram_rdata,
@@ -127,10 +127,10 @@ module ysd_soc #(
     // ---------------------------------------------------------------- the RAM port: the CPU (cr_*) and the NPU's DMA (dm_*)
     // The owner changes only while no access is on (no request, no acknowledge).  The CPU wins a tie (a posted write of the CPU goes first), the DMA takes the gaps.
     reg        cr_req, cr_we, cr_byte;
-    reg [18:0] cr_addr;
+    reg [19:0] cr_addr;
     reg [15:0] cr_wdata;
     wire       dm_req, dm_we;
-    wire [18:0] dm_addr;
+    wire [19:0] dm_addr;
     wire [15:0] dm_wdata;
     reg        own_dma;
     assign ram_req   = own_dma ? dm_req   : cr_req;
@@ -145,7 +145,7 @@ module ysd_soc #(
         else if (!ram_req && !ram_ack) own_dma <= (dm_req && !cr_req);
     end
 
-    wire is_ram = (b_addr[19] == 1'b0);
+    wire is_ram = (b_addr[19:16] < 4'hB);                    // 00000-AFFFF (704 KB)
     wire is_rom = (b_addr[19:15] == 5'b11110);              // F0000-F7FFF
     wire is_bram = (b_addr[19:14] == 6'b111110);            // F8000-FBFFF
     wire is_io  = (b_addr[19:7] == 13'h1FF9);               // FFC80-FFCFF  (bits [19:7] of FFC80 = 1FF9)
@@ -259,7 +259,7 @@ module ysd_soc #(
                       .m_req(dm_req), .m_we(dm_we), .m_addr(dm_addr), .m_wdata(dm_wdata), .m_ack(dm_ack), .m_rdata(ram_rdata));
     end else begin : gnn
         assign n_rd = 8'h00;
-        assign dm_req = 1'b0; assign dm_we = 1'b0; assign dm_addr = 19'd0; assign dm_wdata = 16'd0;
+        assign dm_req = 1'b0; assign dm_we = 1'b0; assign dm_addr = 20'd0; assign dm_wdata = 16'd0;
     end endgenerate
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
@@ -293,12 +293,12 @@ module ysd_soc #(
         if (cr_req && cr_ack && bst != B_RAM) cr_req <= 1'b0;                 // the posted write has reached the PSRAM
         if (!rst_n_i) begin
             bst <= B_IDLE; cr_req <= 1'b0; x_exit <= 1'b0; os_run <= 1'b0; x_code <= 8'd0; b_rdata_r <= 16'd0; err_r <= 1'b0; hi_byte <= 1'b0;
-            a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; cr_we <= 1'b0; cr_byte <= 1'b0; cr_addr <= 19'd0; cr_wdata <= 16'd0;
+            a_r <= 14'd0; d_a <= 12'd0; d_wd <= 8'd0; cr_we <= 1'b0; cr_byte <= 1'b0; cr_addr <= 20'd0; cr_wdata <= 16'd0;
         end else case (bst)
             B_IDLE: if (b_req && !x_exit && !(is_ram && (cr_ack || cr_req))) begin
                 ad_r <= b_addr; wd_r <= b_wdata; we_r <= b_we; by_r <= b_byte; err_r <= 1'b0; hi_byte <= 1'b0; rg_rom <= is_rom;
                 if (is_ram) begin
-                    cr_req <= 1'b1; cr_we <= b_we; cr_byte <= b_byte; cr_addr <= b_addr[18:0]; cr_wdata <= b_wdata;
+                    cr_req <= 1'b1; cr_we <= b_we; cr_byte <= b_byte; cr_addr <= b_addr[19:0]; cr_wdata <= b_wdata;
                     bst <= (RAM_POST && b_we) ? B_RAMW : B_RAM;                // a posted write: acknowledged in the next clock, cr_req goes down when the PSRAM has it
                 end else if (is_rom) begin
                     if (b_we) begin err_r <= 1'b1; bst <= B_ACK; end

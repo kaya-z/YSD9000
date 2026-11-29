@@ -44,7 +44,7 @@ module ysd_soc_ps #(
     output wire        dbg_boundary
 );
     wire        ram_req, ram_we, ram_byte, ram_ack;
-    wire [18:0] ram_addr;
+    wire [19:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
     reg [1:0] rs = 2'b00;
     always @(posedge clk_ps) rs <= {rs[0], rst_n};

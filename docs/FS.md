@@ -145,7 +145,7 @@ bin/ysd-sim -S my.img build/os/kernel.hex                    # 起動(UART は�
 `-k/-m/-r` を付けずに `-a` だけを指定すると、YFS が LBA 0 から始まるカードになる。ROMFS モード(`make run-os` 相当)で `-S data.img` を付けて起動すれば、同じ `ls` / `cat` / `run` が使える。
 ```sh
 bin/ysd-mkdisk -o data.img -a /bin/myapp=myapp.yxe
-bin/ysd-sim -L 0x80000:build/rom.bin -S data.img build/os/kernel.hex
+bin/ysd-sim -L 0xB0000:build/rom.bin -S data.img build/os/kernel.hex
 ```
 
 ### 注意

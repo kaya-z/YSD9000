@@ -9,7 +9,7 @@
 // The SoC runs on clk_c (33.75 MHz), the controller on clk (67.5 MHz, the same PLL: an integer ratio of 2).  The request is a level held until the
 // acknowledge, as with psram_if: req / addr / wdata / we / isbyte are stable while req is high; `ack` falls after req fell.
 // Every access is one RAS-CAS cycle with auto precharge (burst length 1, CAS latency 2): ACTIVATE, 2 clocks, READ / WRITE, ... 7 clocks in all.
-//   RAM address (byte): ram_addr[18:0] = 512 KB.  One 32 bit SDRAM word holds two RAM words:  a = addr[18:2] (17 bits): column a[7:0], bank a[9:8], row a[16:10];
+//   RAM address (byte): ram_addr[19:0] (the RAM is 704 KB: 00000-AFFFF).  One 32 bit SDRAM word holds two RAM words:  a = addr[19:2] (18 bits): column a[7:0], bank a[9:8], row a[17:10];
 //   the half is addr[1], the byte of a byte access is addr[0] (the data of a byte write is wdata[7:0]).
 // All outputs to the SDRAM come from flip-flops.  The data of a read is taken 3 clocks after the READ command (CAS latency 2 plus one clock for the input path).
 module sdram_if #(
@@ -22,7 +22,7 @@ module sdram_if #(
     input  wire        req,
     input  wire        we,
     input  wire        isbyte,
-    input  wire [18:0] addr,
+    input  wire [19:0] addr,
     input  wire [15:0] wdata,
     output wire        ack,
     output reg  [15:0] rdata,
@@ -51,10 +51,10 @@ module sdram_if #(
     reg [2:0]  step;                    // the initialisation sequence
     reg        done, refdue;
     reg [8:0]  rcnt;
-    reg [18:0] a_r;
+    reg [19:0] a_r;
     reg        we_r, by_r;
     reg [15:0] wd_r;
-    wire [16:0] wa  = a_r[18:2];
+    wire [17:0] wa  = a_r[19:2];
     always @(posedge clk) begin
         req_s <= {req_s[0], req};
         cmd <= C_NOP; sd_dqm <= 4'b0000; dq_oe <= 1'b0;
@@ -79,7 +79,7 @@ module sdram_if #(
                     if (refdue) begin cmd <= C_REF; refdue <= 1'b0; st <= S_WAIT; w <= 14'd6; nxt <= S_IDLE; end
                     else if (req_s[1] && !done) begin
                         a_r <= addr; we_r <= we; by_r <= isbyte; wd_r <= wdata;
-                        cmd <= C_ACT; sd_ba <= addr[11:10]; sd_a <= {4'd0, addr[18:12]};
+                        cmd <= C_ACT; sd_ba <= addr[11:10]; sd_a <= {3'd0, addr[19:12]};
                         st <= S_RCD;
                     end
                 end
@@ -105,7 +105,7 @@ module sdram_if #(
             endcase
         end
     end
-    // (the row of the ACTIVATE is addr[18:12]: a[16:10] with a = addr[18:2]; the bank is addr[11:10] = a[9:8])
+    // (the row of the ACTIVATE is addr[19:12]: a[17:10] with a = addr[19:2]; the bank is addr[11:10] = a[9:8])
     reg [1:0] ack_s;
     always @(posedge clk_c) ack_s <= {ack_s[0], done};
     assign ack = ack_s[1];

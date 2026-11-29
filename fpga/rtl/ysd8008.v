@@ -55,7 +55,7 @@ module ysd8008 (
     reg [7:0]  ramp;
     reg [1:0]  src;
     reg [15:0] bsx, bsy, bw, bh, spitch;
-    reg [18:0] sad;
+    reg [19:0] sad;
     reg [16:0] waddr;
     reg        go_tog, abort_tog;
     wire       pal_we = wr && a[5:1] == 5'h0C && !a[0] && palcnt == 2'd2;      // the third write to PDAT (FD58)
@@ -73,7 +73,7 @@ module ysd8008 (
         if (!rst_n) begin
             running <= 1'b0; done <= 1'b0; err <= 1'b0; aborting <= 1'b0; flip <= 1'b0; draw <= 1'b0; show <= 1'b0; show_next <= 1'b0; mode <= 2'd0;
             cmd_l <= 8'd0; cmd_x <= 8'd0; color <= 8'd0; pidx <= 8'd0; palcnt <= 2'd0; pdata <= 8'd0;
-            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; x2 <= 16'd0; y2 <= 16'd0; ramp <= 8'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 19'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
+            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; x2 <= 16'd0; y2 <= 16'd0; ramp <= 8'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 20'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
         end else begin
             if (fr_ev) begin
                 fcnt <= fcnt + 16'd1;
@@ -117,7 +117,7 @@ module ysd8008 (
             6'h2A: if (!running) bw <= hi ? {wdata, bw[7:0]} : {bw[15:8], wdata};
             6'h2C: if (!running) bh <= hi ? {wdata, bh[7:0]} : {bh[15:8], wdata};
             6'h2E: if (!running) sad[15:0] <= hi ? {wdata, sad[7:0]} : {sad[15:8], wdata};
-            6'h30: if (!running && !hi) sad[18:16] <= wdata[2:0];
+            6'h30: if (!running && !hi) sad[19:16] <= wdata[3:0];
             6'h32: if (!running) spitch <= hi ? {wdata, spitch[7:0]} : {spitch[15:8], wdata};
             6'h34: if (!running) x2 <= hi ? {wdata, x2[7:0]} : {x2[15:8], wdata};
             6'h36: if (!running) y2 <= hi ? {wdata, y2[7:0]} : {y2[15:8], wdata};
@@ -151,7 +151,7 @@ module ysd8008 (
         6'h2A: w = bw;
         6'h2C: w = bh;
         6'h2E: w = sad[15:0];
-        6'h30: w = {13'd0, sad[18:16]};
+        6'h30: w = {12'd0, sad[19:16]};
         6'h32: w = spitch;
         6'h34: w = x2;
         6'h36: w = y2;
@@ -190,7 +190,7 @@ module ysd8008 (
     reg [1:0]  src_e;
     reg signed [19:0] sx_e, sy_e, ilo, ihi, jlo, jhi, cj, py, dyy, rlo, rhi, xa_r, xb_r;
     reg [15:0] bw_e, bh_e, pit_e;
-    reg [18:0] sad_e;
+    reg [19:0] sad_e;
     reg [31:0] rowa;
     reg [15:0] skipc;
     reg        same, revx, revy, rowv, wfirst;
@@ -268,7 +268,7 @@ module ysd8008 (
     wire signed [23:0] c_r  = (cmax - 24'sd1 > 24'sd319) ? 24'sd319 : cmax - 24'sd1;
     wire signed [19:0] ihi_a = $signed({4'd0, bw_e}) - 20'sd1, ihi_b = 20'sd319 - x;
     wire signed [19:0] jhi_a = $signed({4'd0, bh_e}) - 20'sd1, jhi_b = 20'sd239 - y;
-    wire signed [31:0] ram_hi = 32'sh0007FFFF - $signed(rowa);          // the last pixel of the row below 0x80000 (negative: none)
+    wire signed [31:0] ram_hi = 32'sh000AFFFF - $signed(rowa);          // the last pixel of the row below 0xB0000 (negative: none)
     wire        rx_n   = same && (y == sy_e) && (x > sx_e);
     wire        ry_n   = same && (y > sy_e);
     reg [3:0]  be_w;
@@ -404,7 +404,7 @@ module ysd8008 (
                 if (ilo > ihi || jlo > jhi) st <= E_DONE;
                 else begin
                     revx <= rx_n; revy <= ry_n; cj <= ry_n ? jhi : jlo;
-                    rowa <= {13'd0, sad_e}; skipc <= jlo[15:0];
+                    rowa <= {12'd0, sad_e}; skipc <= jlo[15:0];
                     st <= (src_e == 2'd2 && jlo > 0) ? B_SKIP : W_ROW;
                 end
             end

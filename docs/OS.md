@@ -18,7 +18,7 @@ os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello s
 - **IPC**(同期ランデブー): `send / recv / call / reply / replyrecv`。メッセージ = 4 ワード(tag,w1,w2,w3 → r2..r5)。
 - **割込み**: ユーザドライバ型。`SYS_IRQ_ATTACH` したタスクへ「tid 0(HW)からのメッセージ」として通知し、`SYS_IRQ_DONE` でマスク解除。
 - **システムコール**: `trap #0` 1 本(ベクタ 16)。詳細は下の「システムコール仕様」。
-- **ローダ**: ROMFS(0x80000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO / F_SPAWN / F_IRQ / F_EXEC(シェルはデータ RWX)/ **F_NPU**(32。NPU の窓だけ: 物理 FED00〜FED37 にあるレジスタの別名のページを、論理 page F に RW でマップする。I/O ページの残り(SD、UART、割込みなど)は見えない。SD から起動するプログラムは権限なしだが、プロセスサーバの `sd_policy`(ファイル名の表: `digits` だけ)に載った名前には F_NPU を与える。将来は NPU サーバ(IPC)も検討する)。
+- **ローダ**: ROMFS(0xB0000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO / F_SPAWN / F_IRQ / F_EXEC(シェルはデータ RWX)/ **F_NPU**(32。NPU の窓だけ: 物理 FED00〜FED37 にあるレジスタの別名のページを、論理 page F に RW でマップする。I/O ページの残り(SD、UART、割込みなど)は見えない。SD から起動するプログラムは権限なしだが、プロセスサーバの `sd_policy`(ファイル名の表: `digits` だけ)に載った名前には F_NPU を与える。将来は NPU サーバ(IPC)も検討する)。
 - **サーバ**: ファイル・コンソール・メモリ管理・プロセス管理などは全てユーザ空間のサーバ(mm / console / sdrv / fs / pm)。init が起動し、最後に shell を起動する。詳細は下の「ユーザ空間のサーバ」。
 - **シェル**: 常駐 Forth 外部インタプリタ。 プロンプトは `sora> `(コロン定義の途中は `...> `)。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
 
@@ -130,7 +130,7 @@ YSD9000_poc boot ROM 1.1.0
     |_|   |_|  |_| |_|\_\
 
   boot mode : DOS  (OS and programs loaded from the SD card)
-  memory    : 512 KB RAM, 324 KB free
+  memory    : 704 KB RAM, 684 KB free
 
   [ ok ] memory server (pager)
   [ ok ] console server
@@ -212,3 +212,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.10.0 | 2026-10-26 | SORA に独自の版を持たせた: **0.2.0**(起動の表示 `SORA microkernel 0.2.0`。`os/kernel/kernel.fs` の `.sora-ver`)。プロジェクト全体の版(0.1.0、`src/common/version.h`、ソースのヘッダ)とは別。0.1.0 からの変更: IPC とスケジューラのアセンブラ化、タイマ割り込みの高速経路、ブート RAM の修正(1 ポートの RAM)、`jwp` と BASIC の移植、`CON_POLL`、名称 SORA |
 | 0.11.0 | 2026-11-28 | **ユーザ空間の使い方を広げた**(SORA の版は 0.2.0 のまま)。YXE ヘッダの word 14(`stack`、これまで未使用)を、**スタックの大きさ(バイト)**としてローダが読む: 0x1000 = 1 ページ、0x2000 = 2 ページ(既定。`ysd-ld -s`)。1 ページのとき、スタックはページ E だけで、**コード + データ + bss の上限が D000 から E000 に上がり**、`sbrk` の上限も E000。`ysd-ld` の既定を 0x2000 に変えた(ヘッダの値が 0x1000 だった古い実行形式は、新しいカーネルでは 1 ページになる。同じイメージのカーネルと実行形式は一緒に作り直す)。BASIC は `-s 0x1000` で作り、プログラム領域 **1800 → 7000 バイト、配列 400 → 1000 個**(MK09 は 7000 バイトと 2000 個)。BASIC の C スタックの使用量はシミュレータで測って最大 約 1.3 KB(式の入れ子は 25 段あたりで `Out of memory`)。実行形式の検査(`exec-valid?`)の上限も同じ値を使う |
 | 0.12.0 | 2026-11-28 | **F_NPU**(NPU の窓の権限。`defs.fs` `F_NPU` `NPU_PPN`、`loader.fs` の `map-io`、`ysdos.h`、init の `pm` と最初のタスクに F_NPU、`pm.c` の `sd_policy`)。SORA の版は 0.2.0 のまま。デモ `os/user/digits.c`(`/bin/digits`、重みは `/data/digits.bin`)が NPU を使う。RTL(`ysd_soc.v`)とシミュレータは、NPU のレジスタを FED00〜FED37 にも見せる(別名) |
+| 0.13.0 | 2026-11-29 | RAM が 704 KB(176 フレーム。`NPAGES` = $B0)、ROMFS は 0xB0000(フレーム B0-EF) |

@@ -6,15 +6,15 @@
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  -b PPN (physical frame of the archive; DOS-mode archives).
  * ============================================================ */
-/* ysd-mkromfs : pack YXE user executables into the program ROM image (physical 0x80000).
- *   usage: ysd-mkromfs [-b PPN] -o rom.bin name=prog.yxe ...      (-b: physical frame of the archive; default 0x80 = program ROM)
+/* ysd-mkromfs : pack YXE user executables into the program ROM image (physical 0xB0000).
+ *   usage: ysd-mkromfs [-b PPN] -o rom.bin name=prog.yxe ...      (-b: physical frame of the archive; default 0xB0 = program ROM)
  * Layout (4 KB pages): page 0 = directory 'RF', count, {name[8], ppn, size, rsv[4]}*;
  * then per image: header page (the 16-byte YXE header), text starting at the next page (executed in place),
  * then the even-padded initialised data. */
 #include "../common/util.h"
 
 #define PAGE 4096
-static unsigned rom_page0 = 0x80;                               /* physical frame the archive will occupy (-b) */
+static unsigned rom_page0 = 0xB0;                               /* physical frame the archive will occupy (-b) */
 
 static void p16(uint8_t *p, unsigned v) { p[0] = v & 0xFF; p[1] = v >> 8; }
 static unsigned g16(const uint8_t *p) { return p[0] | (p[1] << 8); }

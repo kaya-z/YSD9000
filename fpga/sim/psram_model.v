@@ -29,7 +29,7 @@ module PsramController #(
     inout  wire [15:0] IO_psram_dq,
     output wire [1:0]  O_psram_cs_n
 );
-    reg [15:0] mem [0:262143];
+    reg [15:0] mem [0:524287];
     reg        bsy;
     reg [4:0]  cnt;
     reg        op_w, op_b;
@@ -57,9 +57,9 @@ module PsramController #(
                 if (op_a[21:19] == 3'b000) begin
                     if (op_w) begin
                         if (op_b) begin
-                            if (op_a[0]) mem[op_a[18:1]][15:8] <= op_d[15:8]; else mem[op_a[18:1]][7:0] <= op_d[7:0];
-                        end else mem[op_a[18:1]] <= op_d;
-                    end else dout <= mem[op_a[18:1]];
+                            if (op_a[0]) mem[op_a[19:1]][15:8] <= op_d[15:8]; else mem[op_a[19:1]][7:0] <= op_d[7:0];
+                        end else mem[op_a[19:1]] <= op_d;
+                    end else dout <= mem[op_a[19:1]];
                 end else if (!op_w) dout <= 16'hFFFF;
             end
         end

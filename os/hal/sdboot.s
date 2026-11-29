@@ -7,7 +7,7 @@
 ;   0.1.0  2026-10-03  Boot ROM title and SD card status lines.
 ;   0.1.0  2026-10-12  UARTBOOT (FPGA build): an image can be loaded over the UART when the card has no OS.
 ;   0.1.0  2026-10-09  Kernels up to 120 sectors (only frames 0-6 are mapped here; for the FUZIX port).
-; Boot ROM 1.1.0 (2026-10-19): MEMTEST (FPGA build): the RAM is tested after the title ("MEMORY CHECK >>>>... OK 512K"; the > are green on the HDMI screen only).
+; Boot ROM 1.1.0 (2026-10-19): MEMTEST (FPGA build): the RAM is tested after the title ("MEMORY CHECK >>>>... OK 704K"; the > are green on the HDMI screen only).
 ;   0.1.0  2026-10-19  MEMTEST: "MEMORY CHECK", green > on the HDMI screen (the test writes the screen itself with MIRROR off), a blank line after OK.
 ;   0.1.0  2026-10-19  MEMTEST: the memory map is set up by a subroutine (setup_map); memtest tests the RAM (FPGA build, fboot.s).
 ;   0.1.0  2026-10-18  The title line shows the boot ROM version: "YSD9000_poc boot ROM 1.0.0" (the first release of the ROM).
@@ -20,7 +20,7 @@
 ;                through window page D, verify the 16-bit word checksums, map the kernel at logical 0 and
 ;                start it (kernel entry __kstart);
 ;      absent / invalid / corrupt -> "ROMFS mode": MMU off, start the kernel that is in this boot ROM,
-;                programs from the ROMFS in the program ROM at physical 80000.
+;                programs from the ROMFS in the program ROM at physical B0000.
 ;
 ; Hand-over to the kernel (__kstart):  r0 = boot mode (0 ROMFS, 1 DOS)   r1 = first kernel frame (PPN)
 ;   r2 = number of kernel frames   r3 = first program-archive frame (PPN)   r4 = number of program frames
@@ -89,7 +89,7 @@ read_hdr:
         cmp   r0,r3
         jhi   badhdr                    ; kernel frames overlap the program frames
         add   r1,r3
-        cmp   r1,#0x80
+        cmp   r1,#0xB0
         jhi   badhdr                    ; beyond RAM
         mov   r6,#msg_sd
         call  puts
@@ -164,8 +164,8 @@ fallback:
         mtsr  mmuctl,r0
         mov   r1,#0xF0                  ; kernel in the boot ROM: frames F0-F7
         mov   r2,#8
-        mov   r3,#0x80                  ; program ROM: frames 80-EF
-        mov   r4,#0x70
+        mov   r3,#0xB0                  ; program ROM: frames B0-EF
+        mov   r4,#0x40
         mov   r5,#__kstart
         jmp   r5
         .endif
@@ -277,10 +277,10 @@ msg_uart:   .asciz "  UART boot : send the image now (A5 + SD card image), 5 s\n
         .endif
 
         .ifdef MEMTEST
-; ---- memtest: the RAM (physical 00000-7FFFF, 128 frames of 4 KB) is written and read back three times: 5555, AAAA and a counter that starts at a
+; ---- memtest: the RAM (physical 00000-AFFFF, 176 frames of 4 KB) is written and read back three times: 5555, AAAA and a counter that starts at a
 ;      value of the frame (so that two addresses that are one cell are found).  Each pass writes all frames, then reads all frames.  The frames are seen
-;      through window page D (D000-DFFF, kernel map index 1D).  "MEMORY CHECK " is printed, then one ">" for every 64 KB that is read (24 in all),
-;      then " OK 512K" or " NG @xxxxx" (the first address that read back wrong: 5 hex digits) -- the boot goes on in either case.  About 4 s at 4 MHz.
+;      through window page D (D000-DFFF, kernel map index 1D).  "MEMORY CHECK " is printed, then one ">" for every 64 KB that is read (33 in all: 11 per pass),
+;      then " OK 704K" or " NG @xxxxx" (the first address that read back wrong: 5 hex digits) -- the boot goes on in either case.  About 4 s at 4 MHz.
 ;      r7 pass, r8 frame, r9 start of the counter, r10 pattern / value, r11 failed (0/1), r12 and r13 the first failing frame and offset.
 memtest:
         call  mt_drain                  ; the title is still in the UART's FIFO: the screen takes it from the UART as it goes out
@@ -332,7 +332,7 @@ mt_wa:  mov   r10,r9                    ; a counter that starts at a value of th
         dec   r3
         jne   1b
 mt_wn:  inc   r8
-        cmp   r8,#128
+        cmp   r8,#176
         jne   mt_w
         clr   r8                        ; ---- read all frames (a wrong word ends the check of its frame in this pass: only the first one is reported)
 mt_r:   call  mt_map
@@ -391,7 +391,7 @@ mt_rn:  inc   r8
         and   r0,#15
         jne   1f
         call  putg                      ; ">": 64 KB read
-1:      cmp   r8,#128
+1:      cmp   r8,#176
         jne   mt_r
         inc   r7
         cmp   r7,#3
@@ -489,7 +489,7 @@ mputs:  ldb   r0,[r6]+
         bra   mputs
 2:      ret
 msg_mem:    .asciz "MEMORY CHECK "
-msg_memok:  .asciz " OK 512K\n\n"
+msg_memok:  .asciz " OK 704K\n\n"
 msg_memng:  .asciz " NG @"
 msg_green:  .byte 0x1B, 0x5B, 0x33, 0x32, 0x6D, 0x3E, 0x1B, 0x5B, 0x30, 0x6D, 0
         .align 2

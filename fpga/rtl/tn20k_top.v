@@ -74,7 +74,7 @@ module tn20k_top (
     wire rst_n67 = rst67[1];
 
     wire        ram_req, ram_we, ram_byte, ram_ack;
-    wire [18:0] ram_addr;
+    wire [19:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
     wire        sdr_ready67;                         // the SDRAM is initialised (clk67 domain)
     reg  [1:0]  sdr_ready_s = 2'b00;                 // into the CPU clock domain

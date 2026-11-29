@@ -35,7 +35,7 @@ bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHA
 
 ## 実機(Tang Nano 9K)
 
-CPU を FPGA(GW1NR-9)に載せ、PSRAM(RAM 512 KB)、USB シリアル、SD カード、HDMI をつないだ版です(`docs/FPGA.md`)。
+CPU を FPGA(GW1NR-9)に載せ、PSRAM(RAM 704 KB)、USB シリアル、SD カード、HDMI をつないだ版です(`docs/FPGA.md`)。
 **CPU は仕様の 4 MHz**(PLL で 72 MHz を作り 1/18)、**UART は 9600 baud**(仕様の値)です。33.75 MHz で動く版(約 8 倍速)も選べます。
 
 ```sh
@@ -142,3 +142,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.24 | 2026-11-28 | YSD8003A 0.7(YSD8006 の実機確認に基づく: カードの大きさを CSD(CMD9)から取り `SD_DISK` をレジスタにする、書込みの範囲検査を RTL でも行う、`SD_DISK` の読出しは初期化の終わりまで待つ。YSD8003 は変更なし)。RTL `ysd8003.v` 0.2.4、試験 `t_sd8003a_c`(シミュレータと RTL、`tb_soc -csd`) |
 | 0.5.25 | 2026-11-28 | SORA のユーザ空間: YXE ヘッダのスタックの大きさをローダが読み(1 ページなら上限が D000 → E000)、SORA の BASIC のプログラム領域を 1800 → 7000 バイト、配列を 400 → 1000 個にした(`docs/OS.md` 0.11.0) |
 | 0.5.26 | 2026-11-28 | 回帰試験の並列版 `tests/run_par.sh`(`bash tests/run_par.sh`): `run_tests.sh` を節に切り、MK09 の 4 つの試験プログラムと FPGA(Verilator)の断片を同時に実行する。`run_tests.sh` は変えない。約 21 分 → 約 7 分(358 件合格。下限は `jwp_test.py`) |
+| 0.5.27 | 2026-11-29 | **RAM を 512 KB から 704 KB に拡張**(物理 00000-AFFFF。プログラム ROM の窓は 448 KB から 256 KB の B0000-EFFFF に。ISA の命令とページエントリは変えない。シミュレータ、SORA(176 フレーム、ROMFS は 0xB0000)、ブート ROM のメモリ検査(`OK 704K`)、RTL(`psram_if` `sdram_if` `ysd_soc` と NPU の DMA、GPU の面のアドレスを 20 ビットに)、`docs/ISA.md` 0.3.1 ほか) |

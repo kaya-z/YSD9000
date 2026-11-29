@@ -114,9 +114,9 @@ int main(void)
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR)); NPU_STATUS = 7;
     NPU_DMA_LOC = 0x7FFE; NPU_DMA_LEN = 4; run(NPU_DMA_IN);                                                                  /* beyond the local memory */
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR)); NPU_STATUS = 7;
-    NPU_DMA_LOC = 0; NPU_DMA_RAM_H = 7; NPU_DMA_RAM_L = 0xFFFE; NPU_DMA_LEN = 4; run(NPU_DMA_IN);                            /* beyond the RAM (512 KB) */
+    NPU_DMA_LOC = 0; NPU_DMA_RAM_H = 0xA; NPU_DMA_RAM_L = 0xFFFE; NPU_DMA_LEN = 4; run(NPU_DMA_IN);                          /* beyond the RAM (704 KB) */
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR)); NPU_STATUS = 7;
-    NPU_DMA_RAM_H = 8; NPU_DMA_RAM_L = 0; NPU_DMA_LEN = 2; run(NPU_DMA_IN);                                                  /* the RAM address has 19 bits */
+    NPU_DMA_RAM_H = 0x10; NPU_DMA_RAM_L = 0; NPU_DMA_LEN = 2; run(NPU_DMA_IN);                                               /* the RAM address has 20 bits */
     CHECK((NPU_STATUS & 7) == (NPU_DONE | NPU_ERR)); NPU_STATUS = 7;
     CHECK(lb(0x3000) == 0x5A);
     NPU_DMA_LOC = 0x4000; NPU_DMA_RAM_L = PHYS(&dst[200]); NPU_DMA_RAM_H = 1;

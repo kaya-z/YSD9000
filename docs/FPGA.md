@@ -5,7 +5,7 @@ YSD9000_poc を **Sipeed Tang Nano 9K**(Gowin GW1NR-LV9QN88PC6/I5)の上に作�
 > 先行実装として MC6809 版(sbc09)の Tang Nano 9K 設計を参考にした(読むだけで改変していない)。PSRAM コントローラ(Feng Zhou、Apache-2.0)は `fpga/vendor/psram/` にそのまま入れてある。PLL の設定と実機での PSRAM の注意点(81 MHz では動かない)は先行実装の記録による。
 
 ```
- 27MHz ─PLL─┬─ 72MHz ──▶ PSRAM コントローラ ──▶ 内蔵 PSRAM (RAM 512KB)         (33.75 MHz 版は 67.5 MHz と 33.75 MHz)
+ 27MHz ─PLL─┬─ 72MHz ──▶ PSRAM コントローラ ──▶ 内蔵 PSRAM (RAM 704KB)         (33.75 MHz 版は 67.5 MHz と 33.75 MHz)
             ├─ 72MHz 90° ▶ PSRAM クロックピン
             └─ 4MHz (= 72MHz / 18) ──▶ ysd_soc ─┬─ ysd9000_cpu  (16bit、MMU、特権/ユーザ、割込み)
                                      ├─ ブート ROM 8KB(F0000-F7FFF の窓の、ページ 0 と 7 だけ。ローダだけが入る)  / ブート RAM 16KB (F8000-FBFFF)
@@ -48,11 +48,11 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ```
 
 ## メモリマップ(物理)
-`docs/ISA.md` §8 のうち、プログラム ROM(80000-EFFFF)だけが無い(アクセスするとバスエラー。SORA の ROMFS モードは使えず、SD/UART から起動する DOS モードだけ)。
+`docs/ISA.md` §8 のうち、プログラム ROM(B0000-EFFFF)だけが無い(アクセスするとバスエラー。SORA の ROMFS モードは使えず、SD/UART から起動する DOS モードだけ)。
 
 | 範囲 | 実体 |
 |---|---|
-| 00000-7FFFF | PSRAM(RAM 512KB。電源投入時の内容は不定) |
+| 00000-AFFFF | PSRAM(RAM 704KB。電源投入時の内容は不定) |
 | F0000-F7FFF | ブート ROM(`kernel_fpga.hex` のページ 0 = リセットベクタと、ページ 7 = ローダ。8 KB だけ実体がある。ほかのページは 0。書込みはバスエラー。`ROM_FOLD=0` で 32 KB の全部(Verilator の適合試験用)) |
 | F8000-FBFFF | ブロック RAM(ブート RAM) |
 | FFC80-FFC87 / FFC90-FFC9F / FFCA0-FFCB1 / FFCB2-FFCB5 / FFCC0-FFCC7 | YSD8001 UART / YSD8002 タイマ / YSD8003 ストレージ / YSD8004 割込み / YSD8005 HDMI テキストディスプレイ |
@@ -139,7 +139,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 * BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
 ### メモリ検査(ブート ROM 1.1.0)
-FPGA 版のブート ROM(`fpga/boot/fboot.s`、`os/hal/sdboot.s` の `MEMTEST`)は、タイトルのあとに RAM(物理 00000〜7FFFF、512 KB)を検査する。sim09 の FPGA 版の `Memory >>>> OK 2048K` に合わせたもので、sim09 は CPU が動く前に RTL が行うが、こちらはブート ROM(ソフト)が行う。
+FPGA 版のブート ROM(`fpga/boot/fboot.s`、`os/hal/sdboot.s` の `MEMTEST`)は、タイトルのあとに RAM(物理 00000〜AFFFF、704 KB)を検査する。sim09 の FPGA 版の `Memory >>>> OK 2048K` に合わせたもので、sim09 は CPU が動く前に RTL が行うが、こちらはブート ROM(ソフト)が行う。
 ```
 YSD9000_poc boot ROM 1.1.0
 MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K
@@ -162,7 +162,7 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 - 画像を書き直すだけなら 2 つ目だけでよい(ビットストリームは 0 番地から 1 MB の手前に収まる)。ビットストリームを書き直したら、画像ももう一度書く。
 - 画像が書けたかは、シェルから YSD8005 の STATUS(物理 FFCC2)を読んで bit2 を見る。または HDMI に「漢字」を出す(UTF-8 の端末なら `echo 日本語` など)。
 - フラッシュのピン: CS 60、CLK 59、MOSI 61、MISO 62(ボードの SPI フラッシュ。構成が終わったあとは GPIO として使う。`build.sh` の `use_mspi_as_gpio`)。
-- PSRAM は CPU の RAM(0〜7FFFF)と漢字画像(200000〜)で分ける。要求元は 4 つ(CPU、復号器、グリフ読み出し器、ローダ)で、`ysd_psram_arb.v` が順に PSRAM のコントローラにつなぐ。
+- PSRAM は CPU の RAM(0〜AFFFF)と漢字画像(200000〜)で分ける。要求元は 4 つ(CPU、復号器、グリフ読み出し器、ローダ)で、`ysd_psram_arb.v` が順に PSRAM のコントローラにつなぐ。
 - 資源: 上の表(論理 89%、BSRAM 26/26、PSRAM 側の Fmax 74.1 MHz)。
 
 ## SD カードへの書込みの実機試験
@@ -205,3 +205,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.7 | 2026-10-24 | `TSTZ`(ISA 0.3.0)の後の資源と Fmax(論理 90%、CLS 96%。33.75 MHz 版の CPU 側の余裕は 0.04%) |
 | 0.2.8 | 2026-10-24 | `ysd_soc.v` のパラメータ `HDMI`(0: 画面を作らない)。Verilator のモデル `soc_nh` `soc_baud_nh`(約 2.2 倍速い)。FPGA の合成は変わらない |
 | 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(SORA が起動直後に panic した。SORA だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |
+| 0.3.0 | 2026-11-29 | RAM を 704 KB(00000-AFFFF)に拡張(`psram_if.v` と `ysd_soc.v` の RAM アドレスを 20 ビットに。プログラム ROM の窓は B0000-EFFFF)。ブート ROM のメモリ検査は `OK 704K` |

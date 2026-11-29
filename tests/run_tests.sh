@@ -135,10 +135,10 @@ run sieve
 run ipcdrv
 shutdown
 EOT
-out=$(bin/ysd-sim -q -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -q -F -R 700000 -P 20000 -L 0xB0000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
 chk() { echo "$out" | grep -q "$2" && ok "os: $1" || bad "os: $1" "$out"; }
 chk "boot banner: logo, version, mode, memory, server status" "SORA microkernel 0\.[0-9]*\.[0-9]*"
-chk "boot banner: memory line" "memory    : 512 KB RAM, [0-9]* KB free"
+chk "boot banner: memory line" "memory    : 704 KB RAM, [0-9]* KB free"
 chk "boot banner: server status lines" "\[ ok \] file system server (YFS)"
 chk "kernel boots, shell runs Forth" "3  ok"
 chk "user-defined words (compile in user mode)" "25  ok"
@@ -149,7 +149,7 @@ chk "C program: malloc/sbrk + compute (sieve)" "sieve: 1899 primes"
 chk "IPC stress (server + 2 clients, preemption)" "SRV: done after 301 requests"
 
 for pat in A5 5A; do
-    outf=$(bin/ysd-sim -q -I $pat -F -R 700000 -P 20000 -L 0x80000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
+    outf=$(bin/ysd-sim -q -I $pat -F -R 700000 -P 20000 -L 0xB0000:build/rom.bin -i build/os_in.txt -c 1500000000 build/os/kernel.hex 2>&1)
     echo "$outf" | grep -q "SRV: done after 301 requests" && echo "$outf" | grep -q "sieve: 1899 primes" && ok "os: boots and runs with -I $pat" || bad "os -I $pat" "$outf"
 done
 
@@ -249,7 +249,7 @@ printf '1 2 + .\nrun basic\n10 GOTO 10\nRUN\n\003PRINT 5\nSAVE "/t.bas"\nNEW\nLO
 outb=$(timeout 900 bin/ysd-sim -q -F -R 14000000 -P 20000 -sd 8003a -S $B/basic.img -i $B/basic_in.txt -c 8000000000 build/os/kernel.hex 2>&1 | tr -d '\r')
 echo "$outb" | grep -q "^7000 bytes free" && echo "$outb" | grep -q "?Break in 10" && echo "$outb" | grep -q "^ 5 $" && echo "$outb" | grep -q "^10 GOTO 10$" && echo "$outb" | grep -q " 83  89  97 " && ok "dos: basic (1 page stack, 7000 bytes of program): ^C break, SAVE / LOAD / LIST on the card, /bas/primes.bas" || bad "dos: basic" "$(echo "$outb" | tail -c 700)"
 # ROMFS fallbacks (program ROM loaded as usual): no card / blank card / bad header / corrupt kernel / corrupt programs / truncated card
-fb() { out=$(bin/ysd-sim -q -F -R 1500000 -P 20000 $2 -L 0x80000:build/rom.bin -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1)
+fb() { out=$(bin/ysd-sim -q -F -R 1500000 -P 20000 $2 -L 0xB0000:build/rom.bin -i $B/in_short.txt -c 3000000000 build/os/kernel.hex 2>&1)
        echo "$out" | grep -q "$3" && echo "$out" | grep -q "boot mode : ROMFS" && echo "$out" | grep -q "Hello from a C program in user mode" && ok "romfs fallback: $1" || bad "romfs fallback: $1" "$out"; }
 fb "no SD card" "" "SD card : not present, ROMFS mode"
 fb "blank card (no OS)" "-S $B/zero.img" "SD card : no OS found, ROMFS mode"
@@ -281,7 +281,7 @@ EOT
 fsrun() { bin/ysd-sim -q -F -P 20000 $1 -i $B/fs_in.txt -c 4000000000 build/os/kernel.hex 2>&1; }
 fschk() { echo "$out" | grep -q "$3" && ok "$1: $2" || bad "$1: $2" "$out"; }
 for mode in dos romfs; do
-    if [ $mode = dos ]; then out=$(fsrun "-R 12000000 -S build/disk.img"); else out=$(fsrun "-R 900000 -L 0x80000:build/rom.bin -S build/data.img"); fi
+    if [ $mode = dos ]; then out=$(fsrun "-R 12000000 -S build/disk.img"); else out=$(fsrun "-R 900000 -L 0xB0000:build/rom.bin -S build/data.img"); fi
     fschk $mode "ls lists the root directory" "^etc  <dir>"
     fschk $mode "ls /bin" "^sdhello "
     fschk $mode "cat a file of the card" "^SORA SD card: hello from /etc/motd"
@@ -293,16 +293,16 @@ for mode in dos romfs; do
 done
 out=$(fsrun "-R 12000000 -I A5 -S build/disk.img"); fschk dos "file system with -I A5" "fstest: PASS"
 # no card / a card without a YFS volume / broken executables
-out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
 fschk nocard "ls reports an I/O error" "I/O error (no card?)"
 fschk nocard "run of a card program fails cleanly" "no such program"
 fschk nocard "ROM programs still run" "Hello from a C program in user mode"
-out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/pat8.img -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S $B/pat8.img -i $B/fs_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
 fschk noyfs "ls reports no file system" "no YFS file system"
 head -c 100 build/uc/sdhello.yxe > $B/trunc.yxe
 bin/ysd-mkdisk -o $B/bad.img -a /bin/trunc=$B/trunc.yxe -a /bin/text=tests/sd/motd.txt -a /bin/sdnop=build/uc/sdnop.yxe
 printf 'run /bin/trunc\nrun /bin/text\nrun /bin/sdnop\nrun /bin/none\nls /bin\nshutdown\n' > $B/bad_in.txt
-out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S $B/bad.img -i $B/bad_in.txt -c 3000000000 build/os/kernel.hex 2>&1)
 [ "$(echo "$out" | grep -c 'no such program')" = "1" ] && [ "$(echo "$out" | grep -c 'cannot start program')" = "2" ] && echo "$out" | grep -q "^sdnop " && ok "truncated / text executables are rejected by the kernel, a missing one by the process server; the system keeps running" || bad "bad executables" "$out"
 
 echo "== memory-cycle timing (ysd-sim -mem, docs/MEMTIMING.md)"
@@ -339,14 +339,14 @@ wr() { bin/ysd-sim -q -F -P 20000 -i $B/fsw_in.txt -c 8000000000 "$@" build/os/k
 out=$(wr -R 12000000 -S build/disk.img)
 echo "$out" | grep -q "fswtest: PASS (read only" && ok "yfs: the YSD8003 (no write) refuses every change with FS_EROFS and the volume is readable" || bad "yfs read only (YSD8003)" "$out"
 bin/ysd-mkdisk -o $B/v1.img -f 0 -a /etc/motd=tests/sd/motd.txt -a /bin/fswtest=build/uc/fswtest.yxe 2>/dev/null
-out=$(wr -R 900000 -L 0x80000:build/rom.bin -sd 8003a -S $B/v1.img)
+out=$(wr -R 900000 -L 0xB0000:build/rom.bin -sd 8003a -S $B/v1.img)
 echo "$out" | grep -q "fswtest: PASS (read only" && ok "yfs: a version 1 volume (mkdisk -f 0) is read only on a YSD8003A too" || bad "yfs version 1 volume" "$out"
 cp build/disk.img $B/yw.img
 out=$(wr -R 12000000 -sd 8003a -sdw -S $B/yw.img)
 echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest (create, write, append, move/grow, truncate, directories, rename, unlink, full card, free space returned)" || bad "yfs fswtest (dos)" "$out"
 python3 tests/yfs_check.py $B/yw.img --expect '/keep=kept\n' --expect '/keepdir/a=A' >$B/ycheck.txt 2>&1 && ok "yfs: the image written by fswtest is consistent (bitmap = extents) and has the files that were left" || bad "yfs_check after fswtest" "$(cat $B/ycheck.txt)"
 cp build/data.img $B/yw2.img
-out=$(wr -R 900000 -L 0x80000:build/rom.bin -sd 8003a -sdw -S $B/yw2.img)
+out=$(wr -R 900000 -L 0xB0000:build/rom.bin -sd 8003a -sdw -S $B/yw2.img)
 echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest on the data card (ROMFS mode)" || bad "yfs fswtest (romfs)" "$out"
 python3 tests/yfs_check.py $B/yw2.img --expect '/keep=kept\n' >$B/ycheck.txt 2>&1 && ok "yfs: the data card is consistent after fswtest" || bad "yfs_check data card" "$(cat $B/ycheck.txt)"
 cp build/disk.img $B/yw3.img
@@ -409,7 +409,7 @@ printf 'run hello\n1 2 + .\n7 8 * .\nrun sieve\nprogs\nshutdown\n' > $B/rate2.tx
 lr() { bin/ysd-sim -R $2 -P 4167 $3 -i $4 -c 1500000000 build/os/kernel.hex 2>&1; }
 rchk() { echo "$out" | grep -q "$3" && ok "$1: $2" || bad "$1: $2" "$out"; }
 for mode in romfs dos; do
-    if [ $mode = romfs ]; then M="-L 0x80000:build/rom.bin"; R=20000000; else M="-S build/disk.img"; R=30000000; fi
+    if [ $mode = romfs ]; then M="-L 0xB0000:build/rom.bin"; R=20000000; else M="-S build/disk.img"; R=30000000; fi
     out=$(lr x $R "$M" $B/rate1.txt)
     rchk $mode "help at line rate" "^commands: ps"
     rchk $mode "ps at line rate" "^tid state prio parent program"
@@ -424,7 +424,7 @@ for mode in romfs dos; do
     rchk $mode "program after typed-ahead input" "sieve: 1899 primes"
     [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "$mode: no overrun while programs are loaded" || bad "$mode: overrun (programs)" "$out"
 done
-out=$(lr x 20000000 "-I A5 -L 0x80000:build/rom.bin" $B/rate1.txt); rchk romfs "help at line rate with -I A5" "^commands: ps"
+out=$(lr x 20000000 "-I A5 -L 0xB0000:build/rom.bin" $B/rate1.txt); rchk romfs "help at line rate with -I A5" "^commands: ps"
 
 echo "== process server (pm): names, policy, wait / exit codes, kill, process list"
 cat > $B/pm_in.txt <<'EOT'
@@ -436,7 +436,7 @@ shutdown
 EOT
 for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
-    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S build/data.img -i $B/pm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "pmtest: PASS" && ok "$mode: pmtest (spawn, run, wait, exit codes, kill, list, errors, policy)" || bad "$mode: pmtest" "$out"
     echo "$out" | grep -q "no such program (try: progs, ls /bin)" && ok "$mode: shell run reports an unknown program" || bad "$mode: unknown program" "$out"
     echo "$out" | tr -d "\r" | grep -q "^[0-9]*  [a-z]* *[0-9]*  [0-9]*  pm$" && echo "$out" | tr -d "\r" | grep -q "console$" && ok "$mode: ps lists names and parents from the process server" || bad "$mode: ps rows" "$out"
@@ -451,9 +451,9 @@ shutdown
 EOT
 for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
-    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S build/data.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "mmtest: PASS" && ok "$mode: mmtest (lazy heap, zero fill, quota kill, frames returned, kernel prefault, privileges)" || bad "$mode: mmtest" "$out"
-    echo "$out" | tr -d "\r" | grep -q "^memory: 512 KB total, [0-9]* KB free, [0-9]* KB reserved" && echo "$out" | tr -d "\r" | grep -q " mm$" && ok "$mode: free shows the system totals and per-task usage" || bad "$mode: free" "$out"
+    echo "$out" | tr -d "\r" | grep -q "^memory: 704 KB total, [0-9]* KB free, [0-9]* KB reserved" && echo "$out" | tr -d "\r" | grep -q " mm$" && ok "$mode: free shows the system totals and per-task usage" || bad "$mode: free" "$out"
     echo "$out" | grep -q "\[ ok \] memory server (pager)" && ok "$mode: boot status line for the memory server" || bad "$mode: mm status line" "$out"
 done
 out=$(bin/ysd-sim -q -I A5 -F -R 35000000 -P 20000 -S build/disk.img -i $B/mm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
@@ -463,7 +463,7 @@ echo "== shared memory (mm segments): attach, read-only mappings, deferred remov
 printf 'run shmtest\nshutdown\n' > $B/shm_in.txt
 for mode in dos romfs; do
     if [ $mode = dos ]; then out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1)
-    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
+    else out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S build/data.img -i $B/shm_in.txt -c 4000000000 build/os/kernel.hex 2>&1); fi
     echo "$out" | grep -q "shmtest: PASS" && ok "$mode: shmtest (two processes share frames, read-only mapping, sbrk limit, removal, no leak, privileges)" || bad "$mode: shmtest" "$out"
 done
 
@@ -472,8 +472,8 @@ printf 'progs\nls /rom\nrun /rom/hello\nshutdown\n' > $B/rom_in.txt
 for mode in dos romfs nocard; do
     case $mode in
       dos) out=$(bin/ysd-sim -q -F -R 35000000 -P 20000 -S build/disk.img -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
-      romfs) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -S build/data.img -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
-      nocard) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0x80000:build/rom.bin -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
+      romfs) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -S build/data.img -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
+      nocard) out=$(bin/ysd-sim -q -F -R 900000 -P 20000 -L 0xB0000:build/rom.bin -i $B/rom_in.txt -c 4000000000 build/os/kernel.hex 2>&1);;
     esac
     echo "$out" | grep -q "^3 hello" && echo "$out" | grep -q "^12 pm" && ok "$mode: progs lists the archive (ids and names) through /rom" || bad "$mode: progs" "$out"
     echo "$out" | grep -q "^hello [0-9]*" && echo "$out" | grep -q "^shmtest " && ok "$mode: ls /rom" || bad "$mode: ls /rom" "$out"
@@ -489,7 +489,7 @@ grep -q "t_uartfifo: PASS" $B/stderr.txt && ok "FIFO register behaviour: 16 entr
 [ "$(cat $B/stdout.txt)" = "abcdefghijklmnopqZ" ] && ok "TX FIFO: 17 of 40 back-to-back writes are sent (1 in the serializer + 16 queued), the rest dropped; order kept" || bad "TX FIFO stream" "$(cat $B/stdout.txt)"
 bin/ysd-sim -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "RX overruns.*FIFO was full): 4" && ok "simulator reports the 4 bytes dropped by the full RX FIFO" || bad "FIFO overrun report" "$(bin/ysd-sim -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null)"
 bin/ysd-sim -q -fifo none -P 4170 -i $B/in20.txt $B/t.hex 2>&1 >/dev/null | grep -q "FAIL" && ok "the same program fails on the single-byte UART (positive control)" || bad "positive control" ""
-out=$(bin/ysd-sim -fifo none -R 20000000 -P 4167 -c 60000000 -L 0x80000:build/rom.bin -i build/sd/rate1.txt build/os/kernel.hex 2>&1)
+out=$(bin/ysd-sim -fifo none -R 20000000 -P 4167 -c 60000000 -L 0xB0000:build/rom.bin -i build/sd/rate1.txt build/os/kernel.hex 2>&1)
 echo "$out" | grep -q "^commands: ps" && [ "$(echo "$out" | grep -c 'RX overruns')" = 0 ] && ok "OS on the single-byte UART (-fifo none): line-rate input still works (kernel fast path)" || bad "OS with -fifo none" "$out"
 echo "== FUZIX on the YSD9000_poc (needs the FUZIX sources: make fuzix-src)"
 if [ -f build/fuzix-src/.fetched ] && make fuzix-image >build/fuzix.make.log 2>&1; then
@@ -635,7 +635,7 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(timeout 300 build/fpga/soc_sdf/Vysd_soc -S build/hwtest/p8007.img -R 2 -b 60 -c 20000000 2>&1); echo "$out" | grep -q "^p8007: PASS" && ok "NPU board test p8007 as a kernel image: boots through the boot loader on the RTL (SDRAM model) and passes" || bad "p8007.img (RTL)" "$out"
     out=$(timeout 600 build/fpga/soc_sdf/Vysd_soc -S build/hwtest/p8007r.img -R 2 -b 60 -c 80000000 2>&1 | grep "^p8007r hash"); [ "$out" = "$outr" ] && ok "NPU board test p8007r as a kernel image: the same hash on the RTL as in the simulator ($out)" || bad "p8007r.img (RTL)" "$out"
     out=$(timeout 900 build/fpga/soc_sdf/Vysd_soc -S build/disk.img -R 2 -b 60 -c 100000000 2>&1)
-    echo "$out" | grep -q "^sora> " && echo "$out" | grep -q "512 KB RAM" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path: SORA boots from the SD card image to the shell with its RAM in the SDRAM model (all of the 512 KB, refresh, no protocol error)" || bad "SDRAM path boot" "$(echo "$out" | tail -5)"
+    echo "$out" | grep -q "^sora> " && echo "$out" | grep -q "704 KB RAM" && ! echo "$out" | grep -q "SDRAM ERROR" && ok "Tang Nano 20K RAM path: SORA boots from the SD card image to the shell with its RAM in the SDRAM model (all of the 512 KB, refresh, no protocol error)" || bad "SDRAM path boot" "$(echo "$out" | tail -5)"
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
@@ -665,21 +665,22 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
         out=$(timeout 1500 build/fpga/soc_baud_nh/Vysd_soc -l 3 -b 417 -g 0 -S $B/card16.img -i $B/in16.txt -R 110000000 -c 330000000 2>&1)
         n=$(echo "$out" | tr -d "\r" | grep -c "abcdefghijklmnopqrstuvwx")
         [ "$n" -ge 32 ] && echo "$out" | grep -q "exit port" && ok "fpga: MK09 (RTL, 9600 baud): 16 commands pasted at once all run (the receive ring in the kernel)" || bad "fpga: MK09 paste at 9600 baud" "lines with the text: $n of 32 $(echo "$out" | tail -c 300)"
-        # the memory test of the boot ROM of the board (fpga/boot/fboot.s, MEMTEST): 3 passes over the 512 KB RAM, 24 ">" and " OK 512K"; a RAM cell with a stuck bit is found (NG @address)
+        # the memory test of the boot ROM of the board (fpga/boot/fboot.s, MEMTEST): 3 passes over the 704 KB RAM, 33 ">" and " OK 704K"; a RAM cell with a stuck bit is found (NG @address)
         out=$(timeout 900 build/fpga/soc/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -c 100000000 -screen $B/mt.scr 2>&1 | tr -d "\r")
-        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K$" && echo "$out" | grep -A1 "OK 512K" | tail -1 | grep -q "^$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the boot ROM tests the RAM (MEMORY CHECK >>>>... OK 512K, a blank line) and goes on to load the OS" || bad "fpga: memory test" "$out"
-        # on the HDMI screen the title is whole, the 24 > are green (colour 2), the rest is white, and nothing is shown twice
+        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K$" && echo "$out" | grep -A1 "OK 704K" | tail -1 | grep -q "^$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the boot ROM tests the RAM (MEMORY CHECK >>>>... OK 704K, a blank line) and goes on to load the OS" || bad "fpga: memory test" "$out"
+        # on the HDMI screen the title is whole, the 33 > are green (colour 2), the rest is white, and nothing is shown twice
         python3 - $B/mt.scr <<'PY' && ok "fpga: the HDMI screen shows the memory check: the > in green, the other characters white, the title and the lines once" || bad "fpga: memory check on the screen" "$(head -c 300 $B/mt.scr)"
 import sys
 t = open(sys.argv[1]).read().split('\n')
 row = lambda r: ''.join(chr(int(t[r][i:i+4], 16)) for i in range(0, 320, 4)).rstrip()
 at = lambda r, c: int(t[25 + r][2 * c:2 * c + 2], 16)
-ok = row(1) == 'YSD9000_poc boot ROM 1.1.0' and row(2) == 'MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K' and row(3) == '' and row(4).startswith('  SD card')
-ok = ok and all(at(2, c) == 2 for c in range(13, 37)) and all(at(2, c) == 7 for c in list(range(0, 13)) + list(range(37, 45)))
+r0 = 0 if row(0).startswith('YSD9000_poc') else 1                      # (the screen scrolls by a line when the boot output fills all 25 rows)
+ok = row(r0) == 'YSD9000_poc boot ROM 1.1.0' and row(r0 + 1) == 'MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K' and row(r0 + 2) == '' and row(r0 + 3).startswith('  SD card')
+ok = ok and all(at(r0 + 1, c) == 2 for c in range(13, 46)) and all(at(r0 + 1, c) == 7 for c in list(range(0, 13)) + list(range(46, 54)))
 sys.exit(0 if ok else 1)
 PY
         out=$(timeout 900 build/fpga/soc_nh/Vysd_soc +rom=build/fpga/bootrom.mem -S build/disk.img -l 3 -X 0x12344 -c 100000000 2>&1 | tr -d "\r")
-        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
+        echo "$out" | grep -q "^MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> NG @12344$" && echo "$out" | grep -q "SD card : OS found" && ok "fpga: the memory test finds a RAM cell with a stuck bit (NG @12344) and the boot goes on" || bad "fpga: memory test (stuck bit)" "$out"
         # the board's PSRAM path in the RTL (fpga/sim soc_ps0: psram_if, arbiter, model of the PSRAM controller, PSRAM clock 18 x CPU clock; the CPU without its prefetch) gives the numbers that ysd-sim -mem is held to
         python3 fpga/scripts/hex2mem.py build/mem/mtime.hex build/mem/mtime.mem && python3 fpga/scripts/hex2mem.py build/mem/d100.hex build/mem/d100.mem
         timeout 900 build/fpga/soc_ps0/Vysd_soc +rom=build/mem/mtime.mem -c 14000000 > build/mem/mtime.rtl.txt 2>/dev/null

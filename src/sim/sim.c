@@ -661,7 +661,7 @@ static void npu_start(uint8_t cmd)
         bad = N == 0 || (X & 7) || X + CP > NPU_MEMSZ || (cmd == 3 && ((Y & 7) || Y + CP > NPU_MEMSZ));
     } else if (cmd == 4 || cmd == 5) {                                          /* DMA_IN: RAM -> local, DMA_OUT: local -> RAM (words; the RAM address is physical) */
         uint32_t ra = npu.dma[0] | ((uint32_t)npu.dma[1] << 16), la = npu.dma[2], len = npu.dma[3];
-        bad = len == 0 || (len & 1) || (ra & 1) || (la & 1) || npu.dma[1] > 7 || la + len > NPU_MEMSZ || ra + len > RAM_SIZE;
+        bad = len == 0 || (len & 1) || (ra & 1) || (la & 1) || npu.dma[1] > 15 || la + len > NPU_MEMSZ || ra + len > RAM_SIZE;
         if (!bad) {
             for (uint32_t i = 0; i < len; i++) { if (cmd == 4) npu_mem[la + i] = mem[ra + i]; else mem[ra + i] = npu_mem[la + i]; }
             clk = 3 + 2 * (len / 2);                                           /* (the RTL needs the clocks of the RAM: about 12 per word on the 20K) */
@@ -952,7 +952,7 @@ static void gpu_start(uint8_t cmd)
     case 8: case 9: {                                                          /* BLIT / BLITK: a rectangle from a surface or from the RAM, as if all of it were read first */
         unsigned src = gpu.q[0] & 3, w = gpu.q[3], h = gpu.q[4];
         int sx = (int16_t)gpu.q[1], sy = (int16_t)gpu.q[2];
-        uint32_t sa = gpu.q[5] | ((uint32_t)(gpu.q[6] & 7) << 16), pitch = gpu.q[7];
+        uint32_t sa = gpu.q[5] | ((uint32_t)(gpu.q[6] & 15) << 16), pitch = gpu.q[7];
         if (src == 3) { gpu.err = 1; gpu.done = 1; return; }
         static int16_t tmp[GPU_SURF];                                           /* the pixels read (-1: not copied) */
         int ilo = x0 < 0 ? -x0 : 0, ihi = (int)w - 1 < GPU_W - 1 - x0 ? (int)w - 1 : GPU_W - 1 - x0;
@@ -1205,7 +1205,7 @@ static struct {
 } mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1, 0 };
 static inline int mt_class(uint32_t pa)
 {
-    if (pa < 0x80000) return MT_RAM;
+    if (pa < RAM_SIZE) return MT_RAM;
     if (pa >= 0xFC000) return MT_IO;
     if (pa >= 0xF8000) return MT_BRAM;
     return MT_ROM;
@@ -1948,7 +1948,7 @@ static void usage(void)
         "  -P CLK      clocks between received characters (default 4167 = 9600 baud)\n"
         "  -B N        UART_BAUD reset value (default 416 = 9600 baud at 4 MHz; the board: 34 = 115200 baud); sets the default -P\n"
         "  -m FILE     symbol map (from ysd-ld -m) for profile\n"
-        "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0x80000:rom.bin)\n"
+        "  -L ADDR:FILE load a raw binary at physical ADDR (e.g. 0xB0000:rom.bin)\n"
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"

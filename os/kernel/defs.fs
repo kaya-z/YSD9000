@@ -132,12 +132,12 @@ $4000 CONSTANT PE_W
 $2000 CONSTANT PE_X
 $C000 CONSTANT PE_RW         \ V|W
 $A000 CONSTANT PE_RX         \ V|X
-$80   CONSTANT NPAGES        \ 512 KB of main RAM = 128 page frames
+$B0   CONSTANT NPAGES        \ 704 KB of main RAM = 176 page frames
 \ boot parameters handed over by the boot loader (os/hal/sdboot.s) in r0..r4 -> stored by boot.s
 VARIABLE boot_mode           \ 0 = ROMFS mode (kernel in the boot ROM, programs in the program ROM), 1 = DOS mode (loaded from SD)
 VARIABLE kbase_ppn           \ first physical frame of the kernel image (ROMFS mode: $F0 = boot ROM)
 VARIABLE kframes             \ number of kernel image frames mapped at logical 0
-VARIABLE prog_ppn            \ first frame of the program archive (ROMFS directory page)  ROMFS mode: $80, DOS mode: from the SD header
+VARIABLE prog_ppn            \ first frame of the program archive (ROMFS directory page)  ROMFS mode: $B0, DOS mode: from the SD header
 VARIABLE prog_frames         \ number of frames of the program archive
 VARIABLE rx_ppn              \ frame of the UART receive ring (kernel logical C000, also mapped into the console server)
 $FF   CONSTANT IO_PPN        \ I/O page (YSD8001/8002/8004 registers)

@@ -67,7 +67,7 @@ module tn9k_top (
     assign O_psram_ck_n = 2'b11;
 
     wire        ram_req, ram_we, ram_byte, ram_ack;
-    wire [18:0] ram_addr;
+    wire [19:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
     wire        ps_rd, ps_wr, ps_bw, ps_busy;
     wire [21:0] ps_addr;

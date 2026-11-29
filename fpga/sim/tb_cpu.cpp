@@ -49,7 +49,7 @@ static void load_hex(const char *path)
 enum { RG_NONE, RG_RAM, RG_ROM, RG_IO };
 static int region(uint32_t pa)
 {
-    if (pa < 0x80000) return RG_RAM;
+    if (pa < 0xB0000) return RG_RAM;
     if (pa < 0xF0000) return RG_ROM;
     if (pa < 0xF8000) return RG_ROM;
     if (pa >= 0xF8000 && pa < 0xFC000) return RG_RAM;

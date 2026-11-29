@@ -118,7 +118,7 @@ struct Sd {
 struct Stat { uint64_t n = 0, sum = 0, mn = ~0ull, mx = 0; };
 static Stat st[4][3];
 static uint64_t pagecnt[256];                // accesses per 4 KB page of the physical address space (the 8 high bits)                    // region (ROM, boot RAM, I/O, RAM) x (read, write, byte write)
-static const char *rname[4] = { "ROM  F0000-F7FFF", "BRAM F8000-FBFFF", "I/O   FFC80-FFFFF", "RAM  00000-7FFFF" };
+static const char *rname[4] = { "ROM  F0000-F7FFF", "BRAM F8000-FBFFF", "I/O   FFC80-FFFFF", "RAM  00000-AFFFF" };
 static const char *kname[3] = { "read", "write", "byte write" };
 
 int main(int argc, char **argv)
@@ -172,7 +172,7 @@ int main(int argc, char **argv)
         bool req = r->ysd_soc_ps__DOT__soc__DOT__b_req, ack = r->ysd_soc_ps__DOT__soc__DOT__b_ack;
         if (req && !pend && !ack) {
             uint32_t a = r->ysd_soc_ps__DOT__soc__DOT__b_addr;
-            reg_ = (a & 0x80000) == 0 ? 3 : (a >> 15) == 0x1E ? 0 : (a >> 14) == 0x3E ? 1 : 2;
+            reg_ = a < 0xB0000 ? 3 : (a >> 15) == 0x1E ? 0 : (a >> 14) == 0x3E ? 1 : 2;
             kind = r->ysd_soc_ps__DOT__soc__DOT__b_we ? (r->ysd_soc_ps__DOT__soc__DOT__b_byte ? 2 : 1) : 0;
             pagecnt[a >> 12]++;
             if (nacc >= logfrom && nacc < logfrom + 30) fprintf(stderr, "[%llu] clk %llu %s %05X\n", (unsigned long long)nacc, (unsigned long long)clk, r->ysd_soc_ps__DOT__soc__DOT__b_we ? "W" : "R", a);

@@ -24,7 +24,7 @@ int main(void)
 
     /* system numbers */
     CHECK(ysd_mm_info(&freef, &total, &reserved) == 0);
-    CHECK(total == 128 && freef > 20 && freef < total && reserved > 3);
+    CHECK(total == 176 && freef > 20 && freef < total && reserved > 3);
 
     /* demand paging in this task: sbrk only moves the break, the touch of each page faults and is served */
     CHECK(ysd_mm_usage(me, &f0, &q0, &s0) == 0 && q0 >= 4);

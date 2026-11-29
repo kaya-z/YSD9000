@@ -82,8 +82,8 @@ enum { VEC_RESET = 0, VEC_ILLEGAL = 1, VEC_PRIV = 2, VEC_ADDR = 3, VEC_PFAULT = 
 /* physical memory map */
 #define PHYS_MASK   0xFFFFFu
 #define RAM_BASE    0x00000u
-#define RAM_SIZE    0x80000u
-#define PROM_BASE   0x80000u
+#define RAM_SIZE    0xB0000u
+#define PROM_BASE   0xB0000u
 #define PROM_END    0xF0000u
 #define BROM_BASE   0xF0000u
 #define BROM_SIZE   0x08000u

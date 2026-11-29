@@ -21,7 +21,7 @@ module psram_if #(
     input  wire        req,
     input  wire        we,
     input  wire        isbyte,
-    input  wire [18:0] addr,
+    input  wire [19:0] addr,
     input  wire [15:0] wdata,
     output wire        ack,
     output reg  [15:0] rdata,
@@ -39,21 +39,21 @@ module psram_if #(
     reg       done;
     reg [1:0] req_s;
     reg       pre_v, rdop;                  // the read-ahead word is valid / the operation just done was a read
-    reg [17:0] pre_a;                       // its word address
+    reg [18:0] pre_a;                       // its word address
     reg [15:0] pre_d;
-    reg [18:0] cur;
+    reg [19:0] cur;
     reg        last;                        // cur is the last word of the RAM (nothing to read ahead)
-    wire [17:0] nxt = cur[18:1] + 18'd1;
-    wire       hit = SEQ && !we && pre_v && (pre_a == addr[18:1]);
+    wire [18:0] nxt = cur[19:1] + 19'd1;
+    wire       hit = SEQ && !we && pre_v && (pre_a == addr[19:1]);
     always @(posedge clk) begin
         req_s <= {req_s[0], req};
         if (!rst_n) begin st <= S_IDLE; done <= 1'b0; m0_req <= 1'b0; pre_v <= 1'b0; rdop <= 1'b0; end
         else case (st)
             S_IDLE: if (req_s[1]) begin
-                cur <= addr; last <= (addr[18:1] == 18'h3FFFF);
+                cur <= addr; last <= (addr[19:1] == 19'h57FFF);
                 if (hit) begin rdata <= pre_d; pre_v <= 1'b0; rdop <= 1'b1; done <= 1'b1; st <= S_DONE; end
                 else begin
-                    m0_addr <= {3'b0, addr}; m0_wdata <= wdata; m0_byte <= isbyte; m0_we <= we; m0_req <= 1'b1; st <= S_WAIT;
+                    m0_addr <= {2'b0, addr}; m0_wdata <= wdata; m0_byte <= isbyte; m0_we <= we; m0_req <= 1'b1; st <= S_WAIT;
                     pre_v <= 1'b0; rdop <= !we;
                 end
             end
@@ -63,7 +63,7 @@ module psram_if #(
                 st <= (SEQ && rdop && !last) ? S_PF : S_IDLE;
             end
             S_PF: begin                                              // the word after the one just read
-                m0_addr <= {3'b0, nxt, 1'b0}; m0_byte <= 1'b0; m0_we <= 1'b0; m0_req <= 1'b1;
+                m0_addr <= {2'b0, nxt, 1'b0}; m0_byte <= 1'b0; m0_we <= 1'b0; m0_req <= 1'b1;
                 pre_a <= nxt; st <= S_PFW;
             end
             S_PFW: if (m0_ack) begin m0_req <= 1'b0; pre_d <= m0_rdata; pre_v <= 1'b1; st <= S_IDLE; end

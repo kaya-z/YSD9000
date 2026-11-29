@@ -18,7 +18,7 @@
 #include <vector>
 #include <deque>
 
-static uint16_t ram[1 << 18];                    // 512 KB as words
+static uint16_t ram[1 << 19];                    // 1 MB as words (the RAM is 704 KB)
 static std::vector<uint8_t> sdimg;
 
 // ---- SD card (SPI mode 0) ----

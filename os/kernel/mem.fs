@@ -10,7 +10,7 @@
 \ ===========================================================================
 \  SORA memory management: page frames, kernel windows, user page maps
 \ ===========================================================================
-128 BYTES pg_used                  \ one byte per 4 KB frame of the 512 KB RAM
+176 BYTES pg_used                  \ one byte per 4 KB frame of the 704 KB RAM
 VARIABLE free_pages
 
 13 CONSTANT WIN_A                  \ kernel windows (pages D and E) for touching arbitrary physical pages

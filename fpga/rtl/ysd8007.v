@@ -23,7 +23,7 @@ module ysd8007 (
     // the RAM port of the DMA (the SoC's RAM port: a level request held until the acknowledge; the same protocol as sdram_if / psram_if; word accesses)
     output reg        m_req,
     output reg        m_we,
-    output reg [18:0] m_addr,
+    output reg [19:0] m_addr,
     output reg [15:0] m_wdata,
     input  wire       m_ack,
     input  wire [15:0] m_rdata
@@ -46,7 +46,7 @@ module ysd8007 (
     reg [2:0]  cmd_e;                       // 1 GEMV, 2 ARGMAX, 3 RELU, 4 DMA_IN, 5 DMA_OUT
     wire       dma = (cmd_e == 3'd4) || (cmd_e == 3'd5);
     reg [15:0] p_rl, p_rh, p_loc, p_len;    // DMA parameters: RAM address (low 16 bits, bits 18:16), the local address, the length in bytes
-    reg [18:0] d_ra;                        // the RAM address of the word
+    reg [19:0] d_ra;                        // the RAM address of the word
     reg [14:0] d_loc;                       // the local address of the word
     reg [15:0] d_wl;                        // words still to move
     reg [15:0] dw;                          // the word in flight
@@ -145,8 +145,8 @@ module ysd8007 (
     wire        bad_arg = (p_n == 16'd0) || bad_x;
     wire        bad_rel = (p_n == 16'd0) || bad_x || (p_y[2:0] != 3'd0) || ({2'b00, p_y[15:3]} + {1'b0, gw} > 16'd4096);
     wire [31:0] ld_end  = {17'd0, p_loc[14:0]} + {16'd0, p_len};
-    wire [31:0] ra_end  = {13'd0, p_rh[2:0], p_rl} + {16'd0, p_len};
-    wire        bad_dma = (p_len == 16'd0) || p_len[0] || p_rl[0] || p_loc[0] || p_loc[15] || (p_rh[15:3] != 13'd0) || (ld_end > 32'd32768) || (ra_end > 32'd524288);
+    wire [31:0] ra_end  = {12'd0, p_rh[3:0], p_rl} + {16'd0, p_len};
+    wire        bad_dma = (p_len == 16'd0) || p_len[0] || p_rl[0] || p_loc[0] || p_loc[15] || (p_rh[15:4] != 12'd0) || (ld_end > 32'd32768) || (ra_end > 32'd720896);
     wire        bad     = (cmd_e == 2'd1 || cmd_e == 3'd6) ? bad_gemv : (cmd_e == 2'd2) ? bad_arg : bad_rel;
 
     task finish;                                                  // the command is over: DONE
@@ -158,8 +158,8 @@ module ysd8007 (
             st <= IDLE; cmd_r <= 8'd0; done_r <= 1'b0; err_r <= 1'b0; addr <= 15'd0;
             p_a <= 16'd0; p_x <= 16'd0; p_y <= 16'd0; p_m <= 16'd0; p_n <= 16'd0; p_b <= 16'd0; p_sh <= 5'd0; p_fl <= 3'd0;
             r_res <= 16'd0; r_max <= 16'd0; cyc <= 16'd0; cmd_e <= 3'd0;
-            p_rl <= 16'd0; p_rh <= 16'd0; p_loc <= 16'd0; p_len <= 16'd0; m_req <= 1'b0; m_we <= 1'b0; m_addr <= 19'd0; m_wdata <= 16'd0;
-            d_ra <= 19'd0; d_loc <= 15'd0; d_wl <= 16'd0; dw <= 16'd0;
+            p_rl <= 16'd0; p_rh <= 16'd0; p_loc <= 16'd0; p_len <= 16'd0; m_req <= 1'b0; m_we <= 1'b0; m_addr <= 20'd0; m_wdata <= 16'd0;
+            d_ra <= 20'd0; d_loc <= 15'd0; d_wl <= 16'd0; dw <= 16'd0;
             v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; l1 <= 1'b0;
         end else begin
             // ---- the CPU side
@@ -243,7 +243,7 @@ module ysd8007 (
                 // ---- DMA: one word at a time.  DMA_IN (4): RAM -> local (request, wait, write the lanes).  DMA_OUT (5): local -> RAM (read the lanes, request, wait).
                 DCHK: begin
                     if (bad_dma) begin err_r <= 1'b1; done_r <= 1'b1; cyc <= 16'd0; st <= IDLE; end
-                    else begin d_ra <= {p_rh[2:0], p_rl}; d_loc <= p_loc[14:0]; d_wl <= {1'b0, p_len[15:1]}; st <= (cmd_e == 3'd4) ? DRQ : DR0; end
+                    else begin d_ra <= {p_rh[3:0], p_rl}; d_loc <= p_loc[14:0]; d_wl <= {1'b0, p_len[15:1]}; st <= (cmd_e == 3'd4) ? DRQ : DR0; end
                 end
                 DR0: st <= DR1;                                           // the address is on the memory: the word is there in the next clock
                 DR1: begin dw <= q_a[16*d_loc[2:1] +: 16]; st <= DRQ; end
@@ -251,7 +251,7 @@ module ysd8007 (
                 DWT: if (m_ack) begin m_req <= 1'b0; dw <= m_rdata; st <= (cmd_e == 3'd4) ? DWR : DGP; end
                 DWR: st <= DGP;                                           // (the lanes are written in this clock)
                 DGP: if (!m_ack) begin                                    // the access is over (the acknowledge fell): the next word
-                    d_ra <= d_ra + 19'd2; d_loc <= d_loc + 15'd2; d_wl <= d_wl - 16'd1;
+                    d_ra <= d_ra + 20'd2; d_loc <= d_loc + 15'd2; d_wl <= d_wl - 16'd1;
                     if (d_wl == 16'd1) finish; else st <= (cmd_e == 3'd4) ? DRQ : DR0;
                 end
                 FIN: begin r_res <= besti; r_max <= {{8{bestv[7]}}, bestv}; finish; end

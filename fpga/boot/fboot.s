@@ -10,7 +10,7 @@
 ; The boot loader of the FPGA build: os/hal/sdboot.s with the UART boot enabled.
         .equ  UARTBOOT, 1
         .ifndef NOMEMTEST               ; (fboot_sim.s: the Verilator models of the tests do not test the RAM: it takes too long there)
-        .equ  MEMTEST, 1               ; test the RAM after the title ("Memory >>>> OK 512K")
+        .equ  MEMTEST, 1               ; test the RAM after the title ("Memory >>>> OK 704K")
         .endif
         .include "fclk.s"              ; UART_WAIT: the length of the wait for an image on the UART (written by fpga/fpga.mk for the clock of the build)
 ; the boot ROM of the board holds the loader only: the vector table (every vector restarts the loader) and the loader

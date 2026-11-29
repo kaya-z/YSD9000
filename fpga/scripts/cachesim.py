@@ -13,7 +13,7 @@ fpga/timing/tn9k.tim (read 8, write 5); a hit costs 6 (the time of the boot RAM)
 import numpy as np, sys
 a=np.fromfile(sys.argv[1],dtype=np.uint32)
 pa=(a>>3).astype(np.int64); kind=(a&7).astype(np.int8)
-ram=pa<0x80000
+ram=pa<0xB0000
 TOTAL=float(sys.argv[2])               # total clocks of the run (ysd-sim -mem)
 pa=pa[ram]; kind=kind[ram]
 nrd=int(((kind==0)|(kind==3)).sum()); nwr=int(((kind==1)|(kind==2)).sum()); nf=int((kind==3).sum())

@@ -1,4 +1,4 @@
-# Tang Nano 20K への移植 v0.8
+# Tang Nano 20K への移植 v0.9
 
 <!-- 状態: v0.5 実機(Tang Nano 20K)でマシン全体を確認済み: SDRAM、ブート ROM、SD、SORA、NPU(p8007 / p8007r)、HDMI 画面と漢字。未確認: NPU の DMA、SDRAM の高速化 -->
 
@@ -8,7 +8,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 | 部分 | 内容 |
 |---|---|
 | クロック | **既定(`CPU_MHZ=4`): 27 MHz → 72 MHz(SDRAM コントローラ)、4 MHz(CPU と SoC = 72 MHz / 18。仕様のクロックで、9K の通常版と同じ)**。`CPU_MHZ=33`: 67.5 MHz と 33.75 MHz(9K の高速版と同じ。ビットストリームの名前に `_f`)。PLL は `fpga/rtl/tn20k_pll.v`(`FAST`) |
-| RAM 512 KB | パッケージ内の 32 ビット SDR SDRAM(64 Mbit)。`fpga/rtl/sdram_if.v`(CAS 2、バースト 1、アクセスごとに自動プリチャージ。1 アクセス 7 クロック) |
+| RAM 704 KB | パッケージ内の 32 ビット SDR SDRAM(64 Mbit)。`fpga/rtl/sdram_if.v`(CAS 2、バースト 1、アクセスごとに自動プリチャージ。1 アクセス 7 クロック) |
 | ブート ROM・ブート RAM | ブロック RAM(9K と同じ。ROM は折りたたんだ 8 KB) |
 | コンソール | BL616 の USB シリアル(9600 baud)。UART のピンは 69 / 70 |
 | SD カード | SPI モード(YSD8003A)。ピンは 81〜84 |
@@ -23,7 +23,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 
 ### sdram_if.v(画面なしの構成)
 - SoC の RAM ポート(`psram_if.v` と同じ:要求は応答まで保持するレベル、ワード読出し・ワード書込み・バイト書込み)を、CPU のクロックから 67.5 MHz のクロックへ渡す。
-- アドレス(バイト、19 ビット = 512 KB): SDRAM の 1 ワード(32 ビット)に RAM の 2 ワードが入る。`a = addr[18:2]`: 列 `a[7:0]`、バンク `a[9:8]`、行 `a[16:10]`。半分は `addr[1]`、バイト書込みのバイトは `addr[0]`(書込みデータは `wdata[7:0]`)。マスクは DQM。
+- アドレス(バイト、20 ビット = 704 KB: 00000-AFFFF): SDRAM の 1 ワード(32 ビット)に RAM の 2 ワードが入る。`a = addr[19:2]`: 列 `a[7:0]`、バンク `a[9:8]`、行 `a[17:10]`。半分は `addr[1]`、バイト書込みのバイトは `addr[0]`(書込みデータは `wdata[7:0]`)。マスクは DQM。
 - (`sdram_ctl.v` も同じ作りで、アドレスが 22 ビットになり、バイト書込みのバイトを PSRAM コントローラの約束(奇数アドレスは `din[15:8]`)で選ぶ。busy は初期化の間も高い。)
 - 初期化: 約 200 µs 待ち、PRECHARGE ALL、AUTO REFRESH 2 回、MODE REGISTER SET。完了まで SoC はリセットのまま(LED1)。
 - リフレッシュ: 440 クロック(6.5 µs)ごと。
@@ -96,7 +96,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 
 ### 4.3 段階 2〜4: マシン全体(画面なし)
 `SDRAM_PSDA=<段階 1 で選んだ位相> HDMI=0 make fpga20-bit` → `build/fpga/tn20k_nh/impl/pnr/ysd9000_tn20k_nh.fs`(`make` のターゲットは位相の変数を渡さないので、`sh fpga/scripts/build20k.sh` を直接使ってもよい)。SRAM に書いて UART を見る。
-1. **ブート ROM**: `YSD9000_poc boot ROM 1.1.0`、`MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K`(RAM 512 KB の検査。CPU が SDRAM 全体を読み書きする)。LED1(SYSTEM READY)が点灯。`NG @xxxxx` は SDRAM のアドレスの食い違い。
+1. **ブート ROM**: `YSD9000_poc boot ROM 1.1.0`、`MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K`(RAM 704 KB の検査。CPU が SDRAM 全体を読み書きする)。LED1(SYSTEM READY)が点灯。`NG @xxxxx` は SDRAM のアドレスの食い違い。
 2. **NPU の試験**(SD カードを抜く): `sh fpga/hwtest/npu.sh`(UART から試験の「カーネル」を起動する。`YSD_PORT`、`YSD_RESET` はこのスクリプトの先頭と `runimg.py` を見る。リセットの方法が分からなければ `YSD_RESET=` と空にして、スクリプトを先に起動してからボードの電源を入れ直す)。答えは `p8007: PASS` と `p8007r hash 23781 runs 468 errors 0`。SD カードに書いて起動することもできる(`npu.sh` の先頭の `dd`)。
 3. **OS**: SD カード(SORA か MK09 のイメージ)を入れて電源を入れる。LED2 が点灯し、OS が起動してシェルが出る。
 
@@ -122,3 +122,4 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 | 0.6 | 2026-11-28 | **SDRAM の行を開いたままにする**(`sdram_ctl.v` 0.2.0、`OPEN`。画面つきの構成): 同じ行へのアクセスは 7 → 5 クロック、別の行は PRECHARGE + ACTIVATE で 10 クロック、リフレッシュの前に全バンクを PRECHARGE。バンクは行ビットを折り畳んで決める(別のフレームのコードとデータが別のバンクに入る)。モデル(`sdram_model.v` 0.2.0)に tRAS / tWR / tRP の検査を追加。マイクロベンチマーク(RAM 上のコードの命令)は 5〜32% 速い。実機の `sieve`(SORA、5 回): 25,281,206 → 24,218,345 クロック(**−4.2%**。`SDRAM_OPEN=0` でビルドした版との比較)。`build20k.sh` に `SDRAM_OPEN=0` を追加 |
 | 0.7 | 2026-11-28 | **リセットボタン**: S1(ピン 88、押すと H。matenro の実機確認と同じ)で CPU と SoC をリセット(SDRAM、コントローラ、漢字イメージは残る)。離したあと約 2 ms リセットを保つ。実機で、SORA が動いている間に S1 を押すと再起動した(`uptime` が 1987 → 1023 ティック)。S2(ピン 87)は未使用。`tn20k.cst` に `s1` を追加 |
 | 0.8 | 2026-11-28 | **CPU クロックの既定を 4 MHz に変更**(仕様のクロック。これまで 33.75 MHz にしていたのはユーザーに相談しない誤りだった): SDRAM 72 MHz(27 × 8 / 3、VCO 576 MHz)、CPU = 72 MHz / 18(9K の通常版と同じ設定)。`build20k.sh` の `CPU_MHZ=4`(既定)/ `33`(33.75 MHz、`_f`)、`tn20k_4m.sdc`。トップのパラメータは `tn9k_top.v` と同じ(UART 416、周期 40000、SD 分周 4 / 0、`CPU_MERGE`)。実機: SORA が起動し、`sieve` は 5 回で 9,794,775 クロック(4 MHz で約 2.4 秒)。**72 MHz での SDRAM クロックの位相**(ボード試験): エラーなし 135°〜337.5°(`0110`〜`1111`)、112.5° は一部エラー、90° 以下は全滅。既定の 225°(`1010`)は範囲のほぼ中央で、そのまま。ボード試験(`build20k_test.sh`)も `CPU_MHZ` を持つ(既定 72 MHz) |
+| 0.9 | 2026-11-29 | RAM を 512 KB から 704 KB に(`sdram_if.v`: アドレス 20 ビット、行 `a[17:10]`)。ブート ROM のメモリ検査は `OK 704K`(`>` が 33 個) |

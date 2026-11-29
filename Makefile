@@ -213,7 +213,7 @@ $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/rom_dos.bin $(SDDE
 run-dos: $(BUILD)/os/kernel.hex $(BUILD)/disk.img $(YSIM)
 	$(YSIM) -sd 8003a -S $(BUILD)/disk.img $(BUILD)/os/kernel.hex      # (-sd 8003a: the card can be written; add -sdw to keep the changes in the image file)
 run-os: $(BUILD)/os/kernel.hex $(BUILD)/rom.bin $(YSIM)
-	$(YSIM) -L 0x80000:$(BUILD)/rom.bin $(BUILD)/os/kernel.hex
+	$(YSIM) -L 0xB0000:$(BUILD)/rom.bin $(BUILD)/os/kernel.hex
 
 # C programs for SORA user mode: os/user/<name>.c (or bench/<name>.c with -DOS_USER) -> build/uc/<name>.yxe
 $(BUILD)/uc/%.o: os/user/%.c $(YCC) $(YAS) lib/include/*.h os/include/*.h

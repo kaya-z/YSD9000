@@ -47,7 +47,7 @@ module ysd_soc_ps #(
 );
     `include "ysd8005_kanji.vh"
     wire        ram_req, ram_we, ram_byte, ram_ack;
-    wire [18:0] ram_addr;
+    wire [19:0] ram_addr;
     wire [15:0] ram_wdata, ram_rdata;
     wire        x1_req, x1_ack, x2_req, x2_ack;
     wire        g_req, g_we, g_ack, s_req, s_ack;

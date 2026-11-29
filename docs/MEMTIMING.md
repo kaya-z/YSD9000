@@ -18,10 +18,10 @@ bin/ysd-sim -mem fpga/timing/tn9k.tim image.hex        # Tang Nano 9K の実装(
 
 | キー | 領域(物理アドレス) |
 |---|---|
-| `rom.read` `rom.write` `rom.write8` | ブート ROM(F0000〜F7FFF)、プログラム ROM(80000〜EFFFF) |
+| `rom.read` `rom.write` `rom.write8` | ブート ROM(F0000〜F7FFF)、プログラム ROM(B0000〜EFFFF) |
 | `bram.*` | ブート RAM(F8000〜FBFFF) |
 | `io.*` | I/O ページ(FFC80〜)、YSD8F00(FFF00〜) |
-| `ram.*` | RAM(00000〜7FFFF) |
+| `ram.*` | RAM(00000〜AFFFF) |
 
 `read` は読み出し(フェッチとバイトの読み出しを含む)、`write` はワードの書込み、`write8` はバイトの書込み。
 
@@ -116,3 +116,4 @@ CPU の RTL 0.3.0 から、命令の最後でバスが空く所で次の 1 ワ�
 | 0.7.0 | 2026-10-24 | `TSTZ`(ISA 0.3.0)で `strcpy` `strcmp` が軽くなった: Dhrystone(RTL)先読みなし 487,213 → 463,913、先読みあり 418,698 → 398,298 クロック。ISA モデル 267,416 → 252,316 |
 | 0.8.0 | 2026-10-27 | 「実機との比較」を追加(MK09 の `ipcbench`:`-mem` なし 3240、`-mem` あり 9410、実機 6660 μs。`tn9k.tim` は先読みなしの値なので実機より遅く出る) |
 | 0.9.0 | 2026-10-27 | `ysd-cc` のレジスタ割り当て(使用回数の少ない区間から追い出す)で Dhrystone のコードが変わったので、RTL の値を取り直した: 先読みなし 463,913 → 460,625、先読みあり 398,298 → 394,010 クロック(`-mem` と RTL の一致は変わらない)。ISA モデル 252,316 → 250,523 |
+| 0.9.1 | 2026-11-29 | RAM を 704 KB(00000〜AFFFF)、プログラム ROM を B0000〜EFFFF に(`docs/ISA.md` 0.3.1) |
