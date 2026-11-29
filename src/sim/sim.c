@@ -796,7 +796,7 @@ static uint8_t gpu_fb[2][GPU_SURF];
 static struct {
     uint8_t  cmd, done, err, running, draw, show, show_next, flip, mode, palcnt, palr, palg, pidx, pdata;
     uint16_t p[5];                           /* X0 Y0 X1 Y1 COLOR (FD4C..FD54) */
-    uint16_t q[8];                           /* SRC SX SY W H SADDR_L SADDR_H SPITCH (FD64..FD72) */
+    uint16_t q[11];                          /* SRC SX SY W H SADDR_L SADDR_H SPITCH (FD64..FD72), X2 Y2 (FD74, FD76), RAMP (FD78) */
     uint32_t waddr, flip_frame;
     uint64_t busy_until;
     uint8_t  pal[256][3];
@@ -823,6 +823,7 @@ static void gpu_plot(int x, int y, uint8_t c)
 }
 static uint8_t gpu_px_read(uint32_t a) { return a < GPU_WSIZE ? (a < GPU_SURF ? gpu_fb[gpu.draw][a] : 0) : 0; }
 static void gpu_px_write(uint32_t a, uint8_t v) { if (a < GPU_SURF) gpu_fb[gpu.draw][a] = v; }
+static int64_t gpu_floordiv(int64_t a, int64_t b) { int64_t q = a / b; if ((a % b != 0) && (a < 0)) q--; return q; }          /* b > 0 */
 static void gpu_start(uint8_t cmd)
 {
     gpu_upd();
@@ -844,6 +845,93 @@ static void gpu_start(uint8_t cmd)
             if (e2 >= dy) { err += dy; x += sx; }
             if (e2 <= dx) { err += dx; y += sy; }
         }
+        break;
+    }
+    case 10: {                                                                 /* TRI: the pixels whose centre is inside (docs/YSD8008.md 4.7), exact integer arithmetic */
+        int x2 = (int16_t)gpu.q[8], y2 = (int16_t)gpu.q[9];
+        int64_t vx[3] = { x0, x1, x2 }, vy[3] = { y0, y1, y2 };
+        int64_t ea_x[3], ea_y[3], eb_y[3], edx[3], edy[3];                 /* the edges, from the upper end to the lower one; a flat edge is never used */
+        int64_t ymin = vy[0], ymax = vy[0];
+        for (int e = 0; e < 3; e++) {
+            int64_t ax = vx[e], ay = vy[e], bx = vx[(e + 1) % 3], by = vy[(e + 1) % 3];
+            if (ay > by) { int64_t t = ax; ax = bx; bx = t; t = ay; ay = by; by = t; }
+            ea_x[e] = ax; ea_y[e] = ay; eb_y[e] = by; edx[e] = bx - ax; edy[e] = by - ay;
+            if (vy[e] < ymin) ymin = vy[e];
+            if (vy[e] > ymax) ymax = vy[e];
+        }
+        uint32_t words = 0, rows = 0;
+        for (int64_t y = ymin < 0 ? 0 : ymin; y <= ymax - 1 && y < GPU_H; y++) {
+            int64_t cmin = 0, cmax = 0; int n = 0;
+            for (int e = 0; e < 3; e++) {
+                if (edy[e] == 0 || y < ea_y[e] || y >= eb_y[e]) continue;
+                int64_t k = y - ea_y[e], d = 2 * edy[e], t = edx[e] * (2 * k + 1) - edy[e];         /* ceil(t / d), d > 0 */
+                int64_t q = t / d; if (t % d != 0 && t > 0) q++;
+                int64_t c = ea_x[e] + q;
+                if (n == 0 || c < cmin) cmin = c;
+                if (n == 0 || c > cmax) cmax = c;
+                n++;
+            }
+            if (n < 2) continue;
+            int64_t xa = cmin, xb = cmax - 1;
+            if (xa < 0) xa = 0;
+            if (xb > GPU_W - 1) xb = GPU_W - 1;
+            rows++;
+            if (xa > xb) continue;
+            for (int64_t x = xa; x <= xb; x++) gpu_fb[gpu.draw][y * GPU_W + x] = c;
+            words += 2 + (uint32_t)(xb - xa + 1) / 4;
+        }
+        clk += rows * 4 + words;
+        break;
+    }
+    case 11: {                                                                 /* TRIA: TRI with anti-aliased edges (docs/YSD8008.md 4.8) */
+        int x2 = (int16_t)gpu.q[8], y2 = (int16_t)gpu.q[9];
+        uint8_t ramp = gpu.q[10] & 0xFF;
+        int64_t vx[3] = { x0, x1, x2 }, vy[3] = { y0, y1, y2 };
+        int64_t ea_x[3], ea_y[3], eb_y[3], edx[3], edy[3];
+        int64_t ymin = vy[0], ymax = vy[0];
+        for (int e = 0; e < 3; e++) {
+            int64_t ax = vx[e], ay = vy[e], bx = vx[(e + 1) % 3], by = vy[(e + 1) % 3];
+            if (ay > by) { int64_t t = ax; ax = bx; bx = t; t = ay; ay = by; by = t; }
+            ea_x[e] = ax; ea_y[e] = ay; eb_y[e] = by; edx[e] = bx - ax; edy[e] = by - ay;
+            if (vy[e] < ymin) ymin = vy[e];
+            if (vy[e] > ymax) ymax = vy[e];
+        }
+        uint32_t pixels = 0, rows = 0;
+        for (int64_t y = ymin < 0 ? 0 : ymin; y <= ymax - 1 && y < GPU_H; y++) {
+            int64_t L[4], R[4]; int ok = 1;
+            for (int i = 0; i < 4; i++) {
+                int n = 0; int64_t lo = 0, hi = 0;
+                for (int e = 0; e < 3; e++) {
+                    if (edy[e] == 0 || y < ea_y[e] || y >= eb_y[e]) continue;
+                    int64_t ss = 4 * (y - ea_y[e]) + i;
+                    int64_t xq = 16 * ea_x[e] + gpu_floordiv(2 * edx[e] * (2 * ss + 1), edy[e]);
+                    if (n == 0 || xq < lo) lo = xq;
+                    if (n == 0 || xq > hi) hi = xq;
+                    n++;
+                }
+                if (n < 2) { ok = 0; break; }
+                L[i] = lo; R[i] = hi;
+            }
+            if (!ok) continue;
+            rows++;
+            int64_t minL = L[0], maxR = R[0];
+            for (int i = 1; i < 4; i++) { if (L[i] < minL) minL = L[i]; if (R[i] > maxR) maxR = R[i]; }
+            int64_t xs = minL >> 4, xe = (maxR - 1) >> 4;                      /* arithmetic shifts: floor */
+            if (xs < 0) xs = 0;
+            if (xe > GPU_W - 1) xe = GPU_W - 1;
+            for (int64_t x = xs; x <= xe; x++) {
+                int64_t S = 0;
+                for (int i = 0; i < 4; i++) {
+                    int64_t hi = R[i] < 16 * x + 16 ? R[i] : 16 * x + 16, lo = L[i] > 16 * x ? L[i] : 16 * x, w = hi - lo;
+                    if (w > 0) S += w;
+                }
+                int lv = (int)((S + 2) >> 2);
+                if (lv == 0) continue;
+                gpu_fb[gpu.draw][y * GPU_W + x] = lv >= 16 ? c : (uint8_t)(ramp + lv);
+                pixels++;
+            }
+        }
+        clk += rows * 40 + pixels / 4 * 2 + pixels;
         break;
     }
     case 7:                                                                    /* HSPAN: FILL with Y1 = Y0 */
@@ -906,8 +994,8 @@ static uint8_t gpu_read8(uint32_t off)
     case 0x1C: w = gpu.running ? 0 : (gpu.waddr >> 16); break;
     case 0x1E: w = gpu.running ? 0 : gpu.pdata; break;
     case 0x22: w = (uint16_t)(cycles / GPU_FRAME); break;
-    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: w = gpu.q[(off - 0x24) >> 1]; break;
-    case 0x3C: w = 15; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT */
+    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: case 0x34: case 0x36: case 0x38: w = gpu.q[(off - 0x24) >> 1]; break;
+    case 0x3C: w = 63; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT, bit4 TRI, bit5 TRIA */
     case 0x3E: w = 0x8008; break;
     default: break;
     }
@@ -941,11 +1029,11 @@ static void gpu_write8(uint32_t off, uint8_t v)
     case 0x1A: if (!gpu.running) gpu.waddr = (gpu.waddr & ~(hi ? 0xFF00u : 0xFFu)) | ((uint32_t)v << (hi ? 8 : 0)); break;
     case 0x1C: if (!gpu.running && !hi) gpu.waddr = (gpu.waddr & 0xFFFF) | ((uint32_t)(v & 1) << 16); break;
     case 0x1E: if (!gpu.running && !hi) gpu.pdata = v; break;
-    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: {
+    case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: case 0x34: case 0x36: case 0x38: {
         if (gpu.running) break;
         unsigned r = (off - 0x24) >> 1;
         uint16_t w = hi ? (gpu.q[r] & 0xFF) | (v << 8) : (gpu.q[r] & 0xFF00) | v;
-        gpu.q[r] = r == 0 ? (w & 3) : r == 6 ? (w & 7) : w;                    /* SRC: 2 bits, SADDR_H: 3 bits */
+        gpu.q[r] = r == 0 ? (w & 3) : r == 6 ? (w & 7) : r == 10 ? (w & 0xFF) : w;      /* SRC: 2 bits, SADDR_H: 3 bits, RAMP: 8 bits */
         break;
     }
     default: break;

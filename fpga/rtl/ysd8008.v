@@ -1,8 +1,12 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.3.0
+// Version : 0.5.0
 // Date    : 2026-11-29
 // History :
+//   0.5.0  2026-11-29  TRIA (docs/YSD8008.md 0.6): a triangle with anti-aliased edges (4 sub-rows a row, 1/16 pixel, 16 levels: the pixels of the edges one by one as RAMP + level,
+//                      the inside by words); the edge walk of TRI is shared (scaled by 16 and a division by dy).  Register RAMP (FD78); FEATURES = 63.
+//   0.4.0  2026-11-29  TRI (docs/YSD8008.md 0.5): a filled triangle, the pixels whose centre is inside; exact integer edge walk (two divisions an edge, then a step a row), the rows
+//                      filled by words.  Registers X2, Y2 (FD74, FD76); FEATURES = 31.
 //   0.3.0  2026-11-29  BLIT and BLITK by words (docs/YSD8008.md 0.4): a row at a time, 4 destination pixels in one write (byte enables for the ends and the colour key), the source
 //                      words are read once (the lower word is the previous upper one).  About 9 clocks a pixel instead of about 40; the same result.
 //   0.2.0  2026-11-28  HSPAN, BLIT, BLITK (docs/YSD8008.md 0.3): a rectangle from a surface or from the RAM, as if it were all read first (the order of the rows and columns is chosen).
@@ -41,13 +45,14 @@ module ysd8008 (
     output wire        o_de, o_hs, o_vs,
     output wire [23:0] o_rgb
 );
-    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9;
+    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9, C_TRI = 8'd10, C_TRIA = 8'd11;
     // ================================================================ registers (the CPU clock)
     reg        running, done, err, aborting, flip, draw, show, show_next;
     reg [1:0]  mode;
     reg [7:0]  cmd_l, cmd_x, color, pidx, palr, palg, pdata;
     reg [1:0]  palcnt;
-    reg [15:0] x0, y0, x1, y1, fcnt;
+    reg [15:0] x0, y0, x1, y1, x2, y2, fcnt;
+    reg [7:0]  ramp;
     reg [1:0]  src;
     reg [15:0] bsx, bsy, bw, bh, spitch;
     reg [18:0] sad;
@@ -62,13 +67,13 @@ module ysd8008 (
     wire [7:0] pdata_e;
     always @(posedge clk) begin dn_s <= {dn_s[1:0], done_tog_e}; ab_s <= {ab_s[1:0], abort_ack_e}; fr_s <= {fr_s[1:0], frame_tog_p}; vb_s <= {vb_s[0], vbl_p}; end
     wire dn_ev = dn_s[2] ^ dn_s[1], ab_ev = ab_s[2] ^ ab_s[1], fr_ev = fr_s[2] ^ fr_s[1];
-    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_BLITK && !(wdata >= C_BLIT && src == 2'd3);
+    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_TRIA && !((wdata == C_BLIT || wdata == C_BLITK) && src == 2'd3);
     wire hi = a[0];
     always @(posedge clk) begin
         if (!rst_n) begin
             running <= 1'b0; done <= 1'b0; err <= 1'b0; aborting <= 1'b0; flip <= 1'b0; draw <= 1'b0; show <= 1'b0; show_next <= 1'b0; mode <= 2'd0;
             cmd_l <= 8'd0; cmd_x <= 8'd0; color <= 8'd0; pidx <= 8'd0; palcnt <= 2'd0; pdata <= 8'd0;
-            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 19'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
+            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; x2 <= 16'd0; y2 <= 16'd0; ramp <= 8'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 19'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
         end else begin
             if (fr_ev) begin
                 fcnt <= fcnt + 16'd1;
@@ -114,6 +119,9 @@ module ysd8008 (
             6'h2E: if (!running) sad[15:0] <= hi ? {wdata, sad[7:0]} : {sad[15:8], wdata};
             6'h30: if (!running && !hi) sad[18:16] <= wdata[2:0];
             6'h32: if (!running) spitch <= hi ? {wdata, spitch[7:0]} : {spitch[15:8], wdata};
+            6'h34: if (!running) x2 <= hi ? {wdata, x2[7:0]} : {x2[15:8], wdata};
+            6'h36: if (!running) y2 <= hi ? {wdata, y2[7:0]} : {y2[15:8], wdata};
+            6'h38: if (!running && !hi) ramp <= wdata;
             default: ;
             endcase
         end
@@ -145,7 +153,10 @@ module ysd8008 (
         6'h2E: w = sad[15:0];
         6'h30: w = {13'd0, sad[18:16]};
         6'h32: w = spitch;
-        6'h3C: w = 16'd15;
+        6'h34: w = x2;
+        6'h36: w = y2;
+        6'h38: w = {8'd0, ramp};
+        6'h3C: w = 16'd63;
         6'h3E: w = 16'h8008;
         default: w = 16'd0;
         endcase
@@ -161,11 +172,13 @@ module ysd8008 (
     assign abort_ack_e = abort_ack;
     reg [7:0]  pdata_r;
     assign pdata_e = pdata_r;
-    localparam [4:0] E_IDLE = 5'd0, E_LINIT = 5'd1, E_PLOT = 5'd2, E_ADDR = 5'd3, E_ADDR2 = 5'd4, E_WAIT = 5'd5, E_STEP = 5'd6, E_FINIT = 5'd7, E_FWORD = 5'd8,
+    localparam [5:0] E_IDLE = 5'd0, E_LINIT = 5'd1, E_PLOT = 5'd2, E_ADDR = 5'd3, E_ADDR2 = 5'd4, E_WAIT = 5'd5, E_STEP = 5'd6, E_FINIT = 5'd7, E_FWORD = 5'd8,
                      E_CADDR = 5'd9, E_WIN = 5'd10, E_DONE = 5'd11, E_ABORT = 5'd12, E_FINIT2 = 5'd13,
                      B_INIT = 5'd14, B_INIT2 = 5'd15, B_SKIP = 5'd16, W_ROW = 5'd17, W_ROW2 = 5'd18, W_ROW3 = 5'd19, W_ROW4 = 5'd20, W_RD1 = 5'd21, W_RDB = 5'd22, W_CMP = 5'd23,
-                     W_WR = 5'd24, W_NEXT = 5'd25;
-    reg [4:0]  st;
+                     W_WR = 5'd24, W_NEXT = 5'd25,
+                     T_I0 = 6'd26, T_S0 = 6'd27, T_S1 = 6'd28, T_S1B = 6'd29, T_DIV = 6'd30, T_DIVF = 6'd31, T_SNEXT = 6'd32, T_R0 = 6'd33, T_R1 = 6'd34, T_R2 = 6'd35, T_NROW = 6'd36, T_I1 = 6'd37, T_R1B = 6'd38, T_R1C = 6'd39, T_A2 = 6'd40, T_A3 = 6'd41, T_A4 = 6'd42, T_A5 = 6'd43, T_P0 = 6'd44, T_P1 = 6'd45, T_P2 = 6'd46, T_P3 = 6'd47,
+                     T_P4 = 6'd48, T_PNEXT = 6'd49, T_PFILLED = 6'd50;
+    reg [5:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
     reg signed [19:0] x, y, xe, ye, err_e, dx, dy, xa, xb, ya, yb;
@@ -185,6 +198,74 @@ module ysd8008 (
     reg [21:0] yys, yyd, kk, drow;
     reg [7:0]  mcur, mlast;                              // the word of the row (x >> 2)
     reg [31:0] wlo, whi;                                 // the two source words that cover the destination word
+    // TRI (docs/YSD8008.md, section 4.7): the pixels whose centre is inside.  Each edge (from its upper end to the lower one) crosses the row y at
+    // c = xa + ceil((dx (2k + 1) - dy) / (2 dy)), k = y - ya; q = c is stepped from row to row by (sq, sr) with the remainder r (exact integers; two divisions a edge at the start)
+    reg        tri_f, aa_f;
+    reg [7:0]  tri_c, ramp_e;
+    reg signed [23:0] al0, al1, al2, al3, ar0, ar1, ar2, ar3, minL, maxL, minR, maxR;
+    reg signed [19:0] xcur, pxend, xs_r, xe_r, xil, xih;
+    reg        subok, inter;
+    reg [1:0]  si;
+    reg signed [23:0] plo0, plo1, plo2, plo3, phi0, phi1, phi2, phi3;
+    reg [4:0]  ov0, ov1, ov2, ov3;
+    reg [4:0]  lvl;
+    reg [1:0]  ei;
+    reg signed [19:0] vxs0, vxs1, vxs2, vys0, vys1, vys2;
+    reg signed [19:0] e_ya0, e_ya1, e_ya2, e_yb0, e_yb1, e_yb2;
+    reg signed [23:0] e_q0, e_q1, e_q2, e_sq0, e_sq1, e_sq2;
+    reg [17:0] e_r0, e_r1, e_r2, e_sr0, e_sr1, e_sr2, e_d0, e_d1, e_d2;
+    reg signed [19:0] ta_x, ta_y, tb_x, tb_y, dxv, dyv, yrow, yend;
+    reg signed [23:0] cmin, cmax;
+    reg [1:0]  cnt_a;
+    reg        dvph, dv_neg;
+    reg [17:0] dv_n, dv_d, dv_q, dv_rem;
+    reg [4:0]  dv_cnt;
+    // the vertices and the edge (ei)
+    reg signed [19:0] ax_w, ay_w, bx_w, by_w;
+    always @* begin
+        case (ei)
+        2'd0: begin ax_w = vxs0; ay_w = vys0; bx_w = vxs1; by_w = vys1; end
+        2'd1: begin ax_w = vxs1; ay_w = vys1; bx_w = vxs2; by_w = vys2; end
+        default: begin ax_w = vxs2; ay_w = vys2; bx_w = vxs0; by_w = vys0; end
+        endcase
+    end
+    wire signed [19:0] ymin_w = (vys0 < vys1) ? ((vys0 < vys2) ? vys0 : vys2) : ((vys1 < vys2) ? vys1 : vys2);
+    wire signed [19:0] ymax_w = (vys0 > vys1) ? ((vys0 > vys2) ? vys0 : vys2) : ((vys1 > vys2) ? vys1 : vys2);
+    wire signed [19:0] yend_w = (ymax_w - 20'sd1 > 20'sd239) ? 20'sd239 : ymax_w - 20'sd1;
+    // the division (restoring, 18 bits) and its floor result for a signed numerator
+    wire [18:0] dv_t = {dv_rem, dv_n[17]};
+    wire signed [21:0] dxe = {{2{dxv[19]}}, dxv}, dye = {{2{dyv[19]}}, dyv};
+    wire signed [21:0] n1w = aa_f ? (dxe <<< 1) : (dxe + dye - 22'sd1);          // the numerators of the two divisions of an edge (TRI: dx + dy - 1 and 2 dx, TRIA: 2 dx and 4 dx)
+    wire signed [21:0] n2w = aa_f ? (dxe <<< 2) : (dxe <<< 1);
+    wire signed [23:0] dq_s = dv_neg ? ((dv_rem != 18'd0) ? ~{6'b000000, dv_q} : -{6'b000000, dv_q}) : {6'b000000, dv_q};
+    wire signed [23:0] qbase = aa_f ? $signed({ta_x, 4'b0000}) : $signed({{4{ta_x[19]}}, ta_x});
+    wire [17:0]        dr_s = (dv_neg && dv_rem != 18'd0) ? dv_d - dv_rem : dv_rem;
+    // the edge (ei) in the row loop
+    reg signed [19:0] cya, cyb;
+    reg signed [23:0] cq, csq;
+    reg [17:0] cr, csr, cd;
+    always @* begin
+        case (ei)
+        2'd0: begin cya = e_ya0; cyb = e_yb0; cq = e_q0; csq = e_sq0; cr = e_r0; csr = e_sr0; cd = e_d0; end
+        2'd1: begin cya = e_ya1; cyb = e_yb1; cq = e_q1; csq = e_sq1; cr = e_r1; csr = e_sr1; cd = e_d1; end
+        default: begin cya = e_ya2; cyb = e_yb2; cq = e_q2; csq = e_sq2; cr = e_r2; csr = e_sr2; cd = e_d2; end
+        endcase
+    end
+    wire        c_act  = (cya <= yrow) && (yrow < cyb);
+    // the step of an edge in three clocks (the adders, then the compare, then the write): the long path of one clock is cut
+    reg signed [23:0] lq2;
+    reg [18:0] lrn;
+    reg [17:0] ld, lrs;
+    reg        lact, lwrap;
+    // TRIA
+    reg signed [23:0] sl_w, sr_w;
+    always @* begin
+        case (si) 2'd0: begin sl_w = al0; sr_w = ar0; end 2'd1: begin sl_w = al1; sr_w = ar1; end 2'd2: begin sl_w = al2; sr_w = ar2; end default: begin sl_w = al3; sr_w = ar3; end endcase
+    end
+    wire signed [23:0] xpix = {xcur, 4'b0000};
+    wire [6:0] ovsum = {2'b00, ov0} + {2'b00, ov1} + {2'b00, ov2} + {2'b00, ov3};
+    wire signed [23:0] c_l  = (cmin < 0) ? 24'sd0 : cmin;
+    wire signed [23:0] c_r  = (cmax - 24'sd1 > 24'sd319) ? 24'sd319 : cmax - 24'sd1;
     wire signed [19:0] ihi_a = $signed({4'd0, bw_e}) - 20'sd1, ihi_b = 20'sd319 - x;
     wire signed [19:0] jhi_a = $signed({4'd0, bh_e}) - 20'sd1, jhi_b = 20'sd239 - y;
     wire signed [31:0] ram_hi = 32'sh0007FFFF - $signed(rowa);          // the last pixel of the row below 0x80000 (negative: none)
@@ -213,7 +294,8 @@ module ysd8008 (
             E_IDLE: begin
                 if (abort_pend || ab_ev_e) st <= E_ABORT;
                 else if (go_ev) begin
-                    cmd_e <= cmd_x; c_e <= color; draw_e <= draw;
+                    cmd_e <= cmd_x; tri_f <= (cmd_x == C_TRI || cmd_x == C_TRIA); aa_f <= (cmd_x == C_TRIA); tri_c <= color; ramp_e <= ramp; c_e <= color; draw_e <= draw;
+                    vxs0 <= {{4{x0[15]}}, x0}; vys0 <= {{4{y0[15]}}, y0}; vxs1 <= {{4{x1[15]}}, x1}; vys1 <= {{4{y1[15]}}, y1}; vxs2 <= {{4{x2[15]}}, x2}; vys2 <= {{4{y2[15]}}, y2};
                     src_e <= src; sx_e <= {{4{bsx[15]}}, bsx}; sy_e <= {{4{bsy[15]}}, bsy}; bw_e <= bw; bh_e <= bh; sad_e <= sad; pit_e <= spitch;
                     x <= {{4{x0[15]}}, x0}; y <= {{4{y0[15]}}, y0}; xe <= {{4{x1[15]}}, x1}; ye <= {{4{y1[15]}}, y1}; wa_e <= waddr; cnt <= 15'd0;
                     case (cmd_x)
@@ -222,6 +304,7 @@ module ysd8008 (
                     C_FILL:  st <= E_FINIT;
                     C_HSPAN: begin cmd_e <= C_FILL; ye <= {{4{y0[15]}}, y0}; st <= E_FINIT; end
                     C_BLIT, C_BLITK: st <= B_INIT;
+                    C_TRI, C_TRIA: st <= T_I0;
                     C_CLS:   st <= E_CADDR;
                     default: st <= E_WIN;
                     endcase
@@ -253,9 +336,10 @@ module ysd8008 (
                 end else if (abort_pend) st <= E_ABORT;
                 else case (cmd_e)
                 C_LINE: st <= E_STEP;
+                C_PIXEL: st <= tri_f ? T_PNEXT : E_DONE;
                 C_FILL: begin
                     if (xend >= xb) begin
-                        if (y >= yb) st <= E_DONE;
+                        if (y >= yb) st <= tri_f ? (aa_f ? T_PFILLED : T_NROW) : E_DONE;
                         else begin y <= y + 20'sd1; x <= xa; st <= E_FWORD; end
                     end else begin x <= xend + 20'sd1; st <= E_FWORD; end
                 end
@@ -388,6 +472,150 @@ module ysd8008 (
                     else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= W_ROW; end
                 end
             end
+            // ---- TRI
+            T_I0: begin                                    // the rows: from the top vertex to the bottom one or the row 239 (the rows above the picture are only stepped)
+                yrow <= ymin_w; yend <= yend_w; ei <= 2'd0;
+                st <= T_I1;
+            end
+            T_I1: st <= (yend < 20'sd0 || yrow > yend) ? E_DONE : T_S0;
+            T_S0: begin                                    // the edge ei from its upper end to the lower one
+                if (ay_w > by_w) begin ta_x <= bx_w; ta_y <= by_w; tb_x <= ax_w; tb_y <= ay_w; end
+                else begin ta_x <= ax_w; ta_y <= ay_w; tb_x <= bx_w; tb_y <= by_w; end
+                st <= T_S1;
+            end
+            T_S1: begin
+                dxv <= tb_x - ta_x; dyv <= tb_y - ta_y;
+                case (ei) 2'd0: begin e_ya0 <= ta_y; e_yb0 <= tb_y; end 2'd1: begin e_ya1 <= ta_y; e_yb1 <= tb_y; end default: begin e_ya2 <= ta_y; e_yb2 <= tb_y; end endcase
+                st <= T_S1B;
+            end
+            T_S1B: begin                                   // a flat edge is never used; the first division: floor((dx + dy - 1) / (2 dy)) and its remainder
+                if (dyv == 20'sd0) st <= T_SNEXT;
+                else begin
+                    dv_neg <= n1w < 22'sd0;
+                    dv_n   <= (n1w < 22'sd0) ? -n1w : n1w;
+                    dv_d   <= aa_f ? dyv[17:0] : {dyv[16:0], 1'b0}; dv_rem <= 18'd0; dv_q <= 18'd0; dv_cnt <= 5'd0; dvph <= 1'b0;
+                    st <= T_DIV;
+                end
+            end
+            T_DIV: begin
+                if (dv_cnt == 5'd18) st <= T_DIVF;
+                else begin
+                    if (dv_t >= {1'b0, dv_d}) begin dv_rem <= dv_t[17:0] - dv_d; dv_q <= {dv_q[16:0], 1'b1}; end
+                    else begin dv_rem <= dv_t[17:0]; dv_q <= {dv_q[16:0], 1'b0}; end
+                    dv_n <= {dv_n[16:0], 1'b0}; dv_cnt <= dv_cnt + 5'd1;
+                end
+            end
+            T_DIVF: begin
+                if (!dvph) begin                           // c at the first row: xa + floor(...), the remainder; then the second division: 2 dx / (2 dy) (the step)
+                    case (ei)
+                    2'd0: begin e_q0 <= qbase + dq_s; e_r0 <= dr_s; end
+                    2'd1: begin e_q1 <= qbase + dq_s; e_r1 <= dr_s; end
+                    default: begin e_q2 <= qbase + dq_s; e_r2 <= dr_s; end
+                    endcase
+                    dv_neg <= dxv < 20'sd0; dv_n <= (n2w < 22'sd0) ? -n2w : n2w;
+                    dv_rem <= 18'd0; dv_q <= 18'd0; dv_cnt <= 5'd0; dvph <= 1'b1;
+                    st <= T_DIV;
+                end else begin
+                    case (ei)
+                    2'd0: begin e_sq0 <= dq_s; e_sr0 <= dr_s; e_d0 <= dv_d; end
+                    2'd1: begin e_sq1 <= dq_s; e_sr1 <= dr_s; e_d1 <= dv_d; end
+                    default: begin e_sq2 <= dq_s; e_sr2 <= dr_s; e_d2 <= dv_d; end
+                    endcase
+                    st <= T_SNEXT;
+                end
+            end
+            T_SNEXT: begin
+                if (ei == 2'd2) st <= T_R0;
+                else begin ei <= ei + 2'd1; st <= T_S0; end
+            end
+            T_R0: begin ei <= 2'd0; cnt_a <= 2'd0; si <= 2'd0; subok <= 1'b1; st <= T_R1; end
+            T_R1: begin                                    // the edge ei in the row yrow: its c (and the sums of the step)
+                lact <= c_act; lq2 <= cq + csq; lrn <= {1'b0, cr} + {1'b0, csr}; ld <= cd;
+                if (c_act) begin
+                    cmin <= (cnt_a == 2'd0 || cq < cmin) ? cq : cmin;
+                    cmax <= (cnt_a == 2'd0 || cq > cmax) ? cq : cmax;
+                    cnt_a <= cnt_a + 2'd1;
+                end
+                st <= T_R1B;
+            end
+            T_R1B: begin                                   // the remainder wraps?
+                lwrap <= lrn >= {1'b0, ld}; lrs <= lrn[17:0] - ld;
+                st <= T_R1C;
+            end
+            T_R1C: begin                                   // the edge one row on
+                if (lact) begin
+                    case (ei)
+                    2'd0: begin e_q0 <= lq2 + (lwrap ? 24'sd1 : 24'sd0); e_r0 <= lwrap ? lrs : lrn[17:0]; end
+                    2'd1: begin e_q1 <= lq2 + (lwrap ? 24'sd1 : 24'sd0); e_r1 <= lwrap ? lrs : lrn[17:0]; end
+                    default: begin e_q2 <= lq2 + (lwrap ? 24'sd1 : 24'sd0); e_r2 <= lwrap ? lrs : lrn[17:0]; end
+                    endcase
+                end
+                if (ei == 2'd2) st <= aa_f ? T_A2 : T_R2; else begin ei <= ei + 2'd1; st <= T_R1; end
+            end
+            T_R2: begin                                    // the row: from c_min to c_max - 1, clipped
+                if (abort_pend) st <= E_ABORT;
+                else if (cnt_a == 2'd2 && yrow >= 20'sd0 && c_l <= c_r) begin
+                    cmd_e <= C_FILL; xa <= c_l; xb <= c_r; ya <= yrow; yb <= yrow; x <= c_l; y <= yrow;
+                    st <= E_FWORD;
+                end else st <= T_NROW;
+            end
+            T_NROW: begin
+                if (yrow >= yend) st <= E_DONE;
+                else begin yrow <= yrow + 20'sd1; st <= T_R0; end
+            end
+            // ---- TRIA: the four sub-rows of a row (L, R of each), then the pixels of the row: the inside by words, the pixels near the edges one by one
+            T_A2: begin                                    // the sub-row si: the smaller and the larger crossing
+                case (si) 2'd0: begin al0 <= cmin; ar0 <= cmax; end 2'd1: begin al1 <= cmin; ar1 <= cmax; end 2'd2: begin al2 <= cmin; ar2 <= cmax; end default: begin al3 <= cmin; ar3 <= cmax; end endcase
+                if (cnt_a != 2'd2) subok <= 1'b0;
+                if (si == 2'd3) begin si <= 2'd0; st <= T_A3; end
+                else begin si <= si + 2'd1; ei <= 2'd0; cnt_a <= 2'd0; st <= T_R1; end
+            end
+            T_A3: begin                                    // the smallest and the largest L and R of the four sub-rows
+                if (si == 2'd0) begin minL <= al0; maxL <= al0; minR <= ar0; maxR <= ar0; end
+                else begin
+                    minL <= (sl_w < minL) ? sl_w : minL; maxL <= (sl_w > maxL) ? sl_w : maxL;
+                    minR <= (sr_w < minR) ? sr_w : minR; maxR <= (sr_w > maxR) ? sr_w : maxR;
+                end
+                if (si == 2'd3) begin si <= 2'd0; st <= T_A4; end else si <= si + 2'd1;
+            end
+            T_A4: begin
+                xs_r <= minL >>> 4; xe_r <= (maxR - 24'sd1) >>> 4; xil <= (maxL + 24'sd15) >>> 4; xih <= (minR >>> 4) - 24'sd1;
+                st <= T_A5;
+            end
+            T_A5: begin
+                xcur <= (xs_r < 0) ? 20'sd0 : xs_r; pxend <= (xe_r > 20'sd319) ? 20'sd319 : xe_r; inter <= (xil <= xih);
+                st <= (!subok || yrow < 20'sd0) ? T_NROW : T_P0;
+            end
+            T_P0: begin
+                if (abort_pend) st <= E_ABORT;
+                else if (xcur > pxend) st <= T_NROW;
+                else if (inter && xcur >= xil && xcur <= xih) begin          // inside: all four sub-rows cover the whole pixel, up to xih
+                    cmd_e <= C_FILL; xa <= xcur; xb <= (xih < pxend) ? xih : pxend; ya <= yrow; yb <= yrow; x <= xcur; y <= yrow; c_e <= tri_c;
+                    st <= E_FWORD;
+                end else st <= T_P1;
+            end
+            T_P1: begin                                    // the part of the pixel (16 x .. 16 x + 16) that each sub-row covers: from plo to phi
+                plo0 <= (al0 > xpix) ? al0 : xpix; phi0 <= (ar0 < xpix + 24'sd16) ? ar0 : xpix + 24'sd16;
+                plo1 <= (al1 > xpix) ? al1 : xpix; phi1 <= (ar1 < xpix + 24'sd16) ? ar1 : xpix + 24'sd16;
+                plo2 <= (al2 > xpix) ? al2 : xpix; phi2 <= (ar2 < xpix + 24'sd16) ? ar2 : xpix + 24'sd16;
+                plo3 <= (al3 > xpix) ? al3 : xpix; phi3 <= (ar3 < xpix + 24'sd16) ? ar3 : xpix + 24'sd16;
+                st <= T_P2;
+            end
+            T_P2: begin
+                ov0 <= (phi0 > plo0) ? phi0[4:0] - plo0[4:0] : 5'd0; ov1 <= (phi1 > plo1) ? phi1[4:0] - plo1[4:0] : 5'd0;
+                ov2 <= (phi2 > plo2) ? phi2[4:0] - plo2[4:0] : 5'd0; ov3 <= (phi3 > plo3) ? phi3[4:0] - plo3[4:0] : 5'd0;
+                st <= T_P3;
+            end
+            T_P3: begin lvl <= (ovsum + 7'd2) >> 2; st <= T_P4; end
+            T_P4: begin                                    // level 0: nothing; 16: COLOR; 1 .. 15: RAMP + level
+                if (lvl == 5'd0) st <= T_PNEXT;
+                else begin
+                    x <= xcur; y <= yrow; c_e <= (lvl >= 5'd16) ? tri_c : ramp_e + {4'd0, lvl[3:0]}; cmd_e <= C_PIXEL;
+                    st <= E_ADDR;
+                end
+            end
+            T_PNEXT: begin xcur <= xcur + 20'sd1; st <= T_P0; end
+            T_PFILLED: begin xcur <= xb + 20'sd1; st <= T_P0; end
             E_DONE: begin done_tog <= ~done_tog; st <= E_IDLE; end
             E_ABORT: begin abort_ack <= ~abort_ack; abort_pend <= 1'b0; st <= E_IDLE; end
             default: st <= E_IDLE;

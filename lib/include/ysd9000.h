@@ -101,6 +101,9 @@
 #define GPU_SADDR_L (*(volatile unsigned int *)0xFD6E)    /* SRC = 2: the physical RAM address of the top left pixel */
 #define GPU_SADDR_H (*(volatile unsigned int *)0xFD70)
 #define GPU_SPITCH  (*(volatile unsigned int *)0xFD72)    /* SRC = 2: bytes from a row to the next */
+#define GPU_X2      (*(volatile unsigned int *)0xFD74)    /* TRI: the third vertex (signed 16 bits) */
+#define GPU_Y2      (*(volatile unsigned int *)0xFD76)
+#define GPU_RAMP    (*(volatile unsigned int *)0xFD78)    /* TRIA: the first index of the 16 colours of the edges (RAMP + 1 .. RAMP + 15: from the background to COLOR) */
 #define GPU_FEATURES (*(volatile unsigned int *)0xFD7C)
 #define GPU_ID      (*(volatile unsigned int *)0xFD7E)    /* 0x8008 */
 #define GPU_PIXEL 1
@@ -112,6 +115,8 @@
 #define GPU_HSPAN 7                                       /* X0..X1 on the row Y0 */
 #define GPU_BLIT  8                                       /* W x H from SRC to (X0, Y0) */
 #define GPU_BLITK 9                                       /* the same, the pixels equal to COLOR are not copied */
+#define GPU_TRIA  11                                      /* TRI with anti-aliased edges: the edge pixels are RAMP + 1 .. RAMP + 15 (the part of the pixel that is inside) */
+#define GPU_TRI   10                                      /* a filled triangle (X0,Y0) (X1,Y1) (X2,Y2): the edges as LINE draws them, every row between its edge pixels */
 #define GPU_BUSY  1
 #define GPU_DONE  2
 #define GPU_ERR   4
