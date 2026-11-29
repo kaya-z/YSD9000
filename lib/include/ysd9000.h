@@ -104,6 +104,9 @@
 #define GPU_X2      (*(volatile unsigned int *)0xFD74)    /* TRI: the third vertex (signed 16 bits) */
 #define GPU_Y2      (*(volatile unsigned int *)0xFD76)
 #define GPU_RAMP    (*(volatile unsigned int *)0xFD78)    /* TRIA: the first index of the 16 colours of the edges (RAMP + 1 .. RAMP + 15: from the background to COLOR) */
+#define GPU_QUEUE   (*(volatile unsigned int *)0xFD7A)    /* bit0 on (while the GPU is idle); read: bits 11:8 the commands waiting, bit 12 full */
+#define GPU_QEN     1
+#define GPU_QFULL   0x1000
 #define GPU_FEATURES (*(volatile unsigned int *)0xFD7C)
 #define GPU_ID      (*(volatile unsigned int *)0xFD7E)    /* 0x8008 */
 #define GPU_PIXEL 1

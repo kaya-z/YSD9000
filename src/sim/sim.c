@@ -800,6 +800,9 @@ static struct {
     uint32_t waddr, flip_frame;
     uint64_t busy_until;
     uint8_t  pal[256][3];
+    uint8_t  qen;                            /* the command queue is on (FD7A bit0) */
+    int      qh, qn;                         /* the queue: the first entry and the number of entries (8 at most) */
+    struct { uint8_t cmd, draw; uint16_t p[5], q[11]; } fifo[4];
 } gpu;
 static const char *gfx_file;
 
@@ -812,9 +815,22 @@ static void gpu_pal_reset(void)
         gpu.pal[i][2] = (uint8_t)((b << 6) | (b << 4) | (b << 2) | b);
     }
 }
+static void gpu_exec(uint8_t cmd, uint64_t t0);
 static void gpu_upd(void)
 {
-    if (gpu.running && cycles >= gpu.busy_until) { gpu.running = 0; gpu.done = 1; }
+    while (gpu.running && cycles >= gpu.busy_until) {                              /* a command ends: the next one of the queue starts at that moment */
+        uint64_t t = gpu.busy_until;
+        gpu.running = 0; gpu.done = 1;
+        if (gpu.qn > 0) {
+            uint8_t sd = gpu.draw; uint16_t sp[5], sq[11];
+            memcpy(sp, gpu.p, sizeof sp); memcpy(sq, gpu.q, sizeof sq);
+            uint8_t cmd = gpu.fifo[gpu.qh].cmd;
+            gpu.draw = gpu.fifo[gpu.qh].draw; memcpy(gpu.p, gpu.fifo[gpu.qh].p, sizeof sp); memcpy(gpu.q, gpu.fifo[gpu.qh].q, sizeof sq);
+            gpu.qh = (gpu.qh + 1) & 3; gpu.qn--;
+            gpu_exec(cmd, t);
+            gpu.draw = sd; memcpy(gpu.p, sp, sizeof sp); memcpy(gpu.q, sq, sizeof sq);
+        }
+    }
     if (gpu.flip && (uint32_t)(cycles / GPU_FRAME) != gpu.flip_frame) { gpu.flip = 0; gpu.show = gpu.show_next; }
 }
 static void gpu_plot(int x, int y, uint8_t c)
@@ -824,11 +840,9 @@ static void gpu_plot(int x, int y, uint8_t c)
 static uint8_t gpu_px_read(uint32_t a) { return a < GPU_WSIZE ? (a < GPU_SURF ? gpu_fb[gpu.draw][a] : 0) : 0; }
 static void gpu_px_write(uint32_t a, uint8_t v) { if (a < GPU_SURF) gpu_fb[gpu.draw][a] = v; }
 static int64_t gpu_floordiv(int64_t a, int64_t b) { int64_t q = a / b; if ((a % b != 0) && (a < 0)) q--; return q; }          /* b > 0 */
-static void gpu_start(uint8_t cmd)
+static void gpu_exec(uint8_t cmd, uint64_t t0)
 {
-    gpu_upd();
     gpu.cmd = cmd;
-    if (gpu.running) { gpu.err = 1; gpu.done = 1; return; }
     int x0 = (int16_t)gpu.p[0], y0 = (int16_t)gpu.p[1], x1 = (int16_t)gpu.p[2], y1 = (int16_t)gpu.p[3];
     uint8_t c = gpu.p[4] & 0xFF;
     uint32_t clk = 8;
@@ -971,7 +985,29 @@ static void gpu_start(uint8_t cmd)
     }
     default: gpu.err = 1; gpu.done = 1; return;
     }
-    gpu.running = 1; gpu.busy_until = cycles + clk;
+    gpu.running = 1; gpu.busy_until = t0 + clk;
+}
+static void gpu_start(uint8_t cmd)
+{
+    gpu_upd();
+    gpu.cmd = cmd;
+    int valid = cmd >= 1 && cmd <= 11 && !((cmd == 8 || cmd == 9) && (gpu.q[0] & 3) == 3);
+    if (!gpu.qen) {
+        if (gpu.running || !valid) { gpu.err = 1; gpu.done = 1; return; }
+        gpu_exec(cmd, cycles);
+        return;
+    }
+    if (!valid) { gpu.err = 1; gpu.done = 1; return; }
+    if (cmd == 5 || cmd == 6 || cmd == 8 || cmd == 9) {                         /* PEEK, POKE, BLIT and BLITK only when the GPU is idle */
+        if (gpu.running || gpu.qn > 0) { gpu.err = 1; gpu.done = 1; return; }
+        gpu_exec(cmd, cycles);
+        return;
+    }
+    if (!gpu.running && gpu.qn == 0) { gpu_exec(cmd, cycles); return; }
+    if (gpu.qn >= 4) { gpu.err = 1; gpu.done = 1; return; }                    /* full: the command is dropped */
+    int t = (gpu.qh + gpu.qn) & 3;
+    gpu.fifo[t].cmd = cmd; gpu.fifo[t].draw = gpu.draw; memcpy(gpu.fifo[t].p, gpu.p, sizeof gpu.p); memcpy(gpu.fifo[t].q, gpu.q, sizeof gpu.q);
+    gpu.qn++;
 }
 static uint8_t gpu_read8(uint32_t off)
 {
@@ -995,7 +1031,8 @@ static uint8_t gpu_read8(uint32_t off)
     case 0x1E: w = gpu.running ? 0 : gpu.pdata; break;
     case 0x22: w = (uint16_t)(cycles / GPU_FRAME); break;
     case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: case 0x34: case 0x36: case 0x38: w = gpu.q[(off - 0x24) >> 1]; break;
-    case 0x3C: w = 63; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT, bit4 TRI, bit5 TRIA */
+    case 0x3A: w = gpu.qen | (gpu.qn << 8) | ((gpu.qn >= 4) << 12); break;       /* QUEUE: bit0 on, bits 11:8 the number of commands waiting, bit 12 full */
+    case 0x3C: w = 127; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT, bit4 TRI, bit5 TRIA, bit6 queue */
     case 0x3E: w = 0x8008; break;
     default: break;
     }
@@ -1008,12 +1045,13 @@ static void gpu_write8(uint32_t off, uint8_t v)
     switch (off & ~1u) {
     case 0x00: if (!hi) gpu_start(v); break;
     case 0x02: if (!hi) { if (v & 2) gpu.done = 0; if (v & 4) gpu.err = 0; } break;
-    case 0x04: if (!hi && (v & 1)) gpu.running = 0; break;                       /* ABORT */
+    case 0x3A: if (!hi && !gpu.running) gpu.qen = v & 1; break;                  /* only while the GPU is idle */
+    case 0x04: if (!hi && (v & 1)) { gpu.running = 0; gpu.qn = 0; } break;       /* ABORT (the queue is emptied) */
     case 0x06: if (!hi) gpu.mode = v & 3; break;
-    case 0x08: if (!hi && !gpu.running) gpu.draw = v & 1; break;
+    case 0x08: if (!hi && (!gpu.running || gpu.qen)) gpu.draw = v & 1; break;
     case 0x0A: if (!hi) { gpu.show_next = v & 1; gpu.flip = 1; gpu.flip_frame = (uint32_t)(cycles / GPU_FRAME); } break;
     case 0x0C: case 0x0E: case 0x10: case 0x12: case 0x14: {
-        if (gpu.running) break;
+        if (gpu.running && !gpu.qen) break;
         unsigned r = (off - 0x0C) >> 1;
         gpu.p[r] = hi ? (gpu.p[r] & 0xFF) | (v << 8) : (gpu.p[r] & 0xFF00) | v;
         if (r == 4) gpu.p[r] &= 0xFF;
@@ -1030,8 +1068,8 @@ static void gpu_write8(uint32_t off, uint8_t v)
     case 0x1C: if (!gpu.running && !hi) gpu.waddr = (gpu.waddr & 0xFFFF) | ((uint32_t)(v & 1) << 16); break;
     case 0x1E: if (!gpu.running && !hi) gpu.pdata = v; break;
     case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: case 0x34: case 0x36: case 0x38: {
-        if (gpu.running) break;
         unsigned r = (off - 0x24) >> 1;
+        if (gpu.running && (!gpu.qen || r < 8)) break;
         uint16_t w = hi ? (gpu.q[r] & 0xFF) | (v << 8) : (gpu.q[r] & 0xFF00) | v;
         gpu.q[r] = r == 0 ? (w & 3) : r == 6 ? (w & 7) : r == 10 ? (w & 0xFF) : w;      /* SRC: 2 bits, SADDR_H: 3 bits, RAMP: 8 bits */
         break;

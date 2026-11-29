@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.5.1
+// Version : 0.6.0
 // Date    : 2026-11-29
 // History :
+//   0.6.0  2026-11-29  The command queue (docs/YSD8008.md 1.0, QUEUE FD7A): the registers X0 .. are now shadow registers (s_*); a command writes their values into the registers the engine reads
+//                      or, while the engine is busy (the queue on), into a queue of 4 (117 bits each); the engine starts the next one when it ends.  FEATURES = 127.
 //   0.5.1  2026-11-29  Shorter paths (the SDRAM clock Fmax of the Tang Nano 20K 72.3 -> 83.1 MHz): the edge ends, the cmin / cmax update, the floor of the divisions, the first and last row, the
 //                      flags of the TRIA pixel loop and the last word of a FILL row are registered a clock earlier.  The same results (p8008d hash 58972, p8008e hash 13098).
 //   0.5.0  2026-11-29  TRIA (docs/YSD8008.md 0.6): a triangle with anti-aliased edges (4 sub-rows a row, 1/16 pixel, 16 levels: the pixels of the edges one by one as RAMP + level,
@@ -49,17 +51,34 @@ module ysd8008 (
 );
     localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9, C_TRI = 8'd10, C_TRIA = 8'd11;
     // ================================================================ registers (the CPU clock)
-    reg        running, done, err, aborting, flip, draw, show, show_next;
+    reg        running, done, err, aborting, flip, s_draw, show, show_next;
     reg [1:0]  mode;
-    reg [7:0]  cmd_l, cmd_x, color, pidx, palr, palg, pdata;
+    reg [7:0]  cmd_l, cmd_x, s_color, pidx, palr, palg, pdata;
     reg [1:0]  palcnt;
-    reg [15:0] x0, y0, x1, y1, x2, y2, fcnt;
-    reg [7:0]  ramp;
-    reg [1:0]  src;
-    reg [15:0] bsx, bsy, bw, bh, spitch;
-    reg [19:0] sad;
+    reg [15:0] s_x0, s_y0, s_x1, s_y1, s_x2, s_y2, fcnt;
+    reg [7:0]  s_ramp;
+    reg [1:0]  s_src;
+    reg [15:0] s_bsx, s_bsy, s_bw, s_bh, s_spitch;
+    reg [19:0] s_sad;
     reg [16:0] waddr;
     reg        go_tog, abort_tog;
+    // the registers the engine reads (they change only when a command is launched, so they are stable while it runs): the values of the registers X0 .. at the command
+    reg [15:0] x0, y0, x1, y1, x2, y2;
+    reg [7:0]  color, ramp;
+    reg        draw;
+    // BLIT and BLITK need an idle GPU (their parameters are not queued): the engine reads the registers themselves, which are not written while it runs
+    wire [1:0]  src = s_src;
+    wire [15:0] bsx = s_bsx, bsy = s_bsy, bw = s_bw, bh = s_bh, spitch = s_spitch;
+    wire [19:0] sad = s_sad;
+    // the command queue (QUEUE, FD7A): the commands that wait while the engine is busy, with the values of the registers
+    localparam QW = 117;
+    reg        qen;
+    reg [1:0]  q_wp, q_rp;
+    reg [2:0]  q_cnt;
+    reg [QW-1:0] q_mem [0:3];
+    wire [QW-1:0] q_in   = {cmd_in, s_draw, s_color, s_ramp, s_x0, s_y0, s_x1, s_y1, s_x2, s_y2};
+    wire [QW-1:0] q_head = q_mem[q_rp];
+    wire        busy_o = running || q_cnt != 3'd0;
     wire       pal_we = wr && a[5:1] == 5'h0C && !a[0] && palcnt == 2'd2;      // the third write to PDAT (FD58)
     // from the engine and the screen
     reg [2:0]  dn_s, ab_s;
@@ -69,13 +88,21 @@ module ysd8008 (
     wire [7:0] pdata_e;
     always @(posedge clk) begin dn_s <= {dn_s[1:0], done_tog_e}; ab_s <= {ab_s[1:0], abort_ack_e}; fr_s <= {fr_s[1:0], frame_tog_p}; vb_s <= {vb_s[0], vbl_p}; end
     wire dn_ev = dn_s[2] ^ dn_s[1], ab_ev = ab_s[2] ^ ab_s[1], fr_ev = fr_s[2] ^ fr_s[1];
-    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_TRIA && !((wdata == C_BLIT || wdata == C_BLITK) && src == 2'd3);
+    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_TRIA && !((wdata == C_BLIT || wdata == C_BLITK) && s_src == 2'd3);
+    wire [3:0] cmd_in = wdata[3:0];
+    wire       cmd_wr  = wr && a[5:1] == 5'h00 && !a[0];
+    wire       cmd_pq  = wdata == C_PEEK || wdata == C_POKE || wdata == C_BLIT || wdata == C_BLITK;     // these need an idle GPU: they are not queued
+    wire       can_go  = !running && q_cnt == 3'd0;                                // the engine is idle and nothing waits: the command starts at once
+    wire       do_push = cmd_wr && cmd_ok && !can_go && qen && !cmd_pq && q_cnt != 3'd4;
+    wire       do_pop  = !running && q_cnt != 3'd0;                                // a queued command starts
+    wire       par_ok  = !running || qen;                                          // the registers can be written (for the next command) while the engine runs
     wire hi = a[0];
     always @(posedge clk) begin
         if (!rst_n) begin
-            running <= 1'b0; done <= 1'b0; err <= 1'b0; aborting <= 1'b0; flip <= 1'b0; draw <= 1'b0; show <= 1'b0; show_next <= 1'b0; mode <= 2'd0;
-            cmd_l <= 8'd0; cmd_x <= 8'd0; color <= 8'd0; pidx <= 8'd0; palcnt <= 2'd0; pdata <= 8'd0;
-            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; x2 <= 16'd0; y2 <= 16'd0; ramp <= 8'd0; waddr <= 17'd0; src <= 2'd0; bsx <= 16'd0; bsy <= 16'd0; bw <= 16'd0; bh <= 16'd0; sad <= 20'd0; spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
+            x0 <= 16'd0; y0 <= 16'd0; x1 <= 16'd0; y1 <= 16'd0; x2 <= 16'd0; y2 <= 16'd0; color <= 8'd0; ramp <= 8'd0; draw <= 1'b0;
+            running <= 1'b0; qen <= 1'b0; q_wp <= 2'd0; q_rp <= 2'd0; q_cnt <= 3'd0; go_tog <= 1'b0; done <= 1'b0; err <= 1'b0; aborting <= 1'b0; flip <= 1'b0; s_draw <= 1'b0; show <= 1'b0; show_next <= 1'b0; mode <= 2'd0;
+            cmd_l <= 8'd0; cmd_x <= 8'd0; s_color <= 8'd0; pidx <= 8'd0; palcnt <= 2'd0; pdata <= 8'd0;
+            s_x0 <= 16'd0; s_y0 <= 16'd0; s_x1 <= 16'd0; s_y1 <= 16'd0; s_x2 <= 16'd0; s_y2 <= 16'd0; s_ramp <= 8'd0; waddr <= 17'd0; s_src <= 2'd0; s_bsx <= 16'd0; s_bsy <= 16'd0; s_bw <= 16'd0; s_bh <= 16'd0; s_sad <= 20'd0; s_spitch <= 16'd0; fcnt <= 16'd0; go_tog <= 1'b0; abort_tog <= 1'b0;
         end else begin
             if (fr_ev) begin
                 fcnt <= fcnt + 16'd1;
@@ -90,20 +117,22 @@ module ysd8008 (
             if (wr) case ({a[5:1], 1'b0})
             6'h00: if (!hi) begin
                 cmd_l <= wdata;
-                if (running) begin err <= 1'b1; done <= 1'b1; end
-                else if (cmd_ok) begin running <= 1'b1; cmd_x <= wdata; go_tog <= ~go_tog; end
-                else begin err <= 1'b1; done <= 1'b1; end
+                if (can_go && cmd_ok) begin                                  // the engine is idle: the command starts with the values of the registers
+                    x0 <= s_x0; y0 <= s_y0; x1 <= s_x1; y1 <= s_y1; x2 <= s_x2; y2 <= s_y2; color <= s_color; ramp <= s_ramp; draw <= s_draw;
+                    running <= 1'b1; cmd_x <= wdata; go_tog <= ~go_tog;
+                end else if (do_push) begin q_mem[q_wp] <= q_in; q_wp <= q_wp + 2'd1; end     // the engine is busy (the queue is on): the command waits
+                else begin err <= 1'b1; done <= 1'b1; end                                      // busy without the queue, the queue is full, PEEK / POKE while busy, not a command
             end
             6'h02: if (!hi) begin if (wdata[1]) done <= 1'b0; if (wdata[2]) err <= 1'b0; end
-            6'h04: if (!hi && wdata[0] && running && !aborting) begin aborting <= 1'b1; abort_tog <= ~abort_tog; end
+            6'h04: if (!hi && wdata[0] && running && !aborting) begin aborting <= 1'b1; abort_tog <= ~abort_tog; q_wp <= 2'd0; q_rp <= 2'd0; q_cnt <= 3'd0; end      // (the queue is emptied)
             6'h06: if (!hi) mode <= wdata[1:0];
-            6'h08: if (!hi && !running) draw <= wdata[0];
+            6'h08: if (!hi && par_ok) s_draw <= wdata[0];
             6'h0A: if (!hi) begin show_next <= wdata[0]; flip <= 1'b1; end
-            6'h0C: if (!running) x0 <= hi ? {wdata, x0[7:0]} : {x0[15:8], wdata};
-            6'h0E: if (!running) y0 <= hi ? {wdata, y0[7:0]} : {y0[15:8], wdata};
-            6'h10: if (!running) x1 <= hi ? {wdata, x1[7:0]} : {x1[15:8], wdata};
-            6'h12: if (!running) y1 <= hi ? {wdata, y1[7:0]} : {y1[15:8], wdata};
-            6'h14: if (!running && !hi) color <= wdata;
+            6'h0C: if (par_ok) s_x0 <= hi ? {wdata, s_x0[7:0]} : {s_x0[15:8], wdata};
+            6'h0E: if (par_ok) s_y0 <= hi ? {wdata, s_y0[7:0]} : {s_y0[15:8], wdata};
+            6'h10: if (par_ok) s_x1 <= hi ? {wdata, s_x1[7:0]} : {s_x1[15:8], wdata};
+            6'h12: if (par_ok) s_y1 <= hi ? {wdata, s_y1[7:0]} : {s_y1[15:8], wdata};
+            6'h14: if (par_ok && !hi) s_color <= wdata;
             6'h16: if (!hi) begin pidx <= wdata; palcnt <= 2'd0; end
             6'h18: if (!hi) begin
                 if (palcnt == 2'd0) begin palr <= wdata; palcnt <= 2'd1; end
@@ -113,19 +142,26 @@ module ysd8008 (
             6'h1A: if (!running) waddr[15:0] <= hi ? {wdata, waddr[7:0]} : {waddr[15:8], wdata};
             6'h1C: if (!running && !hi) waddr[16] <= wdata[0];
             6'h1E: if (!running && !hi) pdata <= wdata;
-            6'h24: if (!running && !hi) src <= wdata[1:0];
-            6'h26: if (!running) bsx <= hi ? {wdata, bsx[7:0]} : {bsx[15:8], wdata};
-            6'h28: if (!running) bsy <= hi ? {wdata, bsy[7:0]} : {bsy[15:8], wdata};
-            6'h2A: if (!running) bw <= hi ? {wdata, bw[7:0]} : {bw[15:8], wdata};
-            6'h2C: if (!running) bh <= hi ? {wdata, bh[7:0]} : {bh[15:8], wdata};
-            6'h2E: if (!running) sad[15:0] <= hi ? {wdata, sad[7:0]} : {sad[15:8], wdata};
-            6'h30: if (!running && !hi) sad[19:16] <= wdata[3:0];
-            6'h32: if (!running) spitch <= hi ? {wdata, spitch[7:0]} : {spitch[15:8], wdata};
-            6'h34: if (!running) x2 <= hi ? {wdata, x2[7:0]} : {x2[15:8], wdata};
-            6'h36: if (!running) y2 <= hi ? {wdata, y2[7:0]} : {y2[15:8], wdata};
-            6'h38: if (!running && !hi) ramp <= wdata;
+            6'h24: if (!running && !hi) s_src <= wdata[1:0];
+            6'h26: if (!running) s_bsx <= hi ? {wdata, s_bsx[7:0]} : {s_bsx[15:8], wdata};
+            6'h28: if (!running) s_bsy <= hi ? {wdata, s_bsy[7:0]} : {s_bsy[15:8], wdata};
+            6'h2A: if (!running) s_bw <= hi ? {wdata, s_bw[7:0]} : {s_bw[15:8], wdata};
+            6'h2C: if (!running) s_bh <= hi ? {wdata, s_bh[7:0]} : {s_bh[15:8], wdata};
+            6'h2E: if (!running) s_sad[15:0] <= hi ? {wdata, s_sad[7:0]} : {s_sad[15:8], wdata};
+            6'h30: if (!running && !hi) s_sad[19:16] <= wdata[3:0];
+            6'h32: if (!running) s_spitch <= hi ? {wdata, s_spitch[7:0]} : {s_spitch[15:8], wdata};
+            6'h34: if (par_ok) s_x2 <= hi ? {wdata, s_x2[7:0]} : {s_x2[15:8], wdata};
+            6'h36: if (par_ok) s_y2 <= hi ? {wdata, s_y2[7:0]} : {s_y2[15:8], wdata};
+            6'h38: if (par_ok && !hi) s_ramp <= wdata;
+            6'h3A: if (!hi && can_go) qen <= wdata[0];                                   // the queue can be switched only while the GPU is idle
             default: ;
             endcase
+            // a queued command starts when the engine is idle: the first entry goes into the registers the engine reads
+            if (do_pop) begin
+                {cmd_x[3:0], draw, color, ramp, x0, y0, x1, y1, x2, y2} <= q_head;
+                cmd_x[7:4] <= 4'd0; running <= 1'b1; go_tog <= ~go_tog; q_rp <= q_rp + 2'd1;
+            end
+            if (do_push != do_pop) q_cnt <= do_push ? q_cnt + 3'd1 : q_cnt - 3'd1;
         end
     end
     // the read side: the strobe does nothing here (no register has a side effect on read)
@@ -133,32 +169,33 @@ module ysd8008 (
     always @* begin
         case ({a[5:1], 1'b0})
         6'h00: w = {8'd0, cmd_l};
-        6'h02: w = {11'd0, flip, vb_s[1], err, done, running};
+        6'h02: w = {11'd0, flip, vb_s[1], err, done, busy_o};
         6'h06: w = {14'd0, mode};
-        6'h08: w = {15'd0, draw};
+        6'h08: w = {15'd0, s_draw};
         6'h0A: w = {15'd0, flip ? show_next : show};
-        6'h0C: w = x0;
-        6'h0E: w = y0;
-        6'h10: w = x1;
-        6'h12: w = y1;
-        6'h14: w = {8'd0, color};
+        6'h0C: w = s_x0;
+        6'h0E: w = s_y0;
+        6'h10: w = s_x1;
+        6'h12: w = s_y1;
+        6'h14: w = {8'd0, s_color};
         6'h16: w = {8'd0, pidx};
         6'h1A: w = running ? 16'd0 : waddr[15:0];
         6'h1C: w = running ? 16'd0 : {15'd0, waddr[16]};
         6'h1E: w = running ? 16'd0 : {8'd0, pdata};
         6'h22: w = fcnt;
-        6'h24: w = {14'd0, src};
-        6'h26: w = bsx;
-        6'h28: w = bsy;
-        6'h2A: w = bw;
-        6'h2C: w = bh;
-        6'h2E: w = sad[15:0];
-        6'h30: w = {12'd0, sad[19:16]};
-        6'h32: w = spitch;
-        6'h34: w = x2;
-        6'h36: w = y2;
-        6'h38: w = {8'd0, ramp};
-        6'h3C: w = 16'd63;
+        6'h24: w = {14'd0, s_src};
+        6'h26: w = s_bsx;
+        6'h28: w = s_bsy;
+        6'h2A: w = s_bw;
+        6'h2C: w = s_bh;
+        6'h2E: w = s_sad[15:0];
+        6'h30: w = {12'd0, s_sad[19:16]};
+        6'h32: w = s_spitch;
+        6'h34: w = s_x2;
+        6'h36: w = s_y2;
+        6'h38: w = {8'd0, s_ramp};
+        6'h3A: w = {3'd0, q_cnt == 3'd4, 1'b0, q_cnt, 7'd0, qen};
+        6'h3C: w = 16'd127;
         6'h3E: w = 16'h8008;
         default: w = 16'd0;
         endcase
