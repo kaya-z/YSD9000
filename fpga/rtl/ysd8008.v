@@ -177,7 +177,8 @@ module ysd8008 (
                      B_INIT = 5'd14, B_INIT2 = 5'd15, B_SKIP = 5'd16, W_ROW = 5'd17, W_ROW2 = 5'd18, W_ROW3 = 5'd19, W_ROW4 = 5'd20, W_RD1 = 5'd21, W_RDB = 5'd22, W_CMP = 5'd23,
                      W_WR = 5'd24, W_NEXT = 5'd25,
                      T_I0 = 6'd26, T_S0 = 6'd27, T_S1 = 6'd28, T_S1B = 6'd29, T_DIV = 6'd30, T_DIVF = 6'd31, T_SNEXT = 6'd32, T_R0 = 6'd33, T_R1 = 6'd34, T_R2 = 6'd35, T_NROW = 6'd36, T_I1 = 6'd37, T_R1B = 6'd38, T_R1C = 6'd39, T_A2 = 6'd40, T_A3 = 6'd41, T_A4 = 6'd42, T_A5 = 6'd43, T_P0 = 6'd44, T_P1 = 6'd45, T_P2 = 6'd46, T_P3 = 6'd47,
-                     T_P4 = 6'd48, T_PNEXT = 6'd49, T_PFILLED = 6'd50;
+                     T_P4 = 6'd48, T_PNEXT = 6'd49, T_PFILLED = 6'd50,
+                     T_S0B = 6'd51, T_DIVF2 = 6'd52, T_I0B = 6'd53, T_P0B = 6'd54, T_P1A = 6'd55;
     reg [5:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
@@ -204,7 +205,9 @@ module ysd8008 (
     reg [7:0]  tri_c, ramp_e;
     reg signed [23:0] al0, al1, al2, al3, ar0, ar1, ar2, ar3, minL, maxL, minR, maxR;
     reg signed [19:0] xcur, pxend, xs_r, xe_r, xil, xih;
-    reg        subok, inter;
+    reg        subok, inter, f_end, f_in, fend_w;
+    reg signed [19:0] pxb;
+    reg signed [23:0] xp0, xp1;
     reg [1:0]  si;
     reg signed [23:0] plo0, plo1, plo2, plo3, phi0, phi1, phi2, phi3;
     reg [4:0]  ov0, ov1, ov2, ov3;
@@ -220,6 +223,9 @@ module ysd8008 (
     reg        dvph, dv_neg;
     reg [17:0] dv_n, dv_d, dv_q, dv_rem;
     reg [4:0]  dv_cnt;
+    reg signed [19:0] va_x, va_y, vb_x, vb_y, ymx_r;
+    reg signed [23:0] dq_r, lcq;
+    reg [17:0] dr_r;
     // the vertices and the edge (ei)
     reg signed [19:0] ax_w, ay_w, bx_w, by_w;
     always @* begin
@@ -338,7 +344,7 @@ module ysd8008 (
                 C_LINE: st <= E_STEP;
                 C_PIXEL: st <= tri_f ? T_PNEXT : E_DONE;
                 C_FILL: begin
-                    if (xend >= xb) begin
+                    if (fend_w) begin
                         if (y >= yb) st <= tri_f ? (aa_f ? T_PFILLED : T_NROW) : E_DONE;
                         else begin y <= y + 20'sd1; x <= xa; st <= E_FWORD; end
                     end else begin x <= xend + 20'sd1; st <= E_FWORD; end
@@ -380,7 +386,7 @@ module ysd8008 (
             end
             E_FWORD: begin                                 // (the first of FINIT2 and the next ones: the empty rectangle ends here)
                 if (xa > xb || ya > yb) st <= E_DONE;
-                else begin xend <= (xor3 < xb) ? xor3 : xb; st <= E_ADDR; end
+                else begin xend <= (xor3 < xb) ? xor3 : xb; fend_w <= !(xor3 < xb); st <= E_ADDR; end
             end
             E_CADDR: begin
                 g_addr <= base + {cnt, 2'b00}; g_din <= {4{c_e}}; g_be <= 4'hF; g_we <= 1'b1; g_req <= 1'b1; st <= E_WAIT;
@@ -474,13 +480,18 @@ module ysd8008 (
             end
             // ---- TRI
             T_I0: begin                                    // the rows: from the top vertex to the bottom one or the row 239 (the rows above the picture are only stepped)
-                yrow <= ymin_w; yend <= yend_w; ei <= 2'd0;
-                st <= T_I1;
+                yrow <= ymin_w; ymx_r <= ymax_w; ei <= 2'd0;
+                st <= T_I0B;
             end
+            T_I0B: begin yend <= (ymx_r - 20'sd1 > 20'sd239) ? 20'sd239 : ymx_r - 20'sd1; st <= T_I1; end
             T_I1: st <= (yend < 20'sd0 || yrow > yend) ? E_DONE : T_S0;
-            T_S0: begin                                    // the edge ei from its upper end to the lower one
-                if (ay_w > by_w) begin ta_x <= bx_w; ta_y <= by_w; tb_x <= ax_w; tb_y <= ay_w; end
-                else begin ta_x <= ax_w; ta_y <= ay_w; tb_x <= bx_w; tb_y <= by_w; end
+            T_S0: begin                                    // the two ends of the edge ei
+                va_x <= ax_w; va_y <= ay_w; vb_x <= bx_w; vb_y <= by_w;
+                st <= T_S0B;
+            end
+            T_S0B: begin                                   // from the upper end to the lower one
+                if (va_y > vb_y) begin ta_x <= vb_x; ta_y <= vb_y; tb_x <= va_x; tb_y <= va_y; end
+                else begin ta_x <= va_x; ta_y <= va_y; tb_x <= vb_x; tb_y <= vb_y; end
                 st <= T_S1;
             end
             T_S1: begin
@@ -505,21 +516,22 @@ module ysd8008 (
                     dv_n <= {dv_n[16:0], 1'b0}; dv_cnt <= dv_cnt + 5'd1;
                 end
             end
-            T_DIVF: begin
+            T_DIVF: begin dq_r <= dq_s; dr_r <= dr_s; st <= T_DIVF2; end          // (the floor of the signed quotient, then the stores: two clocks)
+            T_DIVF2: begin
                 if (!dvph) begin                           // c at the first row: xa + floor(...), the remainder; then the second division: 2 dx / (2 dy) (the step)
                     case (ei)
-                    2'd0: begin e_q0 <= qbase + dq_s; e_r0 <= dr_s; end
-                    2'd1: begin e_q1 <= qbase + dq_s; e_r1 <= dr_s; end
-                    default: begin e_q2 <= qbase + dq_s; e_r2 <= dr_s; end
+                    2'd0: begin e_q0 <= qbase + dq_r; e_r0 <= dr_r; end
+                    2'd1: begin e_q1 <= qbase + dq_r; e_r1 <= dr_r; end
+                    default: begin e_q2 <= qbase + dq_r; e_r2 <= dr_r; end
                     endcase
                     dv_neg <= dxv < 20'sd0; dv_n <= (n2w < 22'sd0) ? -n2w : n2w;
                     dv_rem <= 18'd0; dv_q <= 18'd0; dv_cnt <= 5'd0; dvph <= 1'b1;
                     st <= T_DIV;
                 end else begin
                     case (ei)
-                    2'd0: begin e_sq0 <= dq_s; e_sr0 <= dr_s; e_d0 <= dv_d; end
-                    2'd1: begin e_sq1 <= dq_s; e_sr1 <= dr_s; e_d1 <= dv_d; end
-                    default: begin e_sq2 <= dq_s; e_sr2 <= dr_s; e_d2 <= dv_d; end
+                    2'd0: begin e_sq0 <= dq_r; e_sr0 <= dr_r; e_d0 <= dv_d; end
+                    2'd1: begin e_sq1 <= dq_r; e_sr1 <= dr_r; e_d1 <= dv_d; end
+                    default: begin e_sq2 <= dq_r; e_sr2 <= dr_r; e_d2 <= dv_d; end
                     endcase
                     st <= T_SNEXT;
                 end
@@ -530,16 +542,16 @@ module ysd8008 (
             end
             T_R0: begin ei <= 2'd0; cnt_a <= 2'd0; si <= 2'd0; subok <= 1'b1; st <= T_R1; end
             T_R1: begin                                    // the edge ei in the row yrow: its c (and the sums of the step)
-                lact <= c_act; lq2 <= cq + csq; lrn <= {1'b0, cr} + {1'b0, csr}; ld <= cd;
-                if (c_act) begin
-                    cmin <= (cnt_a == 2'd0 || cq < cmin) ? cq : cmin;
-                    cmax <= (cnt_a == 2'd0 || cq > cmax) ? cq : cmax;
-                    cnt_a <= cnt_a + 2'd1;
-                end
+                lact <= c_act; lcq <= cq; lq2 <= cq + csq; lrn <= {1'b0, cr} + {1'b0, csr}; ld <= cd;
                 st <= T_R1B;
             end
             T_R1B: begin                                   // the remainder wraps?
                 lwrap <= lrn >= {1'b0, ld}; lrs <= lrn[17:0] - ld;
+                if (lact) begin
+                    cmin <= (cnt_a == 2'd0 || lcq < cmin) ? lcq : cmin;
+                    cmax <= (cnt_a == 2'd0 || lcq > cmax) ? lcq : cmax;
+                    cnt_a <= cnt_a + 2'd1;
+                end
                 st <= T_R1C;
             end
             T_R1C: begin                                   // the edge one row on
@@ -586,19 +598,24 @@ module ysd8008 (
                 xcur <= (xs_r < 0) ? 20'sd0 : xs_r; pxend <= (xe_r > 20'sd319) ? 20'sd319 : xe_r; inter <= (xil <= xih);
                 st <= (!subok || yrow < 20'sd0) ? T_NROW : T_P0;
             end
-            T_P0: begin
-                if (abort_pend) st <= E_ABORT;
-                else if (xcur > pxend) st <= T_NROW;
-                else if (inter && xcur >= xil && xcur <= xih) begin          // inside: all four sub-rows cover the whole pixel, up to xih
-                    cmd_e <= C_FILL; xa <= xcur; xb <= (xih < pxend) ? xih : pxend; ya <= yrow; yb <= yrow; x <= xcur; y <= yrow; c_e <= tri_c;
-                    st <= E_FWORD;
-                end else st <= T_P1;
+            T_P0: begin                                    // the flags of the pixel xcur (the compares of one clock apart from the decision)
+                f_end <= xcur > pxend; f_in <= inter && xcur >= xil && xcur <= xih; pxb <= (xih < pxend) ? xih : pxend;
+                st <= T_P0B;
             end
+            T_P0B: begin
+                if (abort_pend) st <= E_ABORT;
+                else if (f_end) st <= T_NROW;
+                else if (f_in) begin                       // inside: all four sub-rows cover the whole pixel, up to xih
+                    cmd_e <= C_FILL; xa <= xcur; xb <= pxb; ya <= yrow; yb <= yrow; x <= xcur; y <= yrow; c_e <= tri_c;
+                    st <= E_FWORD;
+                end else st <= T_P1A;
+            end
+            T_P1A: begin xp0 <= {xcur, 4'b0000}; xp1 <= {xcur, 4'b0000} + 24'sd16; st <= T_P1; end
             T_P1: begin                                    // the part of the pixel (16 x .. 16 x + 16) that each sub-row covers: from plo to phi
-                plo0 <= (al0 > xpix) ? al0 : xpix; phi0 <= (ar0 < xpix + 24'sd16) ? ar0 : xpix + 24'sd16;
-                plo1 <= (al1 > xpix) ? al1 : xpix; phi1 <= (ar1 < xpix + 24'sd16) ? ar1 : xpix + 24'sd16;
-                plo2 <= (al2 > xpix) ? al2 : xpix; phi2 <= (ar2 < xpix + 24'sd16) ? ar2 : xpix + 24'sd16;
-                plo3 <= (al3 > xpix) ? al3 : xpix; phi3 <= (ar3 < xpix + 24'sd16) ? ar3 : xpix + 24'sd16;
+                plo0 <= (al0 > xp0) ? al0 : xp0; phi0 <= (ar0 < xp1) ? ar0 : xp1;
+                plo1 <= (al1 > xp0) ? al1 : xp0; phi1 <= (ar1 < xp1) ? ar1 : xp1;
+                plo2 <= (al2 > xp0) ? al2 : xp0; phi2 <= (ar2 < xp1) ? ar2 : xp1;
+                plo3 <= (al3 > xp0) ? al3 : xp0; phi3 <= (ar3 < xp1) ? ar3 : xp1;
                 st <= T_P2;
             end
             T_P2: begin
