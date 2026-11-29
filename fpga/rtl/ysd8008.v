@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.5.0
+// Version : 0.5.1
 // Date    : 2026-11-29
 // History :
+//   0.5.1  2026-11-29  Shorter paths (the SDRAM clock Fmax of the Tang Nano 20K 72.3 -> 83.1 MHz): the edge ends, the cmin / cmax update, the floor of the divisions, the first and last row, the
+//                      flags of the TRIA pixel loop and the last word of a FILL row are registered a clock earlier.  The same results (p8008d hash 58972, p8008e hash 13098).
 //   0.5.0  2026-11-29  TRIA (docs/YSD8008.md 0.6): a triangle with anti-aliased edges (4 sub-rows a row, 1/16 pixel, 16 levels: the pixels of the edges one by one as RAMP + level,
 //                      the inside by words); the edge walk of TRI is shared (scaled by 16 and a division by dy).  Register RAMP (FD78); FEATURES = 63.
 //   0.4.0  2026-11-29  TRI (docs/YSD8008.md 0.5): a filled triangle, the pixels whose centre is inside; exact integer edge walk (two divisions an edge, then a step a row), the rows
