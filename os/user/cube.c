@@ -10,11 +10,14 @@
  *                      so the outside of the cube gets a smooth fringe.
  *   0.3.0  2026-11-30  The load of the CPU: the time the CPU waits (for the GPU and for the switch of the screen) is counted in spins and calibrated with the frame counter of the
  *                      screen (a program has no clock counter); a line of text over the picture every 30 frames (frames a second, CPU, waiting for the GPU, waiting for the screen).
+ *   0.4.0  2026-11-30  The CPU work of a frame made small (the CPU was busy 83 - 92% of the time: it was the bottleneck, not the GPU): 16 bit integers only (a 32 bit multiply and divide
+ *                      are library routines), the cube is made of three turned axes (9 products a frame, the vertices by additions), the perspective by a table of reciprocals (no division in a
+ *                      frame), the visible faces from the sign of the z of the axes, and fewer register writes (the colour once; the edges with the same start one after the other).
  * ============================================================ */
-/* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces (back faces left out, TRI).  The
- * rotation and the perspective are computed here in integers (a sine table in Q14); the GPU draws on the surface that is not shown and the screen is switched at the start of a
- * frame (SHOW), so the picture never tears; the commands of a frame go into the command queue of the GPU (QUEUE) so that the CPU can compute while the GPU draws.
- * Needs the GPU window (F_GPU: the process server gives it to this program by its name).  The picture covers the screen except where the text is (the text stays on top). */
+/* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces
+ * (back faces left out, TRIA and TRI).  The rotation and the perspective are computed here in 16 bit integers (a sine table in Q7); the GPU draws on the surface that is not
+ * shown and the screen is switched at the start of a frame (SHOW), so the picture never tears; the commands of a frame go into the command queue of the GPU (QUEUE) so that the CPU
+ * can compute while the GPU draws.  Needs the GPU window (F_GPU: the process server gives it to this program by its name).  The picture covers the screen except where the text is. */
 #include <stdio.h>
 #include <string.h>
 #include "ysdos.h"
@@ -27,12 +30,13 @@
 #define HS  70                               /* half the side of the cube */
 #define FOC 250                              /* the focal length and the distance of the cube from the eye */
 #define DST 400
+#define WMIN 256                             /* the table of the reciprocals: w = z + DST from WMIN to WMIN + NREC - 1 */
+#define NREC 300
 
-static const int sintab[65] = {              /* sin(2 pi i / 256) in Q14, i = 0 .. 64 */
-    0, 402, 804, 1205, 1606, 2006, 2404, 2801, 3196, 3590, 3981, 4370, 4756, 5139, 5520, 5897, 6270, 6639, 7005, 7366, 7723, 8076, 8423,
-    8765, 9102, 9434, 9760, 10080, 10394, 10702, 11003, 11297, 11585, 11866, 12140, 12406, 12665, 12916, 13160, 13395, 13623, 13842, 14053,
-    14256, 14449, 14635, 14811, 14978, 15137, 15286, 15426, 15557, 15679, 15791, 15893, 15986, 16069, 16143, 16207, 16261, 16305, 16340,
-    16364, 16379, 16384
+static const int sintab[65] = {              /* 128 sin(2 pi i / 256), i = 0 .. 64 (Q7) */
+    0, 3, 6, 9, 13, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46, 49, 52, 55, 58, 60, 63, 66, 68, 71, 74, 76, 79, 81, 84, 86, 88,
+    91, 93, 95, 97, 99, 101, 103, 105, 106, 108, 110, 111, 113, 114, 116, 117, 118, 119, 121, 122, 122, 123, 124, 125, 126, 126,
+    127, 127, 127, 128, 128, 128, 128
 };
 static int isin(unsigned a)
 {
@@ -46,18 +50,32 @@ static int isin(unsigned a)
     }
 }
 static int icos(unsigned a) { return isin(a + 64); }
+static unsigned recip[NREC];                 /* 256 FOC / w (rounded), for w = WMIN + i */
 
-static const unsigned char gray[15] = { 72, 99, 119, 136, 150, 163, 175, 186, 196, 206, 215, 224, 232, 240, 248 };   /* 255 * (k / 16) ^ (1 / 2.2): the levels of a white line on black */
-static const unsigned char edges[12][2] = { {0,1}, {2,3}, {4,5}, {6,7}, {0,2}, {1,3}, {4,6}, {5,7}, {0,4}, {1,5}, {2,6}, {3,7} };
-static const unsigned char faces[6][4] = { {1,3,7,5}, {0,4,6,2}, {2,6,7,3}, {0,1,5,4}, {4,5,7,6}, {0,2,3,1} };    /* seen from outside: counter clockwise */
-static const unsigned char fcol[6] = { 0xE0, 0x1C, 0x03, 0xFC, 0xE3, 0x1F };                                     /* red, green, blue, yellow, magenta, cyan */
+static const unsigned char gray[15] = { 72, 99, 119, 136, 150, 163, 175, 186, 196, 206, 215, 224, 232, 240, 248 };   /* 255 (k / 16) ^ (1 / 2.2): the levels of a white line on black */
+/* the 12 edges, grouped by the first vertex (the registers X0, Y0 are written once for three edges) */
+static const unsigned char estart[4]   = { 0, 3, 5, 6 };
+static const unsigned char eend[4][3]  = { {1, 2, 4}, {1, 2, 7}, {1, 4, 7}, {2, 4, 7} };
+/* the faces: the vertices counter clockwise seen from outside; the face k has the outward normal +- the axis (k >> 1) */
+static const unsigned char faces[6][4] = { {1,3,7,5}, {0,4,6,2}, {2,6,7,3}, {0,1,5,4}, {4,5,7,6}, {0,2,3,1} };
+static const unsigned char fcol[6] = { 0xE0, 0x1C, 0x03, 0xFC, 0xE3, 0x1F };   /* red, green, blue, yellow, magenta, cyan */
 
-static long vx[8], vy[8], vz[8];             /* the rotated vertices */
-static int  sx[8], sy[8];                    /* on the screen */
+static int  ex[3], ey[3], ez[3];             /* the three axes of the cube turned (x, y, z of each) */
+static int  sx[8], sy[8];                    /* the vertices on the screen */
 
 static unsigned long spin_gpu, spin_vs, spin_frame;      /* spins waiting for the GPU, for the switch of the screen; spins in one frame of the screen (the calibration) */
 static void waitidle(void) { unsigned long n = 0; while (GPU_STATUS & GPU_BUSY) n++; spin_gpu += n; }
-static void qwait(void) { unsigned long n = 0; while (GPU_QUEUE & GPU_QFULL) n++; spin_gpu += n; }
+static int room;                             /* the commands that still fit in the queue without looking at it */
+static void need(void)                       /* before a command: the queue has room (it is read only when the known room is used up) */
+{
+    if (room == 0) {
+        unsigned long n = 0; unsigned q;
+        for (;;) { q = GPU_QUEUE; if (!(q & GPU_QFULL)) break; n++; }
+        spin_gpu += n;
+        room = 4 - (int)((q >> 8) & 15);
+    }
+    room--;
+}
 static void calibrate(void)                             /* how many spins of the loop fit in one frame of the screen (1 / 60 s) */
 {
     unsigned f0 = GPU_FRAME; unsigned long n = 0;
@@ -76,42 +94,38 @@ static void load(unsigned dF, unsigned long g, unsigned long v, unsigned *cpu, u
     *wg = a; *wv = b; *cpu = 100 - a - b;
 }
 
-/* the cube turned by the angles ax (round the x axis) and ay (round y), projected */
+static void make_recip(void)
+{
+    unsigned i, w;
+    for (i = 0; i < NREC; i++) { w = WMIN + i; recip[i] = (unsigned)((FOC * 256u + w / 2) / w); }
+}
+/* the cube turned by the angles ax (round the x axis) and ay (round y), projected: the axes (HS, 0, 0), (0, HS, 0), (0, 0, HS) turned, the vertices by additions */
 static void transform(unsigned ax, unsigned ay)
 {
-    int i; long x, y, z, x1, z1, y2, z2, w;
-    long cx = icos(ax), sxn = isin(ax), cy = icos(ay), syn = isin(ay);
-    for (i = 0; i < 8; i++) {
-        x = (i & 1) ? HS : -HS; y = (i & 2) ? HS : -HS; z = (i & 4) ? HS : -HS;
-        x1 = (x * cy + z * syn) >> 14;  z1 = (z * cy - x * syn) >> 14;
-        y2 = (y * cx - z1 * sxn) >> 14; z2 = (y * sxn + z1 * cx) >> 14;
-        vx[i] = x1; vy[i] = y2; vz[i] = z2;
-        w = z2 + DST;
-        sx[i] = (int)(160 + x1 * FOC / w);
-        sy[i] = (int)(120 - y2 * FOC / w);
+    int i, k, c, s, cx = icos(ax), sxn = isin(ax), cy = icos(ay), syn = isin(ay);
+    int x1, z1;
+    for (k = 0; k < 3; k++) {
+        int x = k == 0 ? HS : 0, y = k == 1 ? HS : 0, z = k == 2 ? HS : 0;
+        x1 = (x * cy + z * syn) >> 7;  z1 = (z * cy - x * syn) >> 7;
+        ex[k] = x1; ey[k] = (y * cx - z1 * sxn) >> 7; ez[k] = (y * sxn + z1 * cx) >> 7;
     }
+    /* ex[k] is the x of the axis k, ey[k] its y, ez[k] its z: the vertex i = (+-axis 0) + (+-axis 1) + (+-axis 2) (bit k of i: + when set) */
+    for (i = 0; i < 8; i++) {
+        int x = 0, y = 0, z = 0, w, r;
+        for (k = 0; k < 3; k++) {
+            if (i & (1 << k)) { x += ex[k]; y += ey[k]; z += ez[k]; } else { x -= ex[k]; y -= ey[k]; z -= ez[k]; }
+        }
+        w = z + DST; r = (int)recip[w - WMIN];
+        sx[i] = 160 + ((x * r) >> 8);
+        sy[i] = 120 - ((y * r) >> 8);
+    }
+    (void)c; (void)s;
 }
-static void gline(int a, int b, unsigned c)
+/* a face is seen when its outward normal (+- the axis k >> 1) points to the eye (z < 0: the eye is at z = -DST): the faces 0, 2, 4 have the normal +axis, 1, 3, 5 -axis */
+static int visible(int k)
 {
-    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_COLOR = c; GPU_CMD = GPU_LINE;
-}
-static void glinea(int a, int b)
-{
-    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_COLOR = 0xFF; GPU_RAMP = RMP; GPU_CMD = GPU_LINEA;
-}
-static void gtri(int a, int b, int c, unsigned col)
-{
-    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_X2 = sx[c]; GPU_Y2 = sy[c]; GPU_COLOR = col; GPU_CMD = GPU_TRI;
-}
-static void gtria(int a, int b, int c, unsigned col, unsigned ramp)
-{
-    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_X2 = sx[c]; GPU_Y2 = sy[c]; GPU_COLOR = col; GPU_RAMP = ramp; GPU_CMD = GPU_TRIA;
-}
-/* a face is seen when its outward normal points to the eye (z < 0: the eye is at z = -DST) */
-static int visible(const unsigned char *f)
-{
-    long ax = vx[f[1]] - vx[f[0]], ay = vy[f[1]] - vy[f[0]], bx = vx[f[2]] - vx[f[0]], by = vy[f[2]] - vy[f[0]];
-    return ax * by - ay * bx < 0;
+    int z = ez[k >> 1];
+    return (k & 1) ? z > 0 : z < 0;
 }
 static int drawn_pixels(unsigned surf)          /* the pixels that are not 0 on a grid of the picture (the GPU is idle) */
 {
@@ -123,35 +137,42 @@ static int drawn_pixels(unsigned surf)          /* the pixels that are not 0 on 
     }
     return n;
 }
-/* a phase: n frames, wire (0) or faces (1); returns the pixels of the last picture and the frames of the screen that passed */
-static unsigned phase_cpu, phase_wg, phase_wv;                  /* the load of the last phase */
-static int phase(int kind, int n, unsigned *vframes, unsigned *ang)                /* kind: 0 wire frame, 1 faces, 2 anti-aliased wire frame */
+/* a face drawn as two triangles (a, b, c) and (a, c, d): TRIA when aa is set (with the ramp of the face), TRI otherwise; the registers keep their values, so only what changes is written */
+static void face(int k, int aa)
 {
-    int f, k, px = 0; unsigned long sg_start = spin_gpu, sv_start = spin_vs; unsigned back = 1, t0 = GPU_FRAME, fr0 = GPU_FRAME; unsigned long sg0 = spin_gpu, sv0 = spin_vs;
+    const unsigned char *f = faces[k];
+    need();
+    GPU_X0 = sx[f[0]]; GPU_Y0 = sy[f[0]]; GPU_X1 = sx[f[1]]; GPU_Y1 = sy[f[1]]; GPU_X2 = sx[f[2]]; GPU_Y2 = sy[f[2]];
+    GPU_COLOR = fcol[k]; if (aa) GPU_RAMP = FRM + 16 * k;
+    GPU_CMD = aa ? GPU_TRIA : GPU_TRI;
+    need();
+    GPU_X1 = sx[f[2]]; GPU_Y1 = sy[f[2]]; GPU_X2 = sx[f[3]]; GPU_Y2 = sy[f[3]];             /* the vertex a stays in X0, Y0 */
+    GPU_CMD = aa ? GPU_TRIA : GPU_TRI;
+}
+
+static unsigned phase_cpu, phase_wg, phase_wv;                  /* the load of the last phase */
+/* a phase: n frames; kind 0 the wire frame, 1 the faces, 2 the anti-aliased wire frame; returns the pixels of the last picture and the frames of the screen that passed */
+static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
+{
+    int f, k, j, px = 0; unsigned long sg_start = spin_gpu, sv_start = spin_vs; unsigned back = 1, t0 = GPU_FRAME, fr0 = GPU_FRAME; unsigned long sg0 = spin_gpu, sv0 = spin_vs;
     for (f = 0; f < n; f++) {
         unsigned ax = *ang, ay = *ang * 2 + 13;
         transform(ax & 255, ay & 255);
-        qwait();
+        need();
         GPU_DRAW = back; GPU_COLOR = 0; GPU_CMD = GPU_CLS;
         if (kind != 1) {
-            for (k = 0; k < 12; k++) {
-                qwait();
-                GPU_DRAW = back;
-                if (kind == 0) gline(edges[k][0], edges[k][1], 0xFF); else glinea(edges[k][0], edges[k][1]);
+            GPU_COLOR = 0xFF; GPU_RAMP = RMP;                                  /* the white of the lines */
+            for (k = 0; k < 4; k++) {
+                GPU_X0 = sx[estart[k]]; GPU_Y0 = sy[estart[k]];
+                for (j = 0; j < 3; j++) {
+                    need();
+                    GPU_X1 = sx[eend[k][j]]; GPU_Y1 = sy[eend[k][j]];
+                    GPU_CMD = kind == 0 ? GPU_LINE : GPU_LINEA;
+                }
             }
         } else {
-            for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the shades at the edges of the faces (TRIA) */
-                qwait();
-                GPU_DRAW = back; gtria(faces[k][0], faces[k][1], faces[k][2], fcol[k], FRM + 16 * k);
-                qwait();
-                GPU_DRAW = back; gtria(faces[k][0], faces[k][2], faces[k][3], fcol[k], FRM + 16 * k);
-            }
-            for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the faces over them (TRI): the pixels whose centre is inside, no seams */
-                qwait();
-                GPU_DRAW = back; gtri(faces[k][0], faces[k][1], faces[k][2], fcol[k]);
-                qwait();
-                GPU_DRAW = back; gtri(faces[k][0], faces[k][2], faces[k][3], fcol[k]);
-            }
+            for (k = 0; k < 6; k++) if (visible(k)) face(k, 1);              /* the shades at the edges of the faces (TRIA) */
+            for (k = 0; k < 6; k++) if (visible(k)) face(k, 0);              /* the faces over them (TRI): the pixels whose centre is inside, no seams */
         }
         waitidle();
         if (f == n - 1) px = drawn_pixels(back);
@@ -164,6 +185,7 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)             
             fr0 = GPU_FRAME; sg0 = spin_gpu; sv0 = spin_vs;
         }
         back ^= 1; *ang += 3;
+        room = 0;                                              /* (the GPU was waited for: look at the queue again) */
     }
     *vframes = GPU_FRAME - t0;
     { unsigned cpu, wg, wv; load(*vframes, spin_gpu - sg_start, spin_vs - sv_start, &cpu, &wg, &wv); phase_cpu = cpu; phase_wg = wg; phase_wv = wv; }
@@ -174,6 +196,7 @@ int main(void)
 {
     unsigned ang = 0, v1, v2, v3, c1, c2, c3; int p1, p2, p3, k, f;
     if (GPU_ID != 0x8008) { puts("cube: no GPU (the GPU window needs F_GPU)"); return 2; }
+    make_recip();
     waitidle(); GPU_QUEUE = GPU_QEN; calibrate();
     GPU_DRAW = 0; GPU_COLOR = 0; GPU_CMD = GPU_CLS; waitidle();
     GPU_DRAW = 1; GPU_CMD = GPU_CLS; waitidle();
