@@ -572,8 +572,8 @@ out=$(bin/ysd-sim -q -F -P 400000 -R 12000000 -sd 8003a -S build/disk.img -i $B/
 echo "$out" | grep -q "6618" && echo "$out" | grep -q "lm: bye" && [ "$(echo "$out" | grep -ao '学習済み\|新作' | wc -l)" -ge 8 ] && ok "sora: the language model demo (/bin/lm) writes lines, the NPU takes 6618 clocks per character" || bad "sora: lm demo" "$(echo "$out" | tail -12)"
 echo "== GPU demo (os/user/cube.c: the GPU window F_GPU: the registers at FED40-FED7F; a turning cube with the wire frame and with faces)"
 B=build/cube; mkdir -p $B
-printf 'run /bin/cube\nshutdown\n' > $B/in.txt
-out=$(bin/ysd-sim -q -F -P 20000 -R 12000000 -sd 8003a -S build/disk.img -i $B/in.txt -c 4000000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
+printf 'run /bin/cube\nshutdown\n' > $B/in.txt         # (cube reads keys: it takes the shutdown typed ahead, the simulator stops at the cycle limit)
+out=$(bin/ysd-sim -q -F -P 20000 -R 12000000 -sd 8003a -S build/disk.img -i $B/in.txt -c 400000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
 echo "$out" | grep -q "cube: ok" && echo "$out" | grep -q "cube: bye" && ok "sora: the cube demo runs from the card with the GPU window (F_GPU by its name): the wire frame and the faces are drawn through the command queue, double buffered ($(echo "$out" | grep "wire frame [0-9]* frames" | sed 's/cube: //'))" || bad "sora: cube demo" "$out"
 echo "== MK09 microkernel on the YSD9000_poc (mk09/, docs/MK09.md)"
 if make mk09 >build/mk09.make.log 2>&1; then
