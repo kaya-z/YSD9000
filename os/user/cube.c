@@ -13,6 +13,11 @@
  *   0.4.0  2026-11-30  The CPU work of a frame made small (the CPU was busy 83 - 92% of the time: it was the bottleneck, not the GPU): 16 bit integers only (a 32 bit multiply and divide
  *                      are library routines), the cube is made of three turned axes (9 products a frame, the vertices by additions), the perspective by a table of reciprocals (no division in a
  *                      frame), the visible faces from the sign of the z of the axes, and fewer register writes (the colour once; the edges with the same start one after the other).
+ *   0.5.0  2026-11-30  A better looking picture: a light from the upper left front lights the faces (flat shading: the brightness of a face from its normal, 10 levels from a deep blue
+ *                      in the shade over steel blue to a warm white), and the background is a gradient of 16 bands (FILL) instead of black.  The palette is made here: BG, then the lit
+ *                      material: for each level the colour of the face and the 15 colours of its edges (TRIA) that go from the background to the face; RMP for the lines.
+ *   0.6.0  2026-11-30  Two styles, chosen with a key while it runs: the lit steel blue (default) and the flat colours of before (each face its own hue, softened); `c` toggles (the palette
+ *                      is written again), space goes on to the next phase, `q` quits.  Each phase is 360 frames (about 7 s) instead of 60.
  * ============================================================ */
 /* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces
  * (back faces left out, TRIA and TRI).  The rotation and the perspective are computed here in 16 bit integers (a sine table in Q7); the GPU draws on the surface that is not
@@ -23,10 +28,12 @@
 #include "ysdos.h"
 #include "ysd9000.h"
 
-#define NF1 60                               /* the frames of each phase: the wire frame, the anti-aliased wire frame, the faces */
-#define NF2 60
-#define RMP 0x40                             /* the grey levels of the anti-aliased lines: RMP + 1 .. RMP + 15 */
-#define FRM 0x50                             /* the shades of the face k: FRM + 16 k + 1 .. FRM + 16 k + 15 (black to the colour of the face) */
+#define NF1 360                              /* the frames of each phase: the wire frame, the anti-aliased wire frame, the faces */
+#define NF2 360
+#define RMP 0xE0                             /* the grey levels of the anti-aliased lines: RMP + 1 .. RMP + 15 */
+#define BG  0x01                             /* the 16 bands of the background: BG .. BG + 15 (dark blue at the top to a dark violet at the bottom) */
+#define MAT 0x20                             /* the lit material: the level l: the colour of the face MAT + 16 l, the 15 colours of its edges MAT + 16 l + 1 .. + 15 */
+#define NLV 12                               /* the levels of the brightness (0 .. NLV - 1) */
 #define HS  70                               /* half the side of the cube */
 #define FOC 250                              /* the focal length and the distance of the cube from the eye */
 #define DST 400
@@ -58,7 +65,11 @@ static const unsigned char estart[4]   = { 0, 3, 5, 6 };
 static const unsigned char eend[4][3]  = { {1, 2, 4}, {1, 2, 7}, {1, 4, 7}, {2, 4, 7} };
 /* the faces: the vertices counter clockwise seen from outside; the face k has the outward normal +- the axis (k >> 1) */
 static const unsigned char faces[6][4] = { {1,3,7,5}, {0,4,6,2}, {2,6,7,3}, {0,1,5,4}, {4,5,7,6}, {0,2,3,1} };
-static const unsigned char fcol[6] = { 0xE0, 0x1C, 0x03, 0xFC, 0xE3, 0x1F };   /* red, green, blue, yellow, magenta, cyan */
+static int style;                            /* 0: the lit blue, 1: a hue for each face */
+static int quit;                             /* q was typed */
+static int  lev[6];                          /* the brightness level of each face (the faces that are seen) */
+/* the light: a direction towards the light in the view, Q7 and times 128 / HS (so that the dot product with an axis (ex, ey, ez) of length HS is in Q7 after >> 7): from the upper left, in front */
+static const int LX = -140, LY = 140, LZ = -124;
 
 static int  ex[3], ey[3], ez[3];             /* the three axes of the cube turned (x, y, z of each) */
 static int  sx[8], sy[8];                    /* the vertices on the screen */
@@ -127,13 +138,27 @@ static int visible(int k)
     int z = ez[k >> 1];
     return (k & 1) ? z > 0 : z < 0;
 }
+/* the brightness level of the faces that are seen: 2 (ambient) .. NLV - 1 (facing the light); the face k has the outward normal +- the axis k >> 1 */
+static void shade(void)
+{
+    int k, a, d;
+    for (k = 0; k < 6; k++) {
+        if (!visible(k)) continue;
+        if (style) { lev[k] = k; continue; }
+        a = k >> 1;
+        d = (ex[a] * LX + ey[a] * LY + ez[a] * LZ) >> 7;      /* the axis . the light, Q7 */
+        if (k & 1) d = -d;
+        if (d < 0) d = 0;
+        lev[k] = 2 + ((d * (NLV - 3)) >> 7);
+    }
+}
 static int drawn_pixels(unsigned surf)          /* the pixels that are not 0 on a grid of the picture (the GPU is idle) */
 {
     int x, y, n = 0;
     waitidle(); GPU_DRAW = surf;
     for (y = 40; y < 200; y += 4) {
         GPU_WADDR_L = (unsigned)(y * 320 + 40); GPU_WADDR_H = 0;
-        for (x = 40; x < 280; x += 4) { GPU_PDATA = 0; GPU_CMD = GPU_PEEK; waitidle(); if (GPU_PDATA) n++; GPU_WADDR_L = (unsigned)(y * 320 + x + 4); }
+        for (x = 40; x < 280; x += 4) { GPU_PDATA = 0; GPU_CMD = GPU_PEEK; waitidle(); if (GPU_PDATA >= MAT) n++; GPU_WADDR_L = (unsigned)(y * 320 + x + 4); }
     }
     return n;
 }
@@ -143,13 +168,36 @@ static void face(int k, int aa)
     const unsigned char *f = faces[k];
     need();
     GPU_X0 = sx[f[0]]; GPU_Y0 = sy[f[0]]; GPU_X1 = sx[f[1]]; GPU_Y1 = sy[f[1]]; GPU_X2 = sx[f[2]]; GPU_Y2 = sy[f[2]];
-    GPU_COLOR = fcol[k]; if (aa) GPU_RAMP = FRM + 16 * k;
+    GPU_COLOR = MAT + 16 * lev[k]; if (aa) GPU_RAMP = MAT + 16 * lev[k];
     GPU_CMD = aa ? GPU_TRIA : GPU_TRI;
     need();
     GPU_X1 = sx[f[2]]; GPU_Y1 = sy[f[2]]; GPU_X2 = sx[f[3]]; GPU_Y2 = sy[f[3]];             /* the vertex a stays in X0, Y0 */
     GPU_CMD = aa ? GPU_TRIA : GPU_TRI;
 }
 
+/* the background: 16 horizontal bands over the whole picture (15 rows each) */
+static void background(void)
+{
+    int b;
+    need(); GPU_X0 = 0; GPU_X1 = 319;
+    for (b = 0; b < 16; b++) {
+        need();
+        GPU_Y0 = 15 * b; GPU_Y1 = 15 * b + 14; GPU_COLOR = BG + b; GPU_CMD = GPU_FILL;
+    }
+}
+static void make_palette(void);
+/* the keys: c = the other style, space = the next phase, q = quit; returns 1 for the next phase */
+static int keys(void)
+{
+    int skip = 0;
+    while (!quit && ysd_kbhit()) {
+        int c = getchar();
+        if (c == 'c' || c == 'C') { style ^= 1; waitidle(); make_palette(); }
+        else if (c == 'q' || c == 'Q') quit = 1;
+        else if (c == ' ') skip = 1;
+    }
+    return skip;
+}
 static unsigned phase_cpu, phase_wg, phase_wv;                  /* the load of the last phase */
 /* a phase: n frames; kind 0 the wire frame, 1 the faces, 2 the anti-aliased wire frame; returns the pixels of the last picture and the frames of the screen that passed */
 static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
@@ -159,7 +207,8 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
         unsigned ax = *ang, ay = *ang * 2 + 13;
         transform(ax & 255, ay & 255);
         need();
-        GPU_DRAW = back; GPU_COLOR = 0; GPU_CMD = GPU_CLS;
+        GPU_DRAW = back;
+        background();
         if (kind != 1) {
             GPU_COLOR = 0xFF; GPU_RAMP = RMP;                                  /* the white of the lines */
             for (k = 0; k < 4; k++) {
@@ -171,6 +220,7 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
                 }
             }
         } else {
+            shade();
             for (k = 0; k < 6; k++) if (visible(k)) face(k, 1);              /* the shades at the edges of the faces (TRIA) */
             for (k = 0; k < 6; k++) if (visible(k)) face(k, 0);              /* the faces over them (TRI): the pixels whose centre is inside, no seams */
         }
@@ -185,6 +235,7 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
             fr0 = GPU_FRAME; sg0 = spin_gpu; sv0 = spin_vs;
         }
         back ^= 1; *ang += 3;
+        if (keys() || quit) { if (!px) px = drawn_pixels(back ^ 1); break; }
         room = 0;                                              /* (the GPU was waited for: look at the queue again) */
     }
     *vframes = GPU_FRAME - t0;
@@ -192,27 +243,57 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)
     return px;
 }
 
+static unsigned char pal_bg[16][3];           /* the colours of the bands */
+static void putc3(unsigned char r, unsigned char g, unsigned char b) { GPU_PDAT = r; GPU_PDAT = g; GPU_PDAT = b; }
+static unsigned char mix(int a, int b, unsigned w) { return (unsigned char)(a + (int)(((long)(b - a) * (long)w) / 255L)); }      /* a + (b - a) w / 255 */
+static const unsigned char hue[6][3] = { {230, 50, 50}, {60, 200, 80}, {60, 100, 235}, {240, 210, 50}, {210, 70, 200}, {60, 200, 220} };   /* red, green, blue, yellow, magenta, cyan */
+/* the colour of a face and the 15 colours of its edges (from about the middle band of the background to the face, the gamma 2.2 levels): the entries idx .. idx + 15 */
+static void setmat(int idx, int r, int g, int b)
+{
+    int k;
+    GPU_PIDX = idx; putc3((unsigned char)r, (unsigned char)g, (unsigned char)b);
+    for (k = 0; k < 15; k++) { GPU_PDAT = mix(pal_bg[7][0], r, gray[k]); GPU_PDAT = mix(pal_bg[7][1], g, gray[k]); GPU_PDAT = mix(pal_bg[7][2], b, gray[k]); }
+}
+static void make_palette(void)
+{
+    int i, l, k;
+    /* the background: from (6, 8, 30) at the top to (36, 26, 70) at the bottom */
+    for (i = 0; i < 16; i++) {
+        pal_bg[i][0] = (unsigned char)(6 + (30 * i) / 15); pal_bg[i][1] = (unsigned char)(8 + (18 * i) / 15); pal_bg[i][2] = (unsigned char)(30 + (40 * i) / 15);
+        GPU_PIDX = BG + i; putc3(pal_bg[i][0], pal_bg[i][1], pal_bg[i][2]);
+    }
+    if (style == 0) {
+        /* the material: three stops: the shade (30, 40, 110), steel blue (80, 160, 220) at 60%, a warm white (255, 244, 210) */
+        for (l = 0; l < NLV; l++) {
+            int r, g, b, t = (l * 255) / (NLV - 1);                      /* 0 .. 255 */
+            if (t < 153) { unsigned w = (unsigned)(t * 255 / 153); r = mix(30, 80, w); g = mix(40, 160, w); b = mix(110, 220, w); }
+            else { unsigned w = (unsigned)((t - 153) * 255 / 102); r = mix(80, 255, w); g = mix(160, 244, w); b = mix(220, 210, w); }
+            setmat(MAT + 16 * l, r, g, b);
+        }
+    } else {
+        for (l = 0; l < 6; l++) setmat(MAT + 16 * l, hue[l][0], hue[l][1], hue[l][2]);   /* the face l has the hue l */
+    }
+    GPU_PIDX = RMP; putc3(255, 255, 255);                            /* the lines: the grey levels of a white line over the background */
+    for (k = 0; k < 15; k++) { GPU_PDAT = mix(pal_bg[7][0], 255, gray[k]); GPU_PDAT = mix(pal_bg[7][1], 255, gray[k]); GPU_PDAT = mix(pal_bg[7][2], 255, gray[k]); }
+}
+
 int main(void)
 {
-    unsigned ang = 0, v1, v2, v3, c1, c2, c3; int p1, p2, p3, k, f;
+    unsigned ang = 0, v1 = 0, v2 = 0, v3 = 0, c1 = 0, c2 = 0, c3 = 0; int p1 = 0, p2 = 0, p3 = 0;
     if (GPU_ID != 0x8008) { puts("cube: no GPU (the GPU window needs F_GPU)"); return 2; }
     make_recip();
     waitidle(); GPU_QUEUE = GPU_QEN; calibrate();
-    GPU_DRAW = 0; GPU_COLOR = 0; GPU_CMD = GPU_CLS; waitidle();
-    GPU_DRAW = 1; GPU_CMD = GPU_CLS; waitidle();
-    for (k = 0; k < 15; k++) { GPU_PIDX = RMP + 1 + k; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; }
-    for (f = 0; f < 6; f++) {                                     /* the shades of the faces: the 3-3-2 colour of the face times the grey level */
-        unsigned col = fcol[f], cr = ((col >> 5) & 7) * 255 / 7, cg = ((col >> 2) & 7) * 255 / 7, cb = (col & 3) * 255 / 3;
-        for (k = 0; k < 15; k++) { GPU_PIDX = FRM + 16 * f + 1 + k; GPU_PDAT = (unsigned char)(cr * gray[k] / 255); GPU_PDAT = (unsigned char)(cg * gray[k] / 255); GPU_PDAT = (unsigned char)(cb * gray[k] / 255); }
-    }
+    make_palette();
+    GPU_DRAW = 0; room = 0; background(); waitidle();
+    GPU_DRAW = 1; room = 0; background(); waitidle();
     GPU_SHOW = 0; GPU_MODE = 3;                                   /* the picture on, the text on top */
+    printf("\033[25;1Hc: colours  space: next  q: quit");               /* the keys, on the last row */
     puts("cube: the wire frame");
     p1 = phase(0, NF1, &v1, &ang); c1 = phase_cpu;
-    puts("cube: the anti-aliased wire frame");
-    p3 = phase(2, NF1, &v3, &ang); c3 = phase_cpu;
-    puts("cube: the faces");
-    p2 = phase(1, NF2, &v2, &ang); c2 = phase_cpu;
+    if (!quit) { puts("cube: the anti-aliased wire frame"); p3 = phase(2, NF1, &v3, &ang); c3 = phase_cpu; }
+    if (!quit) { puts("cube: the faces"); p2 = phase(1, NF2, &v2, &ang); c2 = phase_cpu; }
     waitidle(); GPU_QUEUE = 0; GPU_MODE = 0;
+    if (quit) { printf("\033[26;1H\ncube: stopped\ncube: bye\n"); waitidle(); GPU_QUEUE = 0; GPU_MODE = 0; return 0; }
     printf("\033[26;1H\ncube: wire frame %d frames in %u screen frames (%d pixels), anti-aliased %d frames in %u screen frames (%d pixels), faces %d frames in %u screen frames (%d pixels)\n", NF1, v1, p1, NF1, v3, p3, NF2, v2, p2);
     printf("cube: the CPU works %u%% (wire frame), %u%% (anti-aliased), %u%% (faces) of the time; the rest it waits for the GPU or the screen (%lu spins a frame of the screen)\n", c1, c3, c2, spin_frame);
     puts(p1 > 20 && p3 > 20 && p2 > 200 ? "cube: ok" : "cube: nothing was drawn");
