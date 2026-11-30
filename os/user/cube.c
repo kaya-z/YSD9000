@@ -5,6 +5,9 @@
  * History :
  *   0.1.0  2026-11-30  Initial release.
  *   0.2.0  2026-11-30  A third phase: the wire frame with the anti-aliased lines of the GPU (LINEA: the grey levels RAMP + 1 .. 15 of a palette set here, gamma 2.2).
+ *                      The faces are drawn twice: first with TRIA (the edges shaded from black to the colour of the face, a palette set here), then with TRI over it: TRI fills the pixels
+ *                      whose centre is inside exactly (no seam between the two triangles of a face or between two faces) and the pixels whose centre is outside keep the shade of TRIA,
+ *                      so the outside of the cube gets a smooth fringe.
  * ============================================================ */
 /* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces (back faces left out, TRI).  The
  * rotation and the perspective are computed here in integers (a sine table in Q14); the GPU draws on the surface that is not shown and the screen is switched at the start of a
@@ -18,6 +21,7 @@
 #define NF1 60                               /* the frames of each phase: the wire frame, the anti-aliased wire frame, the faces */
 #define NF2 60
 #define RMP 0x40                             /* the grey levels of the anti-aliased lines: RMP + 1 .. RMP + 15 */
+#define FRM 0x50                             /* the shades of the face k: FRM + 16 k + 1 .. FRM + 16 k + 15 (black to the colour of the face) */
 #define HS  70                               /* half the side of the cube */
 #define FOC 250                              /* the focal length and the distance of the cube from the eye */
 #define DST 400
@@ -78,6 +82,10 @@ static void gtri(int a, int b, int c, unsigned col)
 {
     GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_X2 = sx[c]; GPU_Y2 = sy[c]; GPU_COLOR = col; GPU_CMD = GPU_TRI;
 }
+static void gtria(int a, int b, int c, unsigned col, unsigned ramp)
+{
+    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_X2 = sx[c]; GPU_Y2 = sy[c]; GPU_COLOR = col; GPU_RAMP = ramp; GPU_CMD = GPU_TRIA;
+}
 /* a face is seen when its outward normal points to the eye (z < 0: the eye is at z = -DST) */
 static int visible(const unsigned char *f)
 {
@@ -110,7 +118,13 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)             
                 if (kind == 0) gline(edges[k][0], edges[k][1], 0xFF); else glinea(edges[k][0], edges[k][1]);
             }
         } else {
-            for (k = 0; k < 6; k++) if (visible(faces[k])) {
+            for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the shades at the edges of the faces (TRIA) */
+                while (GPU_QUEUE & GPU_QFULL) ;
+                GPU_DRAW = back; gtria(faces[k][0], faces[k][1], faces[k][2], fcol[k], FRM + 16 * k);
+                while (GPU_QUEUE & GPU_QFULL) ;
+                GPU_DRAW = back; gtria(faces[k][0], faces[k][2], faces[k][3], fcol[k], FRM + 16 * k);
+            }
+            for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the faces over them (TRI): the pixels whose centre is inside, no seams */
                 while (GPU_QUEUE & GPU_QFULL) ;
                 GPU_DRAW = back; gtri(faces[k][0], faces[k][1], faces[k][2], fcol[k]);
                 while (GPU_QUEUE & GPU_QFULL) ;
@@ -129,12 +143,16 @@ static int phase(int kind, int n, unsigned *vframes, unsigned *ang)             
 
 int main(void)
 {
-    unsigned ang = 0, v1, v2, v3; int p1, p2, p3, k;
+    unsigned ang = 0, v1, v2, v3; int p1, p2, p3, k, f;
     if (GPU_ID != 0x8008) { puts("cube: no GPU (the GPU window needs F_GPU)"); return 2; }
     waitidle(); GPU_QUEUE = GPU_QEN;
     GPU_DRAW = 0; GPU_COLOR = 0; GPU_CMD = GPU_CLS; waitidle();
     GPU_DRAW = 1; GPU_CMD = GPU_CLS; waitidle();
     for (k = 0; k < 15; k++) { GPU_PIDX = RMP + 1 + k; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; }
+    for (f = 0; f < 6; f++) {                                     /* the shades of the faces: the 3-3-2 colour of the face times the grey level */
+        unsigned col = fcol[f], cr = ((col >> 5) & 7) * 255 / 7, cg = ((col >> 2) & 7) * 255 / 7, cb = (col & 3) * 255 / 3;
+        for (k = 0; k < 15; k++) { GPU_PIDX = FRM + 16 * f + 1 + k; GPU_PDAT = (unsigned char)(cr * gray[k] / 255); GPU_PDAT = (unsigned char)(cg * gray[k] / 255); GPU_PDAT = (unsigned char)(cb * gray[k] / 255); }
+    }
     GPU_SHOW = 0; GPU_MODE = 3;                                   /* the picture on, the text on top */
     puts("cube: the wire frame");
     p1 = phase(0, NF1, &v1, &ang);
