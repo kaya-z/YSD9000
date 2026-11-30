@@ -144,3 +144,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.26 | 2026-11-28 | 回帰試験の並列版 `tests/run_par.sh`(`bash tests/run_par.sh`): `run_tests.sh` を節に切り、MK09 の 4 つの試験プログラムと FPGA(Verilator)の断片を同時に実行する。`run_tests.sh` は変えない。約 21 分 → 約 7 分(358 件合格。下限は `jwp_test.py`) |
 | 0.5.27 | 2026-11-29 | **RAM を 512 KB から 704 KB に拡張**(物理 00000-AFFFF。プログラム ROM の窓は 448 KB から 256 KB の B0000-EFFFF に。ISA の命令とページエントリは変えない。シミュレータ、SORA(176 フレーム、ROMFS は 0xB0000)、ブート ROM のメモリ検査(`OK 704K`)、RTL(`psram_if` `sdram_if` `ysd_soc` と NPU の DMA、GPU の面のアドレスを 20 ビットに)、`docs/ISA.md` 0.3.1 ほか) |
 | 0.5.28 | 2026-11-29 | MK09 の版を 1.20 に: RAM 704 KB に合わせ、プログラム用のフレームを 32 → 80 に(`mk09/memmap.mk`。`docs/MK09.md` 0.33.0) |
+| 0.5.29 | 2026-11-29 | 本家 MK09 2.x の移植の見積りを文書に(`docs/MK09_V2_PORT.md` 0.1.0: 差分の大きさ、機能ごとの作業と規模、先に決めること。移植は未決定。`docs/MK09_UPSTREAM.md` 0.5.0) |
