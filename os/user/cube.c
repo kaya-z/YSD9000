@@ -8,6 +8,8 @@
  *                      The faces are drawn twice: first with TRIA (the edges shaded from black to the colour of the face, a palette set here), then with TRI over it: TRI fills the pixels
  *                      whose centre is inside exactly (no seam between the two triangles of a face or between two faces) and the pixels whose centre is outside keep the shade of TRIA,
  *                      so the outside of the cube gets a smooth fringe.
+ *   0.3.0  2026-11-30  The load of the CPU: the time the CPU waits (for the GPU and for the switch of the screen) is counted in spins and calibrated with the frame counter of the
+ *                      screen (a program has no clock counter); a line of text over the picture every 30 frames (frames a second, CPU, waiting for the GPU, waiting for the screen).
  * ============================================================ */
 /* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces (back faces left out, TRI).  The
  * rotation and the perspective are computed here in integers (a sine table in Q14); the GPU draws on the surface that is not shown and the screen is switched at the start of a
@@ -53,7 +55,26 @@ static const unsigned char fcol[6] = { 0xE0, 0x1C, 0x03, 0xFC, 0xE3, 0x1F };    
 static long vx[8], vy[8], vz[8];             /* the rotated vertices */
 static int  sx[8], sy[8];                    /* on the screen */
 
-static void waitidle(void) { while (GPU_STATUS & GPU_BUSY) ; }
+static unsigned long spin_gpu, spin_vs, spin_frame;      /* spins waiting for the GPU, for the switch of the screen; spins in one frame of the screen (the calibration) */
+static void waitidle(void) { unsigned long n = 0; while (GPU_STATUS & GPU_BUSY) n++; spin_gpu += n; }
+static void qwait(void) { unsigned long n = 0; while (GPU_QUEUE & GPU_QFULL) n++; spin_gpu += n; }
+static void calibrate(void)                             /* how many spins of the loop fit in one frame of the screen (1 / 60 s) */
+{
+    unsigned f0 = GPU_FRAME; unsigned long n = 0;
+    while (GPU_FRAME == f0) ;
+    f0 = GPU_FRAME;
+    while (GPU_FRAME == f0) n++;
+    spin_frame = n ? n : 1;
+}
+/* the percentages of the last frames of the screen: dF frames, the spins of the waits */
+static void load(unsigned dF, unsigned long g, unsigned long v, unsigned *cpu, unsigned *wg, unsigned *wv)
+{
+    unsigned long tot = spin_frame * (dF ? dF : 1);
+    unsigned a = (unsigned)(g * 100 / tot), b = (unsigned)(v * 100 / tot);
+    if (a > 100) a = 100;
+    if (b > 100 - a) b = 100 - a;
+    *wg = a; *wv = b; *cpu = 100 - a - b;
+}
 
 /* the cube turned by the angles ax (round the x axis) and ay (round y), projected */
 static void transform(unsigned ax, unsigned ay)
@@ -103,49 +124,57 @@ static int drawn_pixels(unsigned surf)          /* the pixels that are not 0 on 
     return n;
 }
 /* a phase: n frames, wire (0) or faces (1); returns the pixels of the last picture and the frames of the screen that passed */
+static unsigned phase_cpu, phase_wg, phase_wv;                  /* the load of the last phase */
 static int phase(int kind, int n, unsigned *vframes, unsigned *ang)                /* kind: 0 wire frame, 1 faces, 2 anti-aliased wire frame */
 {
-    int f, k, px = 0; unsigned back = 1, t0 = GPU_FRAME;
+    int f, k, px = 0; unsigned long sg_start = spin_gpu, sv_start = spin_vs; unsigned back = 1, t0 = GPU_FRAME, fr0 = GPU_FRAME; unsigned long sg0 = spin_gpu, sv0 = spin_vs;
     for (f = 0; f < n; f++) {
         unsigned ax = *ang, ay = *ang * 2 + 13;
         transform(ax & 255, ay & 255);
-        while (GPU_QUEUE & GPU_QFULL) ;
+        qwait();
         GPU_DRAW = back; GPU_COLOR = 0; GPU_CMD = GPU_CLS;
         if (kind != 1) {
             for (k = 0; k < 12; k++) {
-                while (GPU_QUEUE & GPU_QFULL) ;
+                qwait();
                 GPU_DRAW = back;
                 if (kind == 0) gline(edges[k][0], edges[k][1], 0xFF); else glinea(edges[k][0], edges[k][1]);
             }
         } else {
             for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the shades at the edges of the faces (TRIA) */
-                while (GPU_QUEUE & GPU_QFULL) ;
+                qwait();
                 GPU_DRAW = back; gtria(faces[k][0], faces[k][1], faces[k][2], fcol[k], FRM + 16 * k);
-                while (GPU_QUEUE & GPU_QFULL) ;
+                qwait();
                 GPU_DRAW = back; gtria(faces[k][0], faces[k][2], faces[k][3], fcol[k], FRM + 16 * k);
             }
             for (k = 0; k < 6; k++) if (visible(faces[k])) {                    /* the faces over them (TRI): the pixels whose centre is inside, no seams */
-                while (GPU_QUEUE & GPU_QFULL) ;
+                qwait();
                 GPU_DRAW = back; gtri(faces[k][0], faces[k][1], faces[k][2], fcol[k]);
-                while (GPU_QUEUE & GPU_QFULL) ;
+                qwait();
                 GPU_DRAW = back; gtri(faces[k][0], faces[k][2], faces[k][3], fcol[k]);
             }
         }
         waitidle();
         if (f == n - 1) px = drawn_pixels(back);
         GPU_SHOW = back;                                       /* it is switched at the start of the next frame of the screen */
-        { unsigned long t = 0; while ((GPU_STATUS & GPU_FLIP) && t < 4000000UL) t++; }
+        { unsigned long t = 0; while ((GPU_STATUS & GPU_FLIP) && t < 4000000UL) t++; spin_vs += t; }
+        if ((f % 30) == 29) {                                  /* a line of text over the picture: the load of the last 30 frames */
+            unsigned cpu, wg, wv, now = GPU_FRAME;
+            load(now - fr0, spin_gpu - sg0, spin_vs - sv0, &cpu, &wg, &wv);
+            printf("\033[1;1Hfps %2u  CPU %3u%%  wait GPU %3u%%  wait screen %3u%%   ", (unsigned)(30u * 60u / ((now - fr0) ? (now - fr0) : 1)), cpu, wg, wv);
+            fr0 = GPU_FRAME; sg0 = spin_gpu; sv0 = spin_vs;
+        }
         back ^= 1; *ang += 3;
     }
     *vframes = GPU_FRAME - t0;
+    { unsigned cpu, wg, wv; load(*vframes, spin_gpu - sg_start, spin_vs - sv_start, &cpu, &wg, &wv); phase_cpu = cpu; phase_wg = wg; phase_wv = wv; }
     return px;
 }
 
 int main(void)
 {
-    unsigned ang = 0, v1, v2, v3; int p1, p2, p3, k, f;
+    unsigned ang = 0, v1, v2, v3, c1, c2, c3; int p1, p2, p3, k, f;
     if (GPU_ID != 0x8008) { puts("cube: no GPU (the GPU window needs F_GPU)"); return 2; }
-    waitidle(); GPU_QUEUE = GPU_QEN;
+    waitidle(); GPU_QUEUE = GPU_QEN; calibrate();
     GPU_DRAW = 0; GPU_COLOR = 0; GPU_CMD = GPU_CLS; waitidle();
     GPU_DRAW = 1; GPU_CMD = GPU_CLS; waitidle();
     for (k = 0; k < 15; k++) { GPU_PIDX = RMP + 1 + k; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; }
@@ -155,13 +184,14 @@ int main(void)
     }
     GPU_SHOW = 0; GPU_MODE = 3;                                   /* the picture on, the text on top */
     puts("cube: the wire frame");
-    p1 = phase(0, NF1, &v1, &ang);
+    p1 = phase(0, NF1, &v1, &ang); c1 = phase_cpu;
     puts("cube: the anti-aliased wire frame");
-    p3 = phase(2, NF1, &v3, &ang);
+    p3 = phase(2, NF1, &v3, &ang); c3 = phase_cpu;
     puts("cube: the faces");
-    p2 = phase(1, NF2, &v2, &ang);
+    p2 = phase(1, NF2, &v2, &ang); c2 = phase_cpu;
     waitidle(); GPU_QUEUE = 0; GPU_MODE = 0;
-    printf("cube: wire frame %d frames in %u screen frames (%d pixels), anti-aliased %d frames in %u screen frames (%d pixels), faces %d frames in %u screen frames (%d pixels)\n", NF1, v1, p1, NF1, v3, p3, NF2, v2, p2);
+    printf("\033[26;1H\ncube: wire frame %d frames in %u screen frames (%d pixels), anti-aliased %d frames in %u screen frames (%d pixels), faces %d frames in %u screen frames (%d pixels)\n", NF1, v1, p1, NF1, v3, p3, NF2, v2, p2);
+    printf("cube: the CPU works %u%% (wire frame), %u%% (anti-aliased), %u%% (faces) of the time; the rest it waits for the GPU or the screen (%lu spins a frame of the screen)\n", c1, c3, c2, spin_frame);
     puts(p1 > 20 && p3 > 20 && p2 > 200 ? "cube: ok" : "cube: nothing was drawn");
     puts("cube: bye");
     return 0;
