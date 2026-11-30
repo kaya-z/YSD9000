@@ -62,6 +62,7 @@
 4 CONSTANT F_IRQ          \ may attach to interrupts
 8 CONSTANT F_EXEC         \ data pages are executable (resident compilers)
 16 CONSTANT F_MEM         \ the memory manager: may serve page faults and allocate frames for other tasks; its own heap is never lazy
+64 CONSTANT F_GPU         \ may map the GPU window (the YSD8008 registers at logical FD40-FD7F: the same page as the NPU window, so a program with F_GPU or F_NPU sees both; it can read all the RAM through the GPU (BLIT, LIST): only for trusted programs)
 32 CONSTANT F_NPU         \ may map the NPU window (the YSD8007 registers at logical FD00-FD37; the rest of the I/O page stays out of reach)
 
 \ ---- system calls (TRAP #0; r0 = number, r1 = peer, r2..r5 = message) ---------

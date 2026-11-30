@@ -30,7 +30,7 @@ include conclient.fs
     10 F_SPAWN P_SERVER spawn dup 0< abort" init: cannot start fs"        \ YFS file system server (program 10)
     drop
     ."   [ ok ] file system server (YFS)" cr
-    12 F_SPAWN F_EXEC or F_NPU or  P_SERVER spawn dup 0< abort" init: cannot start pm"   \ process server (program 12)
+    12 F_SPAWN F_EXEC or F_NPU or F_GPU or  P_SERVER spawn dup 0< abort" init: cannot start pm"   \ process server (program 12)
     drop
     ."   [ ok ] process server" cr
     ."   [ ok ] shell" cr cr

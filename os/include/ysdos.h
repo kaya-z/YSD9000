@@ -68,6 +68,7 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
 #define F_IRQ 4
 #define F_EXEC 8
 #define F_MEM 16
+#define F_GPU 64                             /* the GPU window: the YSD8008 registers at FD40-FD7F (the same page as the NPU window; the GPU reads the whole RAM: trusted programs only) */
 #define F_NPU 32                             /* the NPU window: the YSD8007 registers at FD00-FD37 (not the rest of the I/O page) */
 #define P_SERVER 0
 #define P_NORMAL 1

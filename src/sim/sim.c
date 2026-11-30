@@ -786,6 +786,8 @@ static void npu_write8(uint32_t off, uint8_t v)
  * The video is not simulated: -gfx FILE writes the shown surface at exit (the header, the 256 palette entries as rrggbb, then the palette indexes: one line of 320 hex bytes per picture line). */
 #define GPU_BASE   0xFFD40
 #define GPU_END    0xFFD80
+#define GPU2_BASE  0xFED40                    /* the same registers at FED40-FED7F: the page that SORA maps for a program with F_GPU (or F_NPU: the NPU alias FED00-FED37 is in the same page) */
+#define GPU2_END   0xFED80
 #define GPU_W      320
 #define GPU_H      240
 #define GPU_SURF   (GPU_W * GPU_H)
@@ -1171,6 +1173,7 @@ static uint8_t io_read8(uint32_t pa)
     if (pa >= NPU_BASE && pa < NPU_END) return npu_read8(pa - NPU_BASE);
     if (pa >= GPU_BASE && pa < GPU_END) return gpu_read8(pa - GPU_BASE);
     if (pa >= NPU2_BASE && pa < NPU2_END) return npu_read8(pa - NPU2_BASE);
+    if (pa >= GPU2_BASE && pa < GPU2_END) return gpu_read8(pa - GPU2_BASE);
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return 0;
     exc_vec = VEC_BUS;
     longjmp(jb, 1);
@@ -1241,6 +1244,7 @@ static void io_write8(uint32_t pa, uint8_t v)
     if (pa >= NPU_BASE && pa < NPU_END) { npu_write8(pa - NPU_BASE, v); return; }
     if (pa >= GPU_BASE && pa < GPU_END) { gpu_write8(pa - GPU_BASE, v); return; }
     if (pa >= NPU2_BASE && pa < NPU2_END) { npu_write8(pa - NPU2_BASE, v); return; }
+    if (pa >= GPU2_BASE && pa < GPU2_END) { gpu_write8(pa - GPU2_BASE, v); return; }
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) {
         switch (pa - SIMCTL_BASE) {
         case 0: exit_code = v; halted = 1; break;          /* exit(code) */
@@ -1348,6 +1352,7 @@ static inline int region(uint32_t pa)
     if (pa >= NPU_BASE && pa < NPU_END) return RG_IO;
     if (pa >= GPU_BASE && pa < GPU_END) return RG_IO;
     if (pa >= NPU2_BASE && pa < NPU2_END) return RG_IO;
+    if (pa >= GPU2_BASE && pa < GPU2_END) return RG_IO;
     if (pa >= SIMCTL_BASE && pa < SIMCTL_BASE + 16) return RG_IO;
     return RG_NONE;
 }

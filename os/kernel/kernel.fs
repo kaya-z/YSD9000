@@ -174,7 +174,7 @@ y_slow: .word {syscall-forth}, {exit}
     init-pages  init-rxring  init-tasks
     banner-memory
     make-idle
-    0  F_SPAWN F_IO or F_IRQ or F_EXEC or F_MEM or F_NPU or  P_NORMAL  spawn-task
+    0  F_SPAWN F_IO or F_IRQ or F_EXEC or F_MEM or F_NPU or F_GPU or  P_NORMAL  spawn-task
     dup 0< abort" cannot start init"
     drop
     1 um_mask !                          \ IRQ0 (timer) only; IRQ1 is enabled by the driver that attaches to it (applied by hal-resume)
