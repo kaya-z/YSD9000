@@ -159,7 +159,7 @@ int main(void)
     blit(GPU_BLIT, 3, 0, 0, 4, 4, 0, 0, 0);                                                     /* SRC = 3 */
     CHECK((GPU_STATUS & 7) == (GPU_DONE | GPU_ERR)); CHECK(pix(0, 0) == 0x20);
     GPU_STATUS = GPU_DONE | GPU_ERR;
-    GPU_SRC = 1; run(13); CHECK((GPU_STATUS & GPU_ERR) != 0); GPU_STATUS = GPU_DONE | GPU_ERR;   /* 13 is not a command */
+    GPU_SRC = 1; run(14); CHECK((GPU_STATUS & GPU_ERR) != 0); GPU_STATUS = GPU_DONE | GPU_ERR;   /* 14 is not a command */
 
     /* the random operations read up to 8 + 29 * 11 + 39 bytes of the RAM source: fill 512 bytes (nothing may depend on what the RAM held before; 0 is the colour key) */
     for (x = 0; x < 512; x++) bmp[x] = (x % 5 == 0) ? 0 : (unsigned char)(x * 7 + 3);

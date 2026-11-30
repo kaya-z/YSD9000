@@ -984,6 +984,29 @@ static uint32_t gpu_body(uint8_t cmd)
         clk += n / 2 + (jhi >= jlo ? (uint32_t)(jhi - jlo + 1) * 2 : 0);                      /* by words: measured on the board, 1000 full-screen BLITs take 600 frames (0.52 clocks of the 4 MHz CPU a pixel) */
         break;
     }
+    case 13: {                                                                 /* LINEA: a line with anti-aliased edges (Wu), exact integers (docs/YSD8008.md 4.11) */
+        uint8_t ramp = gpu.q[10] & 0xFF;
+        int64_t ax = x0, ay = y0, bx = x1, by = y1;
+        uint32_t pixels = 0;
+        int64_t dxa = bx > ax ? bx - ax : ax - bx, dya = by > ay ? by - ay : ay - by;
+        if (dxa == 0 && dya == 0) { gpu_plot((int)ax, (int)ay, c); clk += 8; break; }
+        int xmaj = dxa >= dya;
+        int64_t m0 = xmaj ? ax : ay, m1 = xmaj ? bx : by, o0 = xmaj ? ay : ax, o1 = xmaj ? by : bx;
+        if (m0 > m1) { int64_t t = m0; m0 = m1; m1 = t; t = o0; o0 = o1; o1 = t; }       /* the major coordinate grows */
+        int64_t D = m1 - m0, dm = o1 - o0;
+        for (int64_t k = 0; k <= D; k++) {
+            int64_t n = dm * k, fl = gpu_floordiv(n, D), m = n - fl * D, p = o0 + fl;
+            int lt = (int)((16 * m + D / 2) / D), lv[2] = { 16 - lt, lt };
+            for (int i = 0; i < 2; i++) {
+                if (lv[i] <= 0) continue;
+                int64_t X = xmaj ? m0 + k : p + i, Y = xmaj ? p + i : m0 + k;
+                if (X >= 0 && X < GPU_W && Y >= 0 && Y < GPU_H) gpu_fb[gpu.draw][Y * GPU_W + X] = lv[i] >= 16 ? c : (uint8_t)(ramp + lv[i]);
+                pixels++;
+            }
+        }
+        clk += (uint32_t)(D + 1) * 3 + pixels;
+        break;
+    }
     case 12: {                                                                 /* LIST: the commands of a list in the RAM, 16 bytes each (docs/YSD8008.md 4.10) */
         uint32_t count = gpu.q[3], a = (gpu.q[5] | ((uint32_t)(gpu.q[6] & 15) << 16)) & ~3u;
         uint16_t sp[5], sq[11]; uint8_t sd = gpu.draw;
@@ -995,7 +1018,7 @@ static uint32_t gpu_body(uint8_t cmd)
             uint8_t rc = f[0] & 0xFF;
             clk += 8;                                                           /* the record is read */
             if (rc == 0) break;                                                 /* the end of the list */
-            if (rc > 11 || rc == 5 || rc == 6 || rc == 8 || rc == 9) continue;  /* not a command of a list: skipped */
+            if (rc > 13 || rc == 12 || rc == 5 || rc == 6 || rc == 8 || rc == 9) continue;   /* not a command of a list: skipped */
             gpu.draw = (f[0] >> 8) & 1;
             gpu.p[0] = f[1]; gpu.p[1] = f[2]; gpu.p[2] = f[3]; gpu.p[3] = f[4]; gpu.p[4] = f[7] & 0xFF; gpu.q[8] = f[5]; gpu.q[9] = f[6]; gpu.q[10] = f[7] >> 8;
             uint32_t c = gpu_body(rc);
@@ -1019,7 +1042,7 @@ static void gpu_start(uint8_t cmd)
 {
     gpu_upd();
     gpu.cmd = cmd;
-    int valid = cmd >= 1 && cmd <= 12 && !((cmd == 8 || cmd == 9) && (gpu.q[0] & 3) == 3);
+    int valid = cmd >= 1 && cmd <= 13 && !((cmd == 8 || cmd == 9) && (gpu.q[0] & 3) == 3);
     if (!gpu.qen) {
         if (gpu.running || !valid) { gpu.err = 1; gpu.done = 1; return; }
         gpu_exec(cmd, cycles);
@@ -1060,7 +1083,7 @@ static uint8_t gpu_read8(uint32_t off)
     case 0x22: w = (uint16_t)(cycles / GPU_FRAME); break;
     case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: case 0x30: case 0x32: case 0x34: case 0x36: case 0x38: w = gpu.q[(off - 0x24) >> 1]; break;
     case 0x3A: w = gpu.qen | (gpu.qn << 8) | ((gpu.qn >= 4) << 12); break;       /* QUEUE: bit0 on, bits 11:8 the number of commands waiting, bit 12 full */
-    case 0x3C: w = 255; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT, bit4 TRI, bit5 TRIA, bit6 queue, bit7 LIST */
+    case 0x3C: w = 511; break;                                                   /* FEATURES: bit0 PIXEL / LINE / FILL / CLS, bit1 two surfaces, bit2 PEEK / POKE, bit3 HSPAN / BLIT, bit4 TRI, bit5 TRIA, bit6 queue, bit7 LIST, bit8 LINEA */
     case 0x3E: w = 0x8008; break;
     default: break;
     }

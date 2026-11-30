@@ -4,8 +4,9 @@
  * Date    : 2026-11-30
  * History :
  *   0.1.0  2026-11-30  Initial release.
+ *   0.2.0  2026-11-30  A third phase: the wire frame with the anti-aliased lines of the GPU (LINEA: the grey levels RAMP + 1 .. 15 of a palette set here, gamma 2.2).
  * ============================================================ */
-/* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with flat faces (back faces left out, TRI).  The
+/* /bin/cube: a turning cube on the screen, drawn by the YSD8008 GPU: first as a wire frame (12 LINE commands), then with anti-aliased lines (LINEA), then with flat faces (back faces left out, TRI).  The
  * rotation and the perspective are computed here in integers (a sine table in Q14); the GPU draws on the surface that is not shown and the screen is switched at the start of a
  * frame (SHOW), so the picture never tears; the commands of a frame go into the command queue of the GPU (QUEUE) so that the CPU can compute while the GPU draws.
  * Needs the GPU window (F_GPU: the process server gives it to this program by its name).  The picture covers the screen except where the text is (the text stays on top). */
@@ -14,8 +15,9 @@
 #include "ysdos.h"
 #include "ysd9000.h"
 
-#define NF1 90                               /* the frames of the wire frame */
-#define NF2 90                               /* the frames of the faces */
+#define NF1 60                               /* the frames of each phase: the wire frame, the anti-aliased wire frame, the faces */
+#define NF2 60
+#define RMP 0x40                             /* the grey levels of the anti-aliased lines: RMP + 1 .. RMP + 15 */
 #define HS  70                               /* half the side of the cube */
 #define FOC 250                              /* the focal length and the distance of the cube from the eye */
 #define DST 400
@@ -39,6 +41,7 @@ static int isin(unsigned a)
 }
 static int icos(unsigned a) { return isin(a + 64); }
 
+static const unsigned char gray[15] = { 72, 99, 119, 136, 150, 163, 175, 186, 196, 206, 215, 224, 232, 240, 248 };   /* 255 * (k / 16) ^ (1 / 2.2): the levels of a white line on black */
 static const unsigned char edges[12][2] = { {0,1}, {2,3}, {4,5}, {6,7}, {0,2}, {1,3}, {4,6}, {5,7}, {0,4}, {1,5}, {2,6}, {3,7} };
 static const unsigned char faces[6][4] = { {1,3,7,5}, {0,4,6,2}, {2,6,7,3}, {0,1,5,4}, {4,5,7,6}, {0,2,3,1} };    /* seen from outside: counter clockwise */
 static const unsigned char fcol[6] = { 0xE0, 0x1C, 0x03, 0xFC, 0xE3, 0x1F };                                     /* red, green, blue, yellow, magenta, cyan */
@@ -67,6 +70,10 @@ static void gline(int a, int b, unsigned c)
 {
     GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_COLOR = c; GPU_CMD = GPU_LINE;
 }
+static void glinea(int a, int b)
+{
+    GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_COLOR = 0xFF; GPU_RAMP = RMP; GPU_CMD = GPU_LINEA;
+}
 static void gtri(int a, int b, int c, unsigned col)
 {
     GPU_X0 = sx[a]; GPU_Y0 = sy[a]; GPU_X1 = sx[b]; GPU_Y1 = sy[b]; GPU_X2 = sx[c]; GPU_Y2 = sy[c]; GPU_COLOR = col; GPU_CMD = GPU_TRI;
@@ -88,7 +95,7 @@ static int drawn_pixels(unsigned surf)          /* the pixels that are not 0 on 
     return n;
 }
 /* a phase: n frames, wire (0) or faces (1); returns the pixels of the last picture and the frames of the screen that passed */
-static int phase(int faces_on, int n, unsigned *vframes, unsigned *ang)
+static int phase(int kind, int n, unsigned *vframes, unsigned *ang)                /* kind: 0 wire frame, 1 faces, 2 anti-aliased wire frame */
 {
     int f, k, px = 0; unsigned back = 1, t0 = GPU_FRAME;
     for (f = 0; f < n; f++) {
@@ -96,10 +103,11 @@ static int phase(int faces_on, int n, unsigned *vframes, unsigned *ang)
         transform(ax & 255, ay & 255);
         while (GPU_QUEUE & GPU_QFULL) ;
         GPU_DRAW = back; GPU_COLOR = 0; GPU_CMD = GPU_CLS;
-        if (!faces_on) {
+        if (kind != 1) {
             for (k = 0; k < 12; k++) {
                 while (GPU_QUEUE & GPU_QFULL) ;
-                GPU_DRAW = back; gline(edges[k][0], edges[k][1], 0xFF);
+                GPU_DRAW = back;
+                if (kind == 0) gline(edges[k][0], edges[k][1], 0xFF); else glinea(edges[k][0], edges[k][1]);
             }
         } else {
             for (k = 0; k < 6; k++) if (visible(faces[k])) {
@@ -121,19 +129,22 @@ static int phase(int faces_on, int n, unsigned *vframes, unsigned *ang)
 
 int main(void)
 {
-    unsigned ang = 0, v1, v2; int p1, p2;
+    unsigned ang = 0, v1, v2, v3; int p1, p2, p3, k;
     if (GPU_ID != 0x8008) { puts("cube: no GPU (the GPU window needs F_GPU)"); return 2; }
     waitidle(); GPU_QUEUE = GPU_QEN;
     GPU_DRAW = 0; GPU_COLOR = 0; GPU_CMD = GPU_CLS; waitidle();
     GPU_DRAW = 1; GPU_CMD = GPU_CLS; waitidle();
+    for (k = 0; k < 15; k++) { GPU_PIDX = RMP + 1 + k; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; GPU_PDAT = gray[k]; }
     GPU_SHOW = 0; GPU_MODE = 3;                                   /* the picture on, the text on top */
     puts("cube: the wire frame");
     p1 = phase(0, NF1, &v1, &ang);
+    puts("cube: the anti-aliased wire frame");
+    p3 = phase(2, NF1, &v3, &ang);
     puts("cube: the faces");
     p2 = phase(1, NF2, &v2, &ang);
     waitidle(); GPU_QUEUE = 0; GPU_MODE = 0;
-    printf("cube: wire frame %d frames in %u screen frames (%d pixels), faces %d frames in %u screen frames (%d pixels)\n", NF1, v1, p1, NF2, v2, p2);
-    puts(p1 > 20 && p2 > 200 ? "cube: ok" : "cube: nothing was drawn");
+    printf("cube: wire frame %d frames in %u screen frames (%d pixels), anti-aliased %d frames in %u screen frames (%d pixels), faces %d frames in %u screen frames (%d pixels)\n", NF1, v1, p1, NF1, v3, p3, NF2, v2, p2);
+    puts(p1 > 20 && p3 > 20 && p2 > 200 ? "cube: ok" : "cube: nothing was drawn");
     puts("cube: bye");
     return 0;
 }
