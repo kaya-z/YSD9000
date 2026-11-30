@@ -88,17 +88,20 @@ module ysd_soc_ps #(
         if (m3_ack) m3_req <= 1'b0;
         if (ld_wr) begin m3_req <= 1'b1; m3_addr <= ld_addr; m3_din <= ld_data; end
     end
+    wire        s_go, s_take, s_seq, s_idle;
+    wire [19:0] s_addr_w;
+    wire [15:0] s_len, s_data;
     ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
               .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(1'b0), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
               .HDMI(1'b1), .NPU(1'b1), .GPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n & sys_ready), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
-        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
+        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_go(s_go), .ram_s_addr(s_addr_w), .ram_s_len(s_len), .ram_s_take(s_take), .ram_s_ok(1'b1), .ram_s_seq(s_seq), .ram_s_data(s_data), .ram_s_idle(s_idle), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(kanji_ok),
         .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
         .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg_state), .os_run(os_run),
         .dbg_pc(dbg_pc), .dbg_boundary(dbg_boundary));
-    psram_if #(.SEQ(1'b0)) ram (.clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+        psram_if #(.SEQ(1'b0), .STREAM(1'b1)) ram (.s_go(s_go), .s_addr(s_addr_w), .s_len(s_len), .s_take(s_take), .s_seq(s_seq), .s_data(s_data), .s_idle(s_idle), .clk(clk_ps), .rst_n(rst_ps_n), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                   .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                   .m0_ack(m0_ack), .m0_rdata(m0_rdata));
     wire        ps_wide;

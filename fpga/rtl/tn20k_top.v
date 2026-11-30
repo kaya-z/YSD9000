@@ -103,6 +103,9 @@ module tn20k_top (
     wire [15:0] x1_rdata, x2_rdata;
     wire clk_pix, hlocked, rst_pix;
     wire [9:0] tmds_b, tmds_g, tmds_r;
+    wire        s_go, s_take, s_seq, s_idle, s_ok;                 // the stream port of the NPU's DMA_IN (psram_if STREAM; s_ok = 0 without the HDMI path)
+    wire [19:0] s_addr_w;
+    wire [15:0] s_len, s_data;
 `ifdef TN20K_HDMI                                    // (preprocessor, not generate: the instance names stay flat for the timing constraints: phy/pll, phy/hdiv)
         // SDRAM: master 0 the CPU (psram_if), master 1 the decoder of the HDMI screen, master 2 its glyph engine, master 3 the kanji loader (ysd_psram_arb.v)
         wire        m0_req, m0_we, m0_byte, m0_ack, ps_rd, ps_wr, ps_bw, ps_busy;
@@ -124,7 +127,8 @@ module tn20k_top (
             else if (!ps_busy) ready67 <= 1'b1;
         end
         assign sdr_ready67 = ready67;
-        psram_if #(.SEQ(1'b0)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
+        assign s_ok = 1'b1;
+    psram_if #(.SEQ(1'b0), .STREAM(1'b1)) ram (.s_go(s_go), .s_addr(s_addr_w), .s_len(s_len), .s_take(s_take), .s_seq(s_seq), .s_data(s_data), .s_idle(s_idle), .clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                       .ack(ram_ack), .rdata(ram_rdata), .m0_req(m0_req), .m0_we(m0_we), .m0_byte(m0_byte), .m0_addr(m0_addr), .m0_wdata(m0_wdata),
                       .m0_ack(m0_ack), .m0_rdata(m0_rdata));
         wire        ps_wide;
@@ -172,6 +176,7 @@ module tn20k_top (
             .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r),
             .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
 `else                                                 // stage 1: the SoC's RAM port straight on the SDRAM, no screen
+        assign s_ok = 1'b0; assign s_seq = 1'b0; assign s_data = 16'd0; assign s_idle = 1'b0;
         wire rdy;
         sdram_if #(.INIT_CLKS(FAST ? 13500 : 14400)) ram (.clk(clk67), .rst_n(rst_n67), .clk_c(clk), .req(ram_req), .we(ram_we), .isbyte(ram_byte), .addr(ram_addr), .wdata(ram_wdata),
                       .ack(ram_ack), .rdata(ram_rdata), .ready(rdy), .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
@@ -202,7 +207,7 @@ module tn20k_top (
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
                 .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .GPU(1'b1), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
-        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(soc_txd), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
+        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_go(s_go), .ram_s_addr(s_addr_w), .ram_s_len(s_len), .ram_s_take(s_take), .ram_s_ok(s_ok), .ram_s_seq(s_seq), .ram_s_data(s_data), .ram_s_idle(s_idle), .uart_txd(soc_txd), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
         .clk_ps(clk67), .rst_ps(!rst_n67), .kanji_ok(kanji_ok),
         .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),

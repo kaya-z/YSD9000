@@ -54,7 +54,7 @@ module ysd_soc_ps #(
               .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(1'b0), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
               .HDMI(1'b0), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n & sd_ready_c), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
-        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
+        .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_ok(1'b0), .ram_s_seq(1'b0), .ram_s_data(16'd0), .ram_s_idle(1'b0), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),
         .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(pix_locked), .clk_ps(clk_ps), .rst_ps(!rst_ps_n), .kanji_ok(1'b0),
         .x1_req(), .x1_addr(), .x1_ack(1'b0), .x1_rdata(16'd0), .x2_req(), .x2_addr(), .x2_ack(1'b0), .x2_rdata(16'd0), .g_ack(1'b0), .g_rdata(32'd0), .s_ack(1'b0), .s_rdata(32'd0),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg_state), .os_run(os_run),

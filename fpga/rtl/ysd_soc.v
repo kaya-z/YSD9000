@@ -47,6 +47,15 @@ module ysd_soc #(
     output wire [15:0] ram_wdata,
     input  wire        ram_ack,
     input  wire [15:0] ram_rdata,
+    // the stream port of the NPU's DMA_IN (psram_if with STREAM; ram_s_ok = 0 where the RAM port has none: the NPU uses the word by word port)
+    output wire        ram_s_go,
+    output wire [19:0] ram_s_addr,
+    output wire [15:0] ram_s_len,
+    output wire        ram_s_take,
+    input  wire        ram_s_ok,
+    input  wire        ram_s_seq,
+    input  wire [15:0] ram_s_data,
+    input  wire        ram_s_idle,
     // pins
     output wire        uart_txd,
     input  wire        uart_rxd,
@@ -256,10 +265,12 @@ module ysd_soc #(
     end endgenerate
     generate if (NPU) begin : gnpu
         ysd8007 npu (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_npu), .wr(d_wr && sel_npu), .a(d_a[5:0]), .wdata(d_wd), .rdata(n_rd),
-                      .m_req(dm_req), .m_we(dm_we), .m_addr(dm_addr), .m_wdata(dm_wdata), .m_ack(dm_ack), .m_rdata(ram_rdata));
+                      .m_req(dm_req), .m_we(dm_we), .m_addr(dm_addr), .m_wdata(dm_wdata), .m_ack(dm_ack), .m_rdata(ram_rdata),
+                      .s_go(ram_s_go), .s_addr(ram_s_addr), .s_len(ram_s_len), .s_take(ram_s_take), .s_ok(ram_s_ok), .s_seq(ram_s_seq), .s_data(ram_s_data), .s_idle(ram_s_idle));
     end else begin : gnn
         assign n_rd = 8'h00;
         assign dm_req = 1'b0; assign dm_we = 1'b0; assign dm_addr = 20'd0; assign dm_wdata = 16'd0;
+        assign ram_s_go = 1'b0; assign ram_s_addr = 20'd0; assign ram_s_len = 16'd0; assign ram_s_take = 1'b0;
     end endgenerate
     assign dbg_state = {sd_dbg, i_irq1, t_irq};
 
