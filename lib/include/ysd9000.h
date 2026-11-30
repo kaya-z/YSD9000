@@ -118,6 +118,7 @@
 #define GPU_HSPAN 7                                       /* X0..X1 on the row Y0 */
 #define GPU_BLIT  8                                       /* W x H from SRC to (X0, Y0) */
 #define GPU_BLITK 9                                       /* the same, the pixels equal to COLOR are not copied */
+#define GPU_LIST  12                                      /* the commands of a list in the RAM: SADDR = the first, W = the number (16 bytes each: cmd | draw << 8, X0, Y0, X1, Y1, X2, Y2, COLOR | RAMP << 8; cmd 0 ends) */
 #define GPU_TRIA  11                                      /* TRI with anti-aliased edges: the edge pixels are RAMP + 1 .. RAMP + 15 (the part of the pixel that is inside) */
 #define GPU_TRI   10                                      /* a filled triangle (X0,Y0) (X1,Y1) (X2,Y2): the edges as LINE draws them, every row between its edge pixels */
 #define GPU_BUSY  1

@@ -139,7 +139,7 @@ int main(void)
     CHECK(pix(160, 120) == 0x50);
     GPU_STATUS = GPU_DONE | GPU_ERR;
     CHECK(pix(0, 0) == 0x50); CHECK(pix(319, 239) == 0x50);
-    GPU_CMD = 12; CHECK((GPU_STATUS & GPU_ERR) != 0); CHECK((GPU_STATUS & GPU_BUSY) == 0);   /* an unknown command */
+    GPU_CMD = 13; CHECK((GPU_STATUS & GPU_ERR) != 0); CHECK((GPU_STATUS & GPU_BUSY) == 0);   /* an unknown command */
     GPU_STATUS = GPU_DONE | GPU_ERR; CHECK((GPU_STATUS & 7) == 0);
     GPU_CMD = 0; CHECK((GPU_STATUS & GPU_ERR) != 0); GPU_STATUS = GPU_DONE | GPU_ERR;
 

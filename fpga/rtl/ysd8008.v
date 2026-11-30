@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.6.0
+// Version : 0.7.0
 // Date    : 2026-11-29
 // History :
+//   0.7.0  2026-11-29  LIST (docs/YSD8008.md 1.1): the engine reads the commands of a list in the RAM (16 bytes each, four 32 bit reads) and runs them one after the other; FEATURES = 255.
+//                      Shorter paths: the last pixel of a LINE (at_end) and the ends of the BLIT area (ihb, jhb) are registered a clock earlier (SDRAM clock Fmax 73.1 -> 80.2 MHz).
 //   0.6.0  2026-11-29  The command queue (docs/YSD8008.md 1.0, QUEUE FD7A): the registers X0 .. are now shadow registers (s_*); a command writes their values into the registers the engine reads
 //                      or, while the engine is busy (the queue on), into a queue of 4 (117 bits each); the engine starts the next one when it ends.  FEATURES = 127.
 //   0.5.1  2026-11-29  Shorter paths (the SDRAM clock Fmax of the Tang Nano 20K 72.3 -> 83.1 MHz): the edge ends, the cmin / cmax update, the floor of the divisions, the first and last row, the
@@ -49,7 +51,7 @@ module ysd8008 (
     output wire        o_de, o_hs, o_vs,
     output wire [23:0] o_rgb
 );
-    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9, C_TRI = 8'd10, C_TRIA = 8'd11;
+    localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9, C_TRI = 8'd10, C_TRIA = 8'd11, C_LIST = 8'd12;
     // ================================================================ registers (the CPU clock)
     reg        running, done, err, aborting, flip, s_draw, show, show_next;
     reg [1:0]  mode;
@@ -88,10 +90,10 @@ module ysd8008 (
     wire [7:0] pdata_e;
     always @(posedge clk) begin dn_s <= {dn_s[1:0], done_tog_e}; ab_s <= {ab_s[1:0], abort_ack_e}; fr_s <= {fr_s[1:0], frame_tog_p}; vb_s <= {vb_s[0], vbl_p}; end
     wire dn_ev = dn_s[2] ^ dn_s[1], ab_ev = ab_s[2] ^ ab_s[1], fr_ev = fr_s[2] ^ fr_s[1];
-    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_TRIA && !((wdata == C_BLIT || wdata == C_BLITK) && s_src == 2'd3);
+    wire cmd_ok = wdata >= C_PIXEL && wdata <= C_LIST && !((wdata == C_BLIT || wdata == C_BLITK) && s_src == 2'd3);
     wire [3:0] cmd_in = wdata[3:0];
     wire       cmd_wr  = wr && a[5:1] == 5'h00 && !a[0];
-    wire       cmd_pq  = wdata == C_PEEK || wdata == C_POKE || wdata == C_BLIT || wdata == C_BLITK;     // these need an idle GPU: they are not queued
+    wire       cmd_pq  = wdata == C_PEEK || wdata == C_POKE || wdata == C_BLIT || wdata == C_BLITK || wdata == C_LIST;     // these need an idle GPU: they are not queued
     wire       can_go  = !running && q_cnt == 3'd0;                                // the engine is idle and nothing waits: the command starts at once
     wire       do_push = cmd_wr && cmd_ok && !can_go && qen && !cmd_pq && q_cnt != 3'd4;
     wire       do_pop  = !running && q_cnt != 3'd0;                                // a queued command starts
@@ -195,7 +197,7 @@ module ysd8008 (
         6'h36: w = s_y2;
         6'h38: w = {8'd0, s_ramp};
         6'h3A: w = {3'd0, q_cnt == 3'd4, 1'b0, q_cnt, 7'd0, qen};
-        6'h3C: w = 16'd127;
+        6'h3C: w = 16'd255;
         6'h3E: w = 16'h8008;
         default: w = 16'd0;
         endcase
@@ -217,7 +219,7 @@ module ysd8008 (
                      W_WR = 5'd24, W_NEXT = 5'd25,
                      T_I0 = 6'd26, T_S0 = 6'd27, T_S1 = 6'd28, T_S1B = 6'd29, T_DIV = 6'd30, T_DIVF = 6'd31, T_SNEXT = 6'd32, T_R0 = 6'd33, T_R1 = 6'd34, T_R2 = 6'd35, T_NROW = 6'd36, T_I1 = 6'd37, T_R1B = 6'd38, T_R1C = 6'd39, T_A2 = 6'd40, T_A3 = 6'd41, T_A4 = 6'd42, T_A5 = 6'd43, T_P0 = 6'd44, T_P1 = 6'd45, T_P2 = 6'd46, T_P3 = 6'd47,
                      T_P4 = 6'd48, T_PNEXT = 6'd49, T_PFILLED = 6'd50,
-                     T_S0B = 6'd51, T_DIVF2 = 6'd52, T_I0B = 6'd53, T_P0B = 6'd54, T_P1A = 6'd55;
+                     T_S0B = 6'd51, T_DIVF2 = 6'd52, T_I0B = 6'd53, T_P0B = 6'd54, T_P1A = 6'd55, L_RD = 6'd56, L_GO = 6'd57, B_INITA = 6'd58;
     reg [5:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
@@ -245,6 +247,13 @@ module ysd8008 (
     reg signed [23:0] al0, al1, al2, al3, ar0, ar1, ar2, ar3, minL, maxL, minR, maxR;
     reg signed [19:0] xcur, pxend, xs_r, xe_r, xil, xih;
     reg        subok, inter, f_end, f_in, fend_w;
+    // LIST: the commands of a list in the RAM (16 bytes each), read by the engine one after the other
+    reg        list_f, at_end;
+    reg signed [19:0] ihb, jhb;
+    reg [15:0] lcnt;
+    reg [21:0] lad;
+    reg [1:0]  lidx;
+    reg [31:0] rw0, rw1, rw2, rw3;
     reg signed [19:0] pxb;
     reg signed [23:0] xp0, xp1;
     reg [1:0]  si;
@@ -339,7 +348,7 @@ module ysd8008 (
             E_IDLE: begin
                 if (abort_pend || ab_ev_e) st <= E_ABORT;
                 else if (go_ev) begin
-                    cmd_e <= cmd_x; tri_f <= (cmd_x == C_TRI || cmd_x == C_TRIA); aa_f <= (cmd_x == C_TRIA); tri_c <= color; ramp_e <= ramp; c_e <= color; draw_e <= draw;
+                    cmd_e <= cmd_x; list_f <= (cmd_x == C_LIST); lcnt <= bw; lad <= {sad[19:2], 2'b00}; lidx <= 2'd0; tri_f <= (cmd_x == C_TRI || cmd_x == C_TRIA); aa_f <= (cmd_x == C_TRIA); tri_c <= color; ramp_e <= ramp; c_e <= color; draw_e <= draw;
                     vxs0 <= {{4{x0[15]}}, x0}; vys0 <= {{4{y0[15]}}, y0}; vxs1 <= {{4{x1[15]}}, x1}; vys1 <= {{4{y1[15]}}, y1}; vxs2 <= {{4{x2[15]}}, x2}; vys2 <= {{4{y2[15]}}, y2};
                     src_e <= src; sx_e <= {{4{bsx[15]}}, bsx}; sy_e <= {{4{bsy[15]}}, bsy}; bw_e <= bw; bh_e <= bh; sad_e <= sad; pit_e <= spitch;
                     x <= {{4{x0[15]}}, x0}; y <= {{4{y0[15]}}, y0}; xe <= {{4{x1[15]}}, x1}; ye <= {{4{y1[15]}}, y1}; wa_e <= waddr; cnt <= 15'd0;
@@ -350,6 +359,7 @@ module ysd8008 (
                     C_HSPAN: begin cmd_e <= C_FILL; ye <= {{4{y0[15]}}, y0}; st <= E_FINIT; end
                     C_BLIT, C_BLITK: st <= B_INIT;
                     C_TRI, C_TRIA: st <= T_I0;
+                    C_LIST:  st <= (bw == 16'd0) ? E_DONE : L_RD;
                     C_CLS:   st <= E_CADDR;
                     default: st <= E_WIN;
                     endcase
@@ -362,6 +372,7 @@ module ysd8008 (
                 st <= E_PLOT;
             end
             E_PLOT: begin                                  // plot the pixel (x, y) if it is on the picture
+                at_end <= (x == xe && y == ye);                  // (the last pixel of the line: used by E_STEP one clock later)
                 if (inr) st <= E_ADDR; else st <= (cmd_e == C_LINE) ? E_STEP : E_DONE;
             end
             E_ADDR: begin                                  // yy = y * 320 (= y * 256 + y * 64)
@@ -381,6 +392,10 @@ module ysd8008 (
                 end else if (abort_pend) st <= E_ABORT;
                 else case (cmd_e)
                 C_LINE: st <= E_STEP;
+                C_LIST: begin                                      // a word of a record of the list
+                    case (lidx) 2'd0: rw0 <= g_rdata; 2'd1: rw1 <= g_rdata; 2'd2: rw2 <= g_rdata; default: rw3 <= g_rdata; endcase
+                    if (lidx == 2'd3) st <= L_GO; else begin lidx <= lidx + 2'd1; st <= L_RD; end
+                end
                 C_PIXEL: st <= tri_f ? T_PNEXT : E_DONE;
                 C_FILL: begin
                     if (fend_w) begin
@@ -403,7 +418,7 @@ module ysd8008 (
                 endcase
             end
             E_STEP: begin                                  // the next pixel of the line
-                if (x == xe && y == ye) st <= E_DONE;
+                if (at_end) st <= E_DONE;
                 else begin
                     if (e2 >= dy && e2 <= dx) err_e <= err_e + dy + dx;
                     else if (e2 >= dy) err_e <= err_e + dy;
@@ -440,9 +455,14 @@ module ysd8008 (
             end
             // ---- BLIT: the rows and columns that are on the picture, in the order that keeps the source whole when it overlaps the destination
             B_INIT: begin
-                ilo <= (x < 0) ? -x : 20'sd0;  ihi <= (ihi_a < ihi_b) ? ihi_a : ihi_b;
-                jlo <= (y < 0) ? -y : 20'sd0;  jhi <= (jhi_a < jhi_b) ? jhi_a : jhi_b;
+                ilo <= (x < 0) ? -x : 20'sd0;  ihb <= ihi_b;
+                jlo <= (y < 0) ? -y : 20'sd0;  jhb <= jhi_b;
                 same <= (src_e < 2'd2) && (src_e[0] == draw_e);
+                st <= B_INITA;
+            end
+            B_INITA: begin
+                ihi <= (ihi_a < ihb) ? ihi_a : ihb;
+                jhi <= (jhi_a < jhb) ? jhi_a : jhb;
                 st <= B_INIT2;
             end
             B_INIT2: begin
@@ -515,6 +535,32 @@ module ysd8008 (
                 end else begin                             // the row is over (or was empty)
                     if (revy ? (cj <= jlo) : (cj >= jhi)) st <= E_DONE;
                     else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= W_ROW; end
+                end
+            end
+            // ---- LIST: a record (16 bytes: cmd | draw << 8, X0, Y0, X1, Y1, X2, Y2, COLOR | RAMP << 8) is read in four words, then it runs as the command it names
+            L_RD: begin
+                if (lad > 22'h0AFFF0 && lidx == 2'd0) begin lcnt <= 16'd1; st <= E_DONE; end            // the record does not fit in the RAM: the list ends
+                else begin g_addr <= lad + {18'd0, lidx, 2'b00}; g_we <= 1'b0; g_req <= 1'b1; st <= E_WAIT; end
+            end
+            L_GO: begin
+                if (rw0[7:0] == 8'd0) begin lcnt <= 16'd1; st <= E_DONE; end                              // the end mark
+                else if (rw0[7:0] > C_TRIA || rw0[7:0] == C_PEEK || rw0[7:0] == C_POKE || rw0[7:0] == C_BLIT || rw0[7:0] == C_BLITK) st <= E_DONE;   // not for a list: skipped
+                else begin
+                    draw_e <= rw0[8];
+                    x <= {{4{rw0[31]}}, rw0[31:16]}; y <= {{4{rw1[15]}}, rw1[15:0]};
+                    xe <= {{4{rw1[31]}}, rw1[31:16]}; ye <= (rw0[7:0] == C_HSPAN) ? {{4{rw1[15]}}, rw1[15:0]} : {{4{rw2[15]}}, rw2[15:0]};
+                    vxs0 <= {{4{rw0[31]}}, rw0[31:16]}; vys0 <= {{4{rw1[15]}}, rw1[15:0]}; vxs1 <= {{4{rw1[31]}}, rw1[31:16]}; vys1 <= {{4{rw2[15]}}, rw2[15:0]};
+                    vxs2 <= {{4{rw2[31]}}, rw2[31:16]}; vys2 <= {{4{rw3[15]}}, rw3[15:0]};
+                    c_e <= rw3[23:16]; tri_c <= rw3[23:16]; ramp_e <= rw3[31:24]; cnt <= 15'd0;
+                    tri_f <= (rw0[7:0] == C_TRI || rw0[7:0] == C_TRIA); aa_f <= (rw0[7:0] == C_TRIA);
+                    cmd_e <= (rw0[7:0] == C_HSPAN) ? C_FILL : rw0[7:0];
+                    case (rw0[7:0])
+                    C_PIXEL: st <= E_PLOT;
+                    C_LINE: st <= E_LINIT;
+                    C_FILL, C_HSPAN: st <= E_FINIT;
+                    C_CLS: st <= E_CADDR;
+                    default: st <= T_I0;
+                    endcase
                 end
             end
             // ---- TRI
@@ -672,8 +718,11 @@ module ysd8008 (
             end
             T_PNEXT: begin xcur <= xcur + 20'sd1; st <= T_P0; end
             T_PFILLED: begin xcur <= xb + 20'sd1; st <= T_P0; end
-            E_DONE: begin done_tog <= ~done_tog; st <= E_IDLE; end
-            E_ABORT: begin abort_ack <= ~abort_ack; abort_pend <= 1'b0; st <= E_IDLE; end
+            E_DONE: begin
+                if (list_f && lcnt > 16'd1) begin lcnt <= lcnt - 16'd1; lad <= lad + 22'd16; lidx <= 2'd0; cmd_e <= C_LIST; tri_f <= 1'b0; aa_f <= 1'b0; st <= L_RD; end       // the next record of the list
+                else begin list_f <= 1'b0; done_tog <= ~done_tog; st <= E_IDLE; end
+            end
+            E_ABORT: begin abort_ack <= ~abort_ack; abort_pend <= 1'b0; list_f <= 1'b0; st <= E_IDLE; end
             default: st <= E_IDLE;
             endcase
         end
