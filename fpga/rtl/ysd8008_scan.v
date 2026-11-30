@@ -1,8 +1,11 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008_scan.v
-// Version : 0.1.1
-// Date    : 2026-11-29
+// Version : 0.1.2
+// Date    : 2026-11-30
 // History :
+//   0.1.2  2026-11-30  The surface of a frame (SHOW) is taken 5.5 us after the start of the frame, not at once: the register SHOW is changed in the CPU clock a little after the start of the
+//                      frame (up to 1 us at 4 MHz), so the old surface was still shown in the frame in which FLIP went to 0 and a program that began to draw on the old surface at that moment
+//                      (a clear is faster than the screen) destroyed the upper part of the picture that was being shown.
 //   0.1.0  2026-11-28  Initial release: the picture of the YSD8008 GPU on the HDMI screen.  After hdmi_fb.v of the matenro system (MIT), with one 32 bit read for each word
 //                      (the arbiter ysd_sdram_arb.v, master s) in place of its bursts.
 //   0.1.1  2026-11-29  The line number y (pixel clock) is used in the SDRAM clock only when two samples in a row are equal (a bus sampled while it changes gave wrong
@@ -107,16 +110,21 @@ module ysd8008_scan (
     reg [8:0]  got;                                      // the lines fetched in this frame
     reg [6:0]  wi;                                       // the word of the line
     reg [1:0]  st;
+    reg [8:0]  fdly;                                     // the clocks until the surface of the frame is taken
     reg [21:0] base;
     localparam [1:0] F_IDLE = 2'd0, F_REQ = 2'd1, F_WAIT = 2'd2;
     wire [21:0] line_base = base + {5'd0, got, 8'd0} + {7'd0, got, 6'd0};         // got * 320 (= got * 256 + got * 64)
     always @(posedge clk_ps) begin
         lb_we <= 1'b0;
-        if (rst_ps) begin st <= F_IDLE; s_req <= 1'b0; got <= 9'd240; end
+        if (rst_ps) begin st <= F_IDLE; s_req <= 1'b0; got <= 9'd240; fdly <= 9'd0; end
         else begin
-            if (y2 < y3) begin got <= 9'd0; base <= show_s[1] ? 22'h350000 : 22'h300000; end   // a new frame
+            if (y2 < y3) begin got <= 9'd0; fdly <= 9'd400; end                                    // a new frame: the surface is taken 400 clocks later
+            else if (fdly != 9'd0) begin
+                fdly <= fdly - 9'd1;
+                if (fdly == 9'd1) base <= show_s[1] ? 22'h350000 : 22'h300000;                       // (SHOW has been changed in the CPU clock by now)
+            end
             case (st)
-            F_IDLE: if (on_s[2] && got < need && got < 9'd240) begin wi <= 7'd0; s_addr <= line_base; s_req <= 1'b1; st <= F_WAIT; end
+            F_IDLE: if (on_s[2] && fdly == 9'd0 && got < need && got < 9'd240) begin wi <= 7'd0; s_addr <= line_base; s_req <= 1'b1; st <= F_WAIT; end
             F_WAIT: if (s_ack) begin                     // a word of the line: into the line buffer
                 lb_we <= 1'b1; lb_wa <= {got[0], wi}; lb_wd <= s_rdata; wi <= wi + 1'b1; s_req <= 1'b0;
                 if (wi == 7'd79) begin got <= got + 1'b1; st <= F_IDLE; end

@@ -129,13 +129,14 @@ int main(int argc, char **argv)
     bool stats = false;
     int ratio = 18;                                    // clk_ps periods per CPU clock (-R n: 2 for the SDRAM path of the Tang Nano 20K)
     uint64_t logfrom = ~0ull, nacc = 0;
-    const char *sdf = NULL, *screen_file = NULL, *tmds_file = NULL;
+    const char *sdf = NULL, *screen_file = NULL, *tmds_file = NULL, *tmds_all = NULL; long tmds_all_n = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) ratio = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames (tests/periph/hdmi_check.py, gfx_check.py)
+        else if (!strcmp(argv[i], "-tmdsall") && i + 2 < argc) { tmds_all = argv[i + 1]; tmds_all_n = atol(argv[i + 2]) * 800L * 525L; i += 2; }     // record the TMDS symbols of the first N frames from the start (tests/periph/switch_check.py)
         else if (!strcmp(argv[i], "-screen") && i + 1 < argc) screen_file = argv[++i];       // at the end: write the YSD8005 screen (the format of ysd-sim -screen; the model must have the screen: soc_sdh)
         else if (!strcmp(argv[i], "-S") && i + 1 < argc) sdf = argv[++i];
         else if (!strcmp(argv[i], "-L") && i + 1 < argc) logfrom = strtoull(argv[++i], NULL, 0);     // print the bus accesses from the n-th one (30 of them)
@@ -147,9 +148,14 @@ int main(int argc, char **argv)
     t->rst_n = 0; t->uart_rxd = 1; t->sd_miso = 1; t->clk_pix = 0; t->rst_pix = 1; t->pix_locked = 1; t->clk = 0; t->clk_ps = 0;
     double pphase = 0;
     FILE *tg = NULL; long tn = 0; bool tpp = false;      // the TMDS recorder
+    FILE *tga = tmds_all ? fopen(tmds_all, "wb") : NULL; long tna = 0;      // the recorder from the start: N frames
     auto rec = [&]() {
 #ifdef HAS_SCREEN
         if (tg && t->clk_pix && !tpp) { uint16_t v[3] = { (uint16_t)t->tmds_b, (uint16_t)t->tmds_g, (uint16_t)t->tmds_r }; fwrite(v, 2, 3, tg); tn++; }
+        if (tga && t->clk_pix && !tpp) {
+            uint16_t v[3] = { (uint16_t)t->tmds_b, (uint16_t)t->tmds_g, (uint16_t)t->tmds_r }; fwrite(v, 2, 3, tga);
+            if (++tna >= tmds_all_n) { fclose(tga); tga = NULL; }
+        }
         tpp = t->clk_pix;
 #endif
     };
