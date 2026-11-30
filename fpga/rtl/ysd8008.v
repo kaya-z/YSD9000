@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.8.0
-// Date    : 2026-11-30
+// Version : 0.8.1
+// Date    : 2026-12-01
 // History :
+//   0.8.1  2026-12-01  Smaller (the logic of the module 7,415 -> 7,066): the coverage of a TRIA pixel is added up over the four sub-rows by one calculator, four times (eight 24 bit
+//                      compares and 212 registers less), the address of a row of the RAM source is 24 bits (was 32).  The same results.
 //   0.8.0  2026-11-30  LINEA (docs/YSD8008.md 1.3): a line with anti-aliased edges (Wu, 16 levels): the minor coordinate by the quotient and the remainder of TRI, the level by five compares,
 //                      two pixels for every step of the major axis; usable in the queue and in a list.  FEATURES = 511.  The state register is 7 bits.
 //   0.7.0  2026-11-29  LIST (docs/YSD8008.md 1.1): the engine reads the commands of a list in the RAM (16 bytes each, four 32 bit reads) and runs them one after the other; FEATURES = 255.
@@ -223,7 +225,7 @@ module ysd8008 (
                      T_P4 = 6'd48, T_PNEXT = 6'd49, T_PFILLED = 6'd50,
                      T_S0B = 6'd51, T_DIVF2 = 6'd52, T_I0B = 6'd53, T_P0B = 6'd54, T_P1A = 6'd55, L_RD = 6'd56, L_GO = 6'd57, B_INITA = 6'd58,
                      LA_I0 = 7'd59, LA_I1 = 7'd60, LA_I2 = 7'd61, LA_I3 = 7'd62, LA_I4 = 7'd63, LA_L0 = 7'd64, LA_L1 = 7'd65, LA_PA = 7'd66, LA_PB = 7'd67, LA_PX = 7'd68,
-                     LA_S1 = 7'd69, LA_S2 = 7'd70, LA_PT = 7'd71;
+                     LA_S1 = 7'd69, LA_S2 = 7'd70, LA_PT = 7'd71, T_P1X = 7'd72;
     reg [6:0]  st;
     reg [7:0]  cmd_e, c_e;
     reg        draw_e;
@@ -237,7 +239,7 @@ module ysd8008 (
     reg signed [19:0] sx_e, sy_e, ilo, ihi, jlo, jhi, cj, py, dyy, rlo, rhi, xa_r, xb_r;
     reg [15:0] bw_e, bh_e, pit_e;
     reg [19:0] sad_e;
-    reg [31:0] rowa;
+    reg [23:0] rowa;                                     // the address of a row of the RAM source (below 16 M)
     reg [15:0] skipc;
     reg        same, revx, revy, rowv, wfirst;
     reg [1:0]  wph, kr;                                  // wph: 0 = the read of the lower source word, 1 = the upper one, 2 = the write
@@ -274,8 +276,8 @@ module ysd8008 (
     reg signed [19:0] pxb;
     reg signed [23:0] xp0, xp1;
     reg [1:0]  si;
-    reg signed [23:0] plo0, plo1, plo2, plo3, phi0, phi1, phi2, phi3;
-    reg [4:0]  ov0, ov1, ov2, ov3;
+    reg signed [23:0] pq_lo, pq_hi;                      // the part of the pixel that one sub-row covers
+    reg [6:0]  ps;                                       // the sum over the four sub-rows (0 .. 64)
     reg [4:0]  lvl;
     reg [1:0]  ei;
     reg signed [19:0] vxs0, vxs1, vxs2, vys0, vys1, vys2;
@@ -334,12 +336,11 @@ module ysd8008 (
         case (si) 2'd0: begin sl_w = al0; sr_w = ar0; end 2'd1: begin sl_w = al1; sr_w = ar1; end 2'd2: begin sl_w = al2; sr_w = ar2; end default: begin sl_w = al3; sr_w = ar3; end endcase
     end
     wire signed [23:0] xpix = {xcur, 4'b0000};
-    wire [6:0] ovsum = {2'b00, ov0} + {2'b00, ov1} + {2'b00, ov2} + {2'b00, ov3};
     wire signed [23:0] c_l  = (cmin < 0) ? 24'sd0 : cmin;
     wire signed [23:0] c_r  = (cmax - 24'sd1 > 24'sd319) ? 24'sd319 : cmax - 24'sd1;
     wire signed [19:0] ihi_a = $signed({4'd0, bw_e}) - 20'sd1, ihi_b = 20'sd319 - x;
     wire signed [19:0] jhi_a = $signed({4'd0, bh_e}) - 20'sd1, jhi_b = 20'sd239 - y;
-    wire signed [31:0] ram_hi = 32'sh000AFFFF - $signed(rowa);          // the last pixel of the row below 0xB0000 (negative: none)
+    wire signed [24:0] ram_hi = 25'sh00AFFFF - $signed({1'b0, rowa});          // the last pixel of the row below 0xB0000 (negative: none)
     wire        rx_n   = same && (y == sy_e) && (x > sx_e);
     wire        ry_n   = same && (y > sy_e);
     reg [3:0]  be_w;
@@ -487,12 +488,12 @@ module ysd8008 (
                 if (ilo > ihi || jlo > jhi) st <= E_DONE;
                 else begin
                     revx <= rx_n; revy <= ry_n; cj <= ry_n ? jhi : jlo;
-                    rowa <= {12'd0, sad_e}; skipc <= jlo[15:0];
+                    rowa <= {4'd0, sad_e}; skipc <= jlo[15:0];
                     st <= (src_e == 2'd2 && jlo > 0) ? B_SKIP : W_ROW;
                 end
             end
             B_SKIP: begin                                  // the RAM source: the address of the first row on the picture
-                rowa <= rowa + {16'd0, pit_e}; skipc <= skipc - 16'd1;
+                rowa <= rowa + {8'd0, pit_e}; skipc <= skipc - 16'd1;
                 if (skipc == 16'd1) st <= W_ROW;
             end
             // a row: the source row and the part of it that is on both pictures (rlo .. rhi, in the pixels of the row), then the words
@@ -552,7 +553,7 @@ module ysd8008 (
                     mcur <= revx ? mcur - 8'd1 : mcur + 8'd1; st <= W_RD1;
                 end else begin                             // the row is over (or was empty)
                     if (revy ? (cj <= jlo) : (cj >= jhi)) st <= E_DONE;
-                    else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {16'd0, pit_e}; st <= W_ROW; end
+                    else begin cj <= revy ? cj - 20'sd1 : cj + 20'sd1; rowa <= rowa + {8'd0, pit_e}; st <= W_ROW; end
                 end
             end
             // ---- LIST: a record (16 bytes: cmd | draw << 8, X0, Y0, X1, Y1, X2, Y2, COLOR | RAMP << 8) is read in four words, then it runs as the command it names
@@ -767,19 +768,16 @@ module ysd8008 (
                 end else st <= T_P1A;
             end
             T_P1A: begin xp0 <= {xcur, 4'b0000}; xp1 <= {xcur, 4'b0000} + 24'sd16; st <= T_P1; end
-            T_P1: begin                                    // the part of the pixel (16 x .. 16 x + 16) that each sub-row covers: from plo to phi
-                plo0 <= (al0 > xp0) ? al0 : xp0; phi0 <= (ar0 < xp1) ? ar0 : xp1;
-                plo1 <= (al1 > xp0) ? al1 : xp0; phi1 <= (ar1 < xp1) ? ar1 : xp1;
-                plo2 <= (al2 > xp0) ? al2 : xp0; phi2 <= (ar2 < xp1) ? ar2 : xp1;
-                plo3 <= (al3 > xp0) ? al3 : xp0; phi3 <= (ar3 < xp1) ? ar3 : xp1;
+            T_P1: begin ps <= 7'd0; si <= 2'd0; st <= T_P1X; end                  // the part of the pixel (16 x .. 16 x + 16) that each sub-row covers, one after the other
+            T_P1X: begin
+                pq_lo <= (sl_w > xp0) ? sl_w : xp0; pq_hi <= (sr_w < xp1) ? sr_w : xp1;                 // the sub-row si: from the larger of L and 16 x to the smaller of R and 16 x + 16
                 st <= T_P2;
             end
             T_P2: begin
-                ov0 <= (phi0 > plo0) ? phi0[4:0] - plo0[4:0] : 5'd0; ov1 <= (phi1 > plo1) ? phi1[4:0] - plo1[4:0] : 5'd0;
-                ov2 <= (phi2 > plo2) ? phi2[4:0] - plo2[4:0] : 5'd0; ov3 <= (phi3 > plo3) ? phi3[4:0] - plo3[4:0] : 5'd0;
-                st <= T_P3;
+                ps <= ps + ((pq_hi > pq_lo) ? {2'b00, pq_hi[4:0] - pq_lo[4:0]} : 7'd0);
+                if (si == 2'd3) st <= T_P3; else begin si <= si + 2'd1; st <= T_P1X; end
             end
-            T_P3: begin lvl <= (ovsum + 7'd2) >> 2; st <= T_P4; end
+            T_P3: begin lvl <= (ps + 7'd2) >> 2; st <= T_P4; end
             T_P4: begin                                    // level 0: nothing; 16: COLOR; 1 .. 15: RAMP + level
                 if (lvl == 5'd0) st <= T_PNEXT;
                 else begin
