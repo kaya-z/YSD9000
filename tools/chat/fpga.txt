@@ -1,0 +1,11 @@
+# 話題: FPGA の資源と構成(docs/FPGA.md、FPGA20K.md、FPGA_MAPPING.md)。1 行 = 質問(| で区切る) TAB 答え。
+9Kの資源の使用状況は|9Kの論理は何%使っているか|9Kの空きは|9Kの使用率|LUTの使用量|9Kの合成結果|9Kの余裕|9Kがほぼいっぱいな理由	9Kは論理が約89%、BSRAMが26個のうち26個で、ほぼいっぱいです。
+20Kの資源の使用状況は|20Kの論理は何%使っているか|20Kの空きは|20Kの使用率|20KのBSRAMの使用量|20Kの合成結果|20Kの余裕|20Kのタイミングの余裕	20Kは論理が約87%、BSRAMが46個のうち44個を使っています。SDRAMクロックの余裕も小さいです。
+SDRAMのタイミングの余裕は|72MHzの制約とは|クロックの上限は|73.5MHzとは|SDRAMのクロックの余裕|タイミングが厳しい場所|FPGAのタイミング|SDRAM側の最大周波数	SDRAMのクロックの上限は約73.5MHzで、制約の72MHzに対して余裕が小さいです。調停器やGPUを大きくするときは、注意が要ります。
+FPGAのCPU側のクロックの上限は|CPUのFmaxは|4MHzでの余裕は|33.75MHzで動くか|CPU側のタイミング|CPUクロックの限界|CPUは何MHzまで上げられるか|CPUのタイミング	CPU側は、20Kで約45MHz、制約の4MHzや33.75MHzに十分な余裕があります。
+HDMIの信号は|TMDSとは|HDMIの出力の仕組み|画素クロックは何MHz|25.2MHzとは|HDMIのクロックの作り方|DVI出力とは|HDMIの電気信号	画素クロックは25.2MHzで、126MHzのPLLから作ります。TMDSの3チャネルを、OSER10で出力します。
+漢字の画像を書き込むには|フラッシュの1MBの位置とは|漢字を書く手順は|kanji.binの書き込み|openFPGALoaderの外部フラッシュ|漢字の置き場所の書き込み|フラッシュのオフセット|漢字画像の更新	ビットストリームを書いたあとに、openFPGALoaderで外部フラッシュの1MBの位置に、kanji.binを書きます。
+SDRAMの初期化は|SDRAMコントローラとは|sdram_ctlとは|オープンローとは|SDRAMの制御|SDRAMのバンク構成|リフレッシュとは|SDRAMの高速化	sdram_ctlがSDRAMを制御します。アクセスのたびに閉じない、オープンロー方式で速くしています。
+CPUとSDRAMの間はどうつながるか|psram_ifとは|調停器とは|RAMポートの仕組み|CPUのRAMアクセスの経路|ysd_sdram_arbとは|マスターは何があるか|SDRAMを共有するもの	CPUはpsram_ifを通り、調停器が、HDMIの画面、GPU、漢字ローダなどと、SDRAMを順番に使わせます。
+Verilatorとは何ですか|RTLのシミュレーションは|fpga/simの内容は|soc_fullとは|RTLをどう試験するか|Verilatorのモデル|RTLの検証方法|シミュレーションの種類	Verilatorで、RTLをC++のモデルにして試験します。soc_fullやsoc_sdhなど、構成ごとのモデルがあります。
+FPGA_MAPPINGとは|FPGAに写せるかの監査とは|sim_impl_policyとは|シミュレータの監査の文書は|シミュレータとFPGAの対応|FPGA_MAPPING.mdの内容|実装方針への適合の確認|シミュレータは実装できる形か	シミュレータが、FPGAに写せる形になっているかを、実装の方針に照らして調べた監査の文書です。

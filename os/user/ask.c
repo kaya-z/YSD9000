@@ -3,6 +3,8 @@
  * Version : 0.1.0
  * Date    : 2026-12-01
  * History :
+ *   0.1.0  2026-12-01  (ask 0.3.0) Three candidates (the titles of the three best answers) when the margin is weak; the questions are appended to /data/askq.log (the card must be writable); the answer is read whole
+ *                      (it was cut at 95 bytes); the file is ASK4 (every answer: title NUL answer NUL).
  *   0.1.0  2026-12-01  (the program's own version 0.2.0: the header must say the version of the project)  The big network (1024 features, 96 hidden units, 370 answers: /data/ask.bin ASK3): the weights live in RAM frames of the memory server (SYS_FRAMEALLOC / SYS_MAPFRAME, F_MEM) and the NPU
  *                      streams them into its 32 KB by DMA, a tile of 24 rows at a time (docs/NPU_LLM.md 10).
  *   0.1.1  2026-12-01  The weights are read in 4096 byte pieces: a read of the file server costs a fixed time, so 128 bytes at a time took about 25 s, 4096 bytes about 3 s (measured on the board, docs/NPU_LLM.md 9).
@@ -24,7 +26,7 @@
 #define MAXF 1024                           /* the features of the network (the file says how many) */
 
 static unsigned F, H, N, SH1, XV, UNK;
-static long THR;
+static long THR, DMIN;
 static unsigned long ANS_OFF;
 static unsigned L_X, L_H, L_B1, L_B2, L_Y, L_A, TB, R1, R2;          /* the map of the NPU local memory */
 static unsigned char xvec[MAXF];
@@ -102,9 +104,9 @@ static int load(void)
     unsigned long o = 32, b1off, w2off, b2off;
     unsigned a;
     int r;
-    if (rd(0, h, 32) || memcmp(h, "ASK3", 4)) return -1;
+    if (rd(0, h, 32) || memcmp(h, "ASK4", 4)) return -1;
     F = u16(h + 4); H = u16(h + 6); N = u16(h + 8); SH1 = u16(h + 10); XV = u16(h + 12); UNK = u16(h + 14);
-    THR = i32(h + 16); ANS_OFF = (unsigned long)i32(h + 20);
+    THR = i32(h + 16); ANS_OFF = (unsigned long)i32(h + 20); DMIN = i32(h + 24);
     if (F > MAXF || (F & 7) || (H & 7)) return -2;
     a = 0;
     L_X = a; a += F;
@@ -210,6 +212,9 @@ static int dma_tile(const int *ppn, unsigned long start, unsigned bytes)
 }
 static unsigned long npu_clk;
 static long best_margin;
+static long unk_sc;                                                     /* the score of the "out of scope" class */
+static int top_idx[3];                                                  /* the three best answers */
+static long top_sc[3];
 static int classify(void)
 {
     unsigned i, t, best = 0;
@@ -232,38 +237,98 @@ static int classify(void)
         npu_clk += NPU_CYCLES;
     }
     NPU_ADDR = L_Y;
+    for (i = 0; i < 3; i++) { top_idx[i] = -1; top_sc[i] = -2147483647L - 1; }
     for (i = 0; i < N; i++) {
         unsigned lo = NPU_DATAW, hi = NPU_DATAW;
         long s = (long)(((unsigned long)hi << 16) | lo);
-        if (s > bs) { ss = bs; bs = s; best = i; }
-        else if (s > ss) ss = s;
+        if (i == UNK) unk_sc = s;
+        if (s > top_sc[2]) {
+            int k = 2;
+            while (k > 0 && s > top_sc[k - 1]) { top_sc[k] = top_sc[k - 1]; top_idx[k] = top_idx[k - 1]; k--; }
+            top_sc[k] = s; top_idx[k] = (int)i;
+        }
     }
+    bs = top_sc[0]; ss = top_sc[1]; best = (unsigned)top_idx[0];
     best_margin = bs - ss;
     return (int)best;
 }
 
-/* ---- the answer: printed in rows of at most 72 columns (a three byte character is two columns wide) after "ソラ  : " */
+static unsigned char line[MAXQ + 4];                                  /* the question as it was typed */
+static unsigned linelen;
+
+/* ---- the answer: printed in rows of at most 72 columns (a three byte character is two columns wide) after "ソラ  : "; the file has "title NUL answer NUL" for every answer */
+static unsigned char ebuf[320];
+static int read_entry(int idx, const unsigned char **title, const unsigned char **ans)
+{
+    unsigned char o4[4];
+    unsigned long off;
+    int n, k;
+    if (rd(ANS_OFF + 4UL * (unsigned)idx, o4, 4)) return -1;
+    off = ANS_OFF + (unsigned long)i32(o4);
+    n = ysd_fs_read(FILE_NAME, off, ebuf, sizeof ebuf - 2);
+    if (n < 0) return -1;
+    ebuf[n] = 0; ebuf[n + 1] = 0;
+    for (k = 0; k < n && ebuf[k]; k++) ;
+    *title = ebuf; *ans = ebuf + (k < n ? k + 1 : n);
+    return 0;
+}
+static void print_wrapped(const unsigned char *s, int indent)
+{
+    int col = 0;
+    while (*s) {
+        unsigned l = clen(*s), w = l == 1 ? 1 : 2, k;
+        if (col + (int)w > 72) { ps("\r\n"); for (k = 0; k < (unsigned)indent; k++) putchar(' '); col = 0; }
+        for (k = 0; k < l && *s; k++) putchar(*s++);
+        col += (int)w;
+    }
+}
 static void answer(int idx)
 {
-    unsigned char o4[4], s[96];
-    unsigned long off;
-    int n, i, col = 0;
-    if (rd(ANS_OFF + 4UL * (unsigned)idx, o4, 4)) { ps("(read error)"); return; }
-    off = ANS_OFF + (unsigned long)i32(o4);
-    n = ysd_fs_read(FILE_NAME, off, s, sizeof s - 1);
-    if (n < 0) { ps("(read error)"); return; }
-    s[n] = 0;
-    for (i = 0; i < n && s[i]; ) {
-        unsigned l = clen(s[i]), w = l == 1 ? 1 : 2, k;
-        if (col + (int)w > 72) { ps("\r\n        "); col = 0; }
-        for (k = 0; k < l && i + (int)k < n; k++) putchar(s[i + k]);
-        i += (int)l; col += (int)w;
+    const unsigned char *ti, *an;
+    if (read_entry(idx, &ti, &an)) { ps("(read error)"); return; }
+    print_wrapped(an, 8);
+}
+static int candidates(void)                                            /* the titles of the three best answers (not "out of scope"): returns how many */
+{
+    int i, shown = 0;
+    for (i = 0; i < 3; i++) {
+        const unsigned char *ti, *an;
+        if (top_idx[i] < 0 || (unsigned)top_idx[i] == UNK) continue;
+        if (read_entry(top_idx[i], &ti, &an)) continue;
+        ps("\r\n"); sgr("33"); ps("        "); putn((unsigned long)(shown + 1)); ps(". "); sgr("0"); print_wrapped(ti, 11);
+        shown++;
     }
+    return shown;
+}
+
+/* ---- the log of the questions (the card must be writable; no card, no log) */
+#define LOG_NAME "/data/askq.log"
+static int log_ok = 1;
+static void put_num(unsigned char *d, unsigned *n, long v)
+{
+    char t[12]; int i = 0;
+    if (v < 0) { d[(*n)++] = '-'; v = -v; }
+    if (v == 0) t[i++] = '0';
+    while (v) { t[i++] = (char)('0' + (int)(v % 10)); v /= 10; }
+    while (i) d[(*n)++] = (unsigned char)t[--i];
+}
+static void log_question(char kind, int idx)
+{
+    unsigned long sz = 0;
+    int type = 0;
+    unsigned n = 0, i;
+    static unsigned char lb[MAXQ + 40];
+    if (!log_ok) return;
+    if (ysd_fs_stat(LOG_NAME, &sz, &type) < 0) {
+        if (ysd_fs_create(LOG_NAME, 1) < 0) { log_ok = 0; return; }
+        sz = 0;
+    }
+    for (i = 0; i < linelen && n < MAXQ; i++) lb[n++] = line[i];
+    lb[n++] = '\t'; lb[n++] = (unsigned char)kind; lb[n++] = '\t'; put_num(lb, &n, idx); lb[n++] = '\t'; put_num(lb, &n, best_margin); lb[n++] = '\n';
+    if (ysd_fs_write(LOG_NAME, sz, lb, n) < 0) log_ok = 0;
 }
 
 /* ---- the line of the question */
-static unsigned char line[MAXQ + 4];
-static unsigned linelen;
 static int readline(void)
 {
     linelen = 0;
@@ -305,8 +370,14 @@ int main(void)
         idx = classify();
         sgr("1;32"); ps("ソラ  : "); sgr("0");
         if (idx < 0) ps("NPU エラー");
-        else if ((unsigned)idx == UNK || best_margin < THR || active == 0) { ps("わかりません。ソラのことなら答えられます。"); }
-        else answer(idx);
+        else if ((unsigned)idx == UNK || active == 0) { ps("わかりません。ソラのことなら答えられます。"); log_question('U', idx); }
+        else if (top_sc[0] - unk_sc < DMIN) { ps("わかりません。ソラのことなら答えられます。"); log_question('U', idx); }   /* too near to "out of scope" */
+        else if (best_margin < THR) {                                     /* not sure: the three nearest titles */
+            ps("はっきり分かりません。もしかして:");
+            if (candidates() == 0) ps(" (候補なし)");
+            log_question('C', idx);
+        }
+        else { answer(idx); log_question('A', idx); }
         ps("\r\n"); sgr("36"); ps("        NPU "); putn(npu_clk); ps(" クロック"); sgr("0"); ps("\r\n\r\n");
     }
     free_frames();

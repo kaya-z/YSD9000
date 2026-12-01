@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # ============================================================
 # YSD9000_poc  tools/npu_ask.py
-# Version : 0.2.0
+# Version : 0.3.0
 # Date    : 2026-12-01
 # History :
+#   0.3.0  2026-12-01  ASK4: every answer is stored as "title NUL answer NUL" (the title = the first question of the answer: the program shows the three nearest titles when it is not sure).
 #   0.2.0  2026-12-01  --flat: one head for all the answers (the "out of scope" is one more answer); --export writes ASK3 for /bin/ask 0.2.0 (the weights are streamed from RAM frames to the NPU by DMA).
 #   0.1.0  2026-12-01  Initial release (the answers are sharded by topic: one hidden layer for all, a router head that picks the topic, a head for every topic that the program loads from the card).
 # ============================================================
@@ -187,7 +188,7 @@ def flat_train(net, X, Y, epochs, rng):
                 pp -= lr * (m[j] / (1 - 0.9 ** step)) / (np.sqrt(v[j] / (1 - 0.999 ** step)) + 1e-8)
 
 class FlatQuant:
-    def __init__(self, net, X, thr):
+    def __init__(self, net, X, thr, dmin=12.0):
         self.sw1 = pow2(net.W1); self.W1q = np.clip(np.round(net.W1 / self.sw1), -127, 127).astype(np.int8)
         self.b1q = np.round(net.b1 / self.sw1).astype(np.int64)
         hmax = float(np.maximum(X @ net.W1.T + net.b1, 0).max())
@@ -195,21 +196,22 @@ class FlatQuant:
         sh = 2.0 ** self.sh1 * self.sw1; s2 = pow2(net.W2)
         self.W2q = np.clip(np.round(net.W2 / s2), -127, 127).astype(np.int8); self.b2q = np.round(net.b2 / (s2 * sh)).astype(np.int64)
         self.thr = int(round(thr / (s2 * sh))); self.unk = net.W2.shape[0] - 1; self.xv = 1
+        self.dmin = int(round(dmin / (s2 * sh)))                                  # the best answer must score this much above the "out of scope" class
     def answer(self, x01):
         acc = self.W1q.astype(np.int64) @ x01.astype(np.int64) + self.b1q
         sh = self.sh1
         h = np.clip((acc + ((1 << (sh - 1)) if sh else 0)) >> sh, 0, 127)
         s = self.W2q.astype(np.int64) @ h + self.b2q; o = np.sort(s)[::-1]; k = int(np.argmax(s))
-        return -1 if (k == self.unk or o[0] - o[1] < self.thr) else k
+        return -1 if (k == self.unk or o[0] - o[1] < self.thr or s[k] - s[self.unk] < self.dmin) else k
 
 def write_flat(path, q, rows, F, H):
     N = len(rows) + 1
-    strs = [r[0].encode('utf-8') + b'\0' for r in rows] + [UNKNOWN.encode('utf-8') + b'\0']
+    strs = [r[1][0].encode('utf-8') + b'\0' + r[0].encode('utf-8') + b'\0' for r in rows] + [b'\0' + UNKNOWN.encode('utf-8') + b'\0']
     offs = []; o = 4 * N
     for s in strs: offs.append(o); o += len(s)
     body = q.W1q.tobytes() + q.b1q.astype('<i4').tobytes() + q.W2q.tobytes() + q.b2q.astype('<i4').tobytes()
     ans_off = 32 + len(body)
-    hdr = b'ASK3' + struct.pack('<6H', F, H, N, q.sh1, q.xv, q.unk) + struct.pack('<iI', q.thr, ans_off) + b'\0' * 8
+    hdr = b'ASK4' + struct.pack('<6H', F, H, N, q.sh1, q.xv, q.unk) + struct.pack('<iI', q.thr, ans_off) + struct.pack('<i', q.dmin) + b'\0' * 4
     with open(path, 'wb') as f: f.write(hdr + body + struct.pack('<%dI' % N, *offs) + b''.join(strs))
     return ans_off + o
 
@@ -237,7 +239,7 @@ def main_flat(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--F', type=int, default=480); ap.add_argument('--H', type=int, default=48); ap.add_argument('--epochs', type=int, default=120)
-    ap.add_argument('--per', type=int, default=6); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--thr', type=float, default=0.5)
+    ap.add_argument('--per', type=int, default=6); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--thr', type=float, default=4.0)
     ap.add_argument('--export', default=None); ap.add_argument('--flat', action='store_true'); ap.add_argument('--nohold', action='store_true'); ap.add_argument('--noaug', action='store_true')
     a = ap.parse_args()
     if a.flat: return main_flat(a)

@@ -1,0 +1,27 @@
+# 言い換えの追加(tools/chat/npu.txt の行と同じ順)
+NPUのレジスタ|NPUのレジスタのアドレス|GEMVの引数のレジスタ|ROWSとCOLS|SHIFTとFLAGS|B_BASEとは|FD10からFD1Eまで|NPUのレジスタマップ
+行列の並べ方|Aの行は何バイトずつ|行の詰め物|8バイト単位とは|COLSの端数|行のパディング|NPUの行列のレイアウト|CPとは
+A_BASEの条件|X_BASEの条件|8の倍数でないとどうなる|基底アドレスのエラー|境界の条件|ローカルメモリの番地の条件|アドレスの8バイト境界|ERRの原因
+GEMVの時間|GEMVのクロック数|3+ROWS×|計算にかかるクロック|行数と時間|NPUの速さの式|所要クロックの式|GEMVは何クロック
+CYCLES|所要クロックの読み出し|NPU_CYCLES|FD24とは|クロックを知るには|NPUの実行時間を測る|命令の時間レジスタ|直前の命令のクロック
+NPUのERR|エラーの条件|ERRが立つとき|範囲外|NPUのエラー処理|エラーのときメモリは|DONEとERRが立つ|命令が拒否される
+ABORT|NPUの中止|CTRLのABORT|実行を止める|BUSYを落とす|命令の取り消し|FD04とは|途中停止
+STATUS|BUSY|DONE|STATUSのビット|NPUの完了待ち|ポーリング|FD02とは|状態レジスタ
+ADDRとDATAB|NPUのメモリの窓|ローカルメモリへの書き込み|DATAW|窓のアクセス|NPUのメモリを読む|NPUのメモリに書く|アドレスの自動増加
+ARGMAX|最大値の位置|RESULT|RESMAX|分類結果の取り出し|最大値を探す命令|ARGMAXの出力|NPUの最大値
+RELU|ReLU命令|負を0に|活性化|その場でRELU|NPUのRELU|RELUの入出力|ReLUの働き
+FEATURES|機能ビット|FD34|DMAの有無|INT16の有無|機能の確認|FEATURESの値|NPUの機能検出
+DMAの制約|DMAの長さ|DMAのアドレス|偶数の制限|2から32768|DMAの範囲|DMA_LENの上限|RAMの上限
+FED00|別名の窓|NPUの物理アドレス|FFD00とFED00|窓の別名|NPUのアドレスの別名|二つの窓|ページ内の位置
+NPUの窓|F_NPUの窓|ページFのNPU|SORAのNPU窓|ユーザーからのNPU|NPU窓のマップ|権限とNPU|窓の見える範囲
+NPUの割り込み|NPUの完了通知|IRQなし|ポーリングだけ|NPUとINTC|NPUの終了の知らせ|BUSYの待ち方|割り込みの有無
+乗算器|MACS|8個の乗算器|並列MAC|NPUの並列数|1クロックの計算量|MACSの値|NPUの演算器
+ローカルメモリの構成|8レーン|4096ワード|BSRAM16個|NPUのメモリ構造|64ビット幅|メモリのレーン|NPUメモリの実装
+丸め|SHIFTの丸め|四捨五入|右シフトの丸め|丸めの規則|算術シフト|(v+(1<<(S-1)))>>S|NPUの丸め
+飽和|-128から127|INT8の範囲|クリップ|飽和演算|オーバーフロー|OUT32でないとき|出力の範囲
+GEMV16|INT16のGEMV|48ビット累積|INT16のバイアス|Q15の計算|16ビットの重み|GEMV16の形式|INT16の出力
+NPUの用途|NPUで何をする|MLP|キーワード検出|センサの分類|想定する負荷|NPUのねらい|NPUの目的
+digitsの時間|3569クロック|数字認識の速さ|CPUの385万クロック|1078倍|NPUとCPUの差|数字認識のクロック|NPUの実例
+NPUの資源|NPUの電力|NPUのBSRAM|NPUのLUT|NPUの面積|NPUの大きさ|NPUが使う資源|NPUの規模
+NPUの文書|YSD8007.md|NPUの仕様書|NPUの設計書|NPUの文書番号|YSD8007-NPU-001|NPUの設計の場所|NPUの資料
+8006|YSD8006|8006が欠番の理由|型式8007の由来|デバイス番号|YSD8006は何|番号の決め方|NPUの型式

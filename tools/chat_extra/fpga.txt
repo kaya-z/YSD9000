@@ -1,0 +1,11 @@
+# 言い換えの追加(tools/chat/fpga.txt の行と同じ順)
+9Kの使用率|9Kの論理|9Kの空き|9Kのいっぱい|LUTの使用|9Kの資源|9Kの余裕|9Kの合成結果
+20Kの使用率|20Kの論理|20Kの空き|20KのBSRAM|20Kの資源|20Kの余裕|20Kのいっぱい|20Kの合成結果
+SDRAMの余裕|72MHz|73.5MHz|タイミング|SDRAMクロックの上限|SDRAMのタイミング|調停器の余裕|GPUを大きくするとき
+CPUのFmax|CPUクロックの余裕|45MHz|33.75MHzの余裕|4MHzの余裕|CPU側のタイミング|クロックの上限|CPUの最大周波数
+HDMI|TMDS|画素クロック|25.2MHz|126MHz|OSER10|DVI|HDMIの出力
+漢字の書き込み|kanji.bin|1MBの位置|外部フラッシュ|フラッシュのオフセット|漢字画像の更新|openFPGALoaderの-o|漢字を書く
+SDRAMコントローラ|sdram_ctl|オープンロー|リフレッシュ|SDRAMの制御|SDRAMの高速化|バンク|SDRAMの初期化
+psram_if|調停器|RAMの経路|ysd_sdram_arb|マスター|SDRAMの共有|CPUのRAMアクセス|アービタ
+Verilator|RTLの試験|fpga/sim|soc_full|soc_sdh|シミュレーションモデル|RTLの検証|C++のモデル
+FPGA_MAPPING|写像可能性|sim_impl_policy|監査|FPGAに写せるか|実装方針|シミュレータの監査|FPGA_MAPPING.md
