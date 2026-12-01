@@ -1,8 +1,9 @@
 /* ============================================================
  * YSD9000_poc  os/user/ask.c
- * Version : 0.1.0
+ * Version : 0.1.1
  * Date    : 2026-12-01
  * History :
+ *   0.1.1  2026-12-01  The weights are read in 4096 byte pieces: a read of the file server costs a fixed time, so 128 bytes at a time took about 25 s, 4096 bytes about 3 s (measured on the board, docs/NPU_LLM.md 9).
  *   0.1.0  2026-12-01  Initial release.
  * ============================================================ */
 /* /bin/ask: "Sora" answers questions about this project.  The question (UTF-8, typed on the console) becomes a vector of hashed character 1-3-grams, the NPU computes
@@ -41,7 +42,7 @@ static int rd(unsigned long off, void *p, unsigned n)
 {
     unsigned char *d = (unsigned char *)p;
     while (n) {
-        unsigned k = n > 256 ? 256 : n;
+        unsigned k = n > 4096 ? 4096 : n;
         int r = ysd_fs_read(FILE_NAME, off, d, k);
         if (r <= 0) return -1;
         off += (unsigned)r; d += r; n -= (unsigned)r;
@@ -51,12 +52,13 @@ static int rd(unsigned long off, void *p, unsigned n)
 static unsigned u16(const unsigned char *p) { return (unsigned)(p[0] | (p[1] << 8)); }
 static long i32(const unsigned char *p) { return (long)((unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24)); }
 
+static unsigned char iobuf[4096];
 static void to_npu(unsigned dst, unsigned long off, unsigned n)       /* n bytes of the file to the local memory of the NPU */
 {
-    unsigned char b[128];
+    unsigned char *b = iobuf;
     NPU_ADDR = dst;
     while (n) {
-        unsigned k = n > sizeof b ? (unsigned)sizeof b : n, i;
+        unsigned k = n > sizeof iobuf ? (unsigned)sizeof iobuf : n, i;
         if (rd(off, b, k)) return;
         for (i = 0; i < k; i++) NPU_DATAB = b[i];
         off += k; n -= k;
