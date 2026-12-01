@@ -1,0 +1,245 @@
+/* ============================================================
+ * YSD9000_poc  os/user/ask.c
+ * Version : 0.1.0
+ * Date    : 2026-12-01
+ * History :
+ *   0.1.0  2026-12-01  Initial release.
+ * ============================================================ */
+/* /bin/ask: "Sora" answers questions about this project.  The question (UTF-8, typed on the console) becomes a vector of hashed character 1-3-grams, the NPU computes
+ * two GEMVs (a hidden layer with ReLU, then a score for every answer), the CPU takes the best score and its margin to the second; the answer is a sentence of the file
+ * /data/ask.bin (tools/npu_intent.py --export, trained on the PC with tools/chat_corpus.txt).  A weak margin or the class "I do not know" gives "I do not know".
+ * Needs the NPU window (F_NPU: the process server gives it to this program by its name).
+ *   Enter  ask      Backspace  erase a character      Ctrl-C, "q" or "終了"  quit */
+#include <stdio.h>
+#include <string.h>
+#include "ysdos.h"
+#include "ysd9000.h"
+
+#define FILE_NAME "/data/ask.bin"
+#define MAXQ 120                            /* the bytes of a question */
+#define MAXC 60                             /* the characters of the normalised question */
+#define MAXF 512                            /* the features of the network (the file says how many) */
+
+static unsigned F, H, N, SH1, XV, UNK;
+static long THR;
+static unsigned long ANS_OFF;
+static unsigned L_A1, L_A2, L_X, L_H, L_B1, L_B2, L_Y;
+static unsigned char xvec[MAXF];
+
+static void putn(unsigned long v)
+{
+    char t[12]; int i = 0;
+    if (v == 0) t[i++] = '0';
+    while (v) { t[i++] = (char)('0' + (int)(v % 10)); v /= 10; }
+    while (i) putchar(t[--i]);
+}
+static void ps(const char *s) { while (*s) putchar(*s++); }
+static void sgr(const char *s) { putchar(27); putchar('['); ps(s); putchar('m'); }
+
+/* ---- the file */
+static int rd(unsigned long off, void *p, unsigned n)
+{
+    unsigned char *d = (unsigned char *)p;
+    while (n) {
+        unsigned k = n > 256 ? 256 : n;
+        int r = ysd_fs_read(FILE_NAME, off, d, k);
+        if (r <= 0) return -1;
+        off += (unsigned)r; d += r; n -= (unsigned)r;
+    }
+    return 0;
+}
+static unsigned u16(const unsigned char *p) { return (unsigned)(p[0] | (p[1] << 8)); }
+static long i32(const unsigned char *p) { return (long)((unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24)); }
+
+static void to_npu(unsigned dst, unsigned long off, unsigned n)       /* n bytes of the file to the local memory of the NPU */
+{
+    unsigned char b[128];
+    NPU_ADDR = dst;
+    while (n) {
+        unsigned k = n > sizeof b ? (unsigned)sizeof b : n, i;
+        if (rd(off, b, k)) return;
+        for (i = 0; i < k; i++) NPU_DATAB = b[i];
+        off += k; n -= k;
+    }
+}
+
+static int load(void)
+{
+    unsigned char h[32];
+    unsigned long o = 32;
+    unsigned cp1, a;
+    if (rd(0, h, 32) || memcmp(h, "ASK1", 4)) return -1;
+    F = u16(h + 4); H = u16(h + 6); N = u16(h + 8); SH1 = u16(h + 10); XV = u16(h + 12); UNK = u16(h + 14);
+    THR = i32(h + 16); ANS_OFF = (unsigned long)i32(h + 20);
+    if (F > MAXF || (F & 7) || (H & 7)) return -2;
+    cp1 = F;                                                  /* a row is a multiple of 8 bytes: the file has them so */
+    a = 0;
+    L_A1 = a; a += H * cp1;
+    L_A2 = a; a += N * H;
+    L_X = a; a += cp1;
+    L_H = a; a += H;
+    L_B1 = a; a += 4 * H;
+    L_B2 = a; a += 4 * N;
+    a = (a + 7) & ~7u;
+    L_Y = a;
+    if ((unsigned long)a + 4UL * N > 0x8000UL) return -3;
+    to_npu(L_A1, o, H * cp1); o += (unsigned long)H * cp1;
+    to_npu(L_B1, o, 4 * H);   o += 4UL * H;
+    to_npu(L_A2, o, N * H);   o += (unsigned long)N * H;
+    to_npu(L_B2, o, 4 * N);
+    return 0;
+}
+
+/* ---- the question: UTF-8 -> the normalised characters -> hashed 1-3-grams (as tools/npu_intent.py feats()) */
+static unsigned long crc32(const unsigned char *p, unsigned n)
+{
+    unsigned long c = 0xFFFFFFFFUL;
+    unsigned i;
+    int k;
+    for (i = 0; i < n; i++) {
+        c ^= p[i];
+        for (k = 0; k < 8; k++) c = (c & 1) ? (c >> 1) ^ 0xEDB88320UL : (c >> 1);
+    }
+    return c ^ 0xFFFFFFFFUL;
+}
+static unsigned clen(unsigned char c) { return c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; }
+static int dropped(const unsigned char *p, unsigned n)           /* the characters that norm() removes: ? . ! space, and the full width ? 。 、 ， 　 ！ */
+{
+    if (n == 1) return p[0] == ' ' || p[0] == '?' || p[0] == '.' || p[0] == '!';
+    if (n == 3) {
+        if (p[0] == 0xEF && p[1] == 0xBC && (p[2] == 0x9F || p[2] == 0x8C || p[2] == 0x81)) return 1;       /* ？ ， ！ */
+        if (p[0] == 0xE3 && p[1] == 0x80 && (p[2] == 0x82 || p[2] == 0x81 || p[2] == 0x80)) return 1;       /* 。 、 全角の空白 */
+    }
+    return 0;
+}
+static unsigned make_features(const unsigned char *q, unsigned qn)
+{
+    unsigned char nb[MAXC * 3 + 4];
+    unsigned cs[MAXC + 1];
+    unsigned nbn = 0, nc = 0, i, n, active = 0;
+    memset(xvec, 0, F);
+    for (i = 0; i < qn && nc < MAXC; ) {
+        unsigned l = clen(q[i]), k;
+        if (i + l > qn) break;
+        if (!dropped(q + i, l)) {
+            cs[nc++] = nbn;
+            for (k = 0; k < l; k++) {
+                unsigned char c = q[i + k];
+                nb[nbn++] = (l == 1 && c >= 'A' && c <= 'Z') ? (unsigned char)(c + 32) : c;
+            }
+        }
+        i += l;
+    }
+    cs[nc] = nbn;
+    for (n = 1; n <= 3; n++)
+        for (i = 0; i + n <= nc; i++) {
+            unsigned idx = (unsigned)(crc32(nb + cs[i], cs[i + n] - cs[i]) % F);
+            if (!xvec[idx]) active++;
+            xvec[idx] = (unsigned char)XV;
+        }
+    return active;
+}
+
+/* ---- the NPU */
+static int gemv(unsigned a, unsigned x, unsigned y, unsigned rows, unsigned cols, unsigned shift, unsigned flags, unsigned b)
+{
+    NPU_A_BASE = a; NPU_X_BASE = x; NPU_Y_BASE = y; NPU_ROWS = rows; NPU_COLS = cols; NPU_SHIFT = shift; NPU_FLAGS = flags; NPU_B_BASE = b;
+    NPU_CMD = NPU_GEMV;
+    while (NPU_STATUS & NPU_BUSY) ;
+    if (NPU_STATUS & NPU_ERR) { NPU_STATUS = 7; return -1; }
+    NPU_STATUS = NPU_DONE;
+    return 0;
+}
+static unsigned long npu_clk;
+static long best_margin;
+static int classify(void)
+{
+    unsigned i, best = 0;
+    long bs = -2147483647L - 1, ss = -2147483647L - 1;
+    NPU_ADDR = L_X;
+    for (i = 0; i < F; i++) NPU_DATAB = xvec[i];
+    if (gemv(L_A1, L_X, L_H, H, F, SH1, NPU_F_RELU | NPU_F_BIAS, L_B1)) return -1;
+    npu_clk = NPU_CYCLES;
+    if (gemv(L_A2, L_H, L_Y, N, H, 0, NPU_F_BIAS | NPU_F_OUT32, L_B2)) return -1;
+    npu_clk += NPU_CYCLES;
+    NPU_ADDR = L_Y;
+    for (i = 0; i < N; i++) {
+        unsigned lo = NPU_DATAW, hi = NPU_DATAW;
+        long s = (long)(((unsigned long)hi << 16) | lo);
+        if (s > bs) { ss = bs; bs = s; best = i; }
+        else if (s > ss) ss = s;
+    }
+    best_margin = bs - ss;
+    return (int)best;
+}
+
+/* ---- the answer: printed in rows of at most 72 columns (a three byte character is two columns wide) after "ソラ  : " */
+static void answer(int idx)
+{
+    unsigned char o4[4], s[96];
+    unsigned long off;
+    int n, i, col = 0;
+    if (rd(ANS_OFF + 4UL * (unsigned)idx, o4, 4)) { ps("(read error)"); return; }
+    off = ANS_OFF + (unsigned long)i32(o4);
+    n = ysd_fs_read(FILE_NAME, off, s, sizeof s - 1);
+    if (n < 0) { ps("(read error)"); return; }
+    s[n] = 0;
+    for (i = 0; i < n && s[i]; ) {
+        unsigned l = clen(s[i]), w = l == 1 ? 1 : 2, k;
+        if (col + (int)w > 72) { ps("\r\n        "); col = 0; }
+        for (k = 0; k < l && i + (int)k < n; k++) putchar(s[i + k]);
+        i += (int)l; col += (int)w;
+    }
+}
+
+/* ---- the line of the question */
+static unsigned char line[MAXQ + 4];
+static unsigned linelen;
+static int readline(void)
+{
+    linelen = 0;
+    for (;;) {
+        int c = getchar();
+        if (c == 3 || c == 4) return -1;
+        if (c == 27) { int c2 = getchar(); if (c2 == '[') getchar(); continue; }
+        if (c == '\r' || c == '\n') { ps("\r\n"); line[linelen] = 0; return 0; }
+        if (c == 8 || c == 127) {
+            if (linelen) {
+                unsigned p = linelen, w;
+                do { p--; } while (p > 0 && (line[p] & 0xC0) == 0x80);
+                w = (linelen - p) == 1 ? 1 : 2;
+                linelen = p;
+                while (w--) ps("\b \b");
+            }
+            continue;
+        }
+        if (c < 32) continue;
+        if (linelen < MAXQ) { line[linelen++] = (unsigned char)c; putchar(c); }
+    }
+}
+
+int main(void)
+{
+    puts("ask: loading " FILE_NAME " ...");
+    { int r = load(); if (r) { ps("ask: cannot read " FILE_NAME " (tools/npu_intent.py --export), code "); putn((unsigned long)(-r)); ps("\r\n"); return 1; } }
+    if (NPU_ID != 0x8007) { puts("ask: no NPU (the NPU window needs F_NPU)"); return 2; }
+    sgr("1;37;44"); ps(" ソラ  YSD9000 の説明係   NPU が質問を分類して答えます "); sgr("0"); ps("\r\n");
+    sgr("36"); ps(" 質問を入力して Enter。終了は q か Ctrl-C。"); sgr("0"); ps("\r\n\r\n");
+    for (;;) {
+        unsigned active;
+        int idx;
+        sgr("1;33"); ps("あなた> "); sgr("0");
+        if (readline()) break;
+        if (linelen == 0) continue;
+        if ((linelen == 1 && line[0] == 'q') || !strcmp((char *)line, "終了")) break;
+        active = make_features(line, linelen);
+        idx = classify();
+        sgr("1;32"); ps("ソラ  : "); sgr("0");
+        if (idx < 0) ps("NPU エラー");
+        else if ((unsigned)idx == UNK || best_margin < THR || active == 0) { ps("わかりません。ソラのことなら答えられます。"); }
+        else answer(idx);
+        ps("\r\n"); sgr("36"); ps("        NPU "); putn(npu_clk); ps(" クロック"); sgr("0"); ps("\r\n\r\n");
+    }
+    puts("ask: bye");
+    return 0;
+}

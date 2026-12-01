@@ -571,6 +571,9 @@ echo "$out" | grep -q "CPU も同じ答え" && echo "$out" | grep -q "3569" && e
 python3 -c "import sys; sys.stdout.write('run /bin/lm\\r' + '2' * 60 + 'q\\rshutdown\\r')" > $B/lm_in.txt
 out=$(bin/ysd-sim -q -F -P 400000 -R 12000000 -sd 8003a -S build/disk.img -i $B/lm_in.txt -c 800000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
 echo "$out" | grep -q "6618" && echo "$out" | grep -q "lm: bye" && [ "$(echo "$out" | grep -ao '学習済み\|新作' | wc -l)" -ge 8 ] && ok "sora: the language model demo (/bin/lm) writes lines, the NPU takes 6618 clocks per character" || bad "sora: lm demo" "$(echo "$out" | tail -12)"
+printf 'run /bin/ask\nソラとは何ですか\nNPUはCPUより速いですか\nお腹が空きました\nq\nshutdown\n' > $B/ask_in.txt
+out=$(bin/ysd-sim -q -F -P 400000 -R 12000000 -sd 8003a -S build/disk.img -i $B/ask_in.txt -c 1200000000 build/os/kernel.hex 2>&1 | tr -d "\r\000" | sed 's/\x1b\[[0-9;]*[a-zA-Z]//g')
+echo "$out" | LC_ALL=C grep -q "16ビットCPUで動く、小さなマイクロカーネルです。" && echo "$out" | LC_ALL=C grep -q "約1000倍速い" && echo "$out" | LC_ALL=C grep -q "わかりません。ソラのことなら" && echo "$out" | grep -q "ask: bye" && ok "sora: Sora answers questions (/bin/ask: the NPU classifies the question, a sentence of /data/ask.bin is the answer, a question out of scope is refused)" || bad "sora: ask demo" "$(echo "$out" | tail -14)"
 echo "== GPU demo (os/user/cube.c: the GPU window F_GPU: the registers at FED40-FED7F; a turning cube with the wire frame and with faces)"
 B=build/cube; mkdir -p $B
 printf 'run /bin/cube\nshutdown\n' > $B/in.txt         # (cube reads keys: it takes the shutdown typed ahead, the simulator stops at the cycle limit)

@@ -33,6 +33,7 @@ static const struct { const char *name; unsigned flags; } policy[] = {       /* 
 static const struct { const char *name; unsigned flags; } sd_policy[] = {    /* privileges of programs from the card, by the file name (the last component of the path) */
     { "digits", F_NPU },        /* the NPU demos: the NPU window only */
     { "lm", F_NPU },
+    { "ask", F_NPU },
     { "cube", F_GPU },          /* the GPU demo: the GPU window */
     { 0, 0 }
 };
