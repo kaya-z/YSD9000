@@ -15,6 +15,7 @@
 \   0.1.0  2026-10-25  syscall in assembler for the message calls and SYS_YIELD.
 \   0.1.0  2026-10-26  SORA has its own version (.sora-ver, 0.2.0), not the version of the project (version.fs).
 \   0.1.0  2026-10-26  Banner lines of at most 80 columns (the HDMI screen wrapped them); "SORA: system halted" at shutdown.
+\   0.1.0  2026-12-02  The banner: the fourth row of the A of the logo is one column to the right (it was shifted left by one).
 \ ============================================================
 \ ===========================================================================
 \  SORA: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -158,7 +159,7 @@ y_slow: .word {syscall-forth}, {exit}
     ."    ____    ___   ____      _    " cr
     ."   / ___|  / _ \ |  _ \    / \       SORA microkernel " .sora-ver cr
     ."   \___ \ | | | || |_) |  / _ \      Stack-Oriented Resource Arbiter" cr
-    ."    ___) || |_| ||  _ < / ___ \" cr
+    ."    ___) || |_| ||  _ <  / ___ \" cr
     ."   |____/  \___/ |_| \_\/_/   \_\" cr
     cr
     ."   YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz" cr

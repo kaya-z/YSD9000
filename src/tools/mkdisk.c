@@ -191,7 +191,7 @@ int main(int argc, char **argv)
             if (!rb) die("cannot read %s", rfile);
             psect = (rn + SECT - 1) / SECT; pfr = (psect + 7) / 8;
         }
-        if (kppn + kfr > pppn || pppn + pfr > 0x80) die("RAM frames overlap or exceed RAM: kernel %u..%u, programs %u..%u", kppn, kppn + kfr, pppn, pppn + pfr);
+        if (kppn + kfr > pppn || pppn + pfr > 0xB0) die("RAM frames overlap or exceed RAM: kernel %u..%u, programs %u..%u", kppn, kppn + kfr, pppn, pppn + pfr);
         buf_t k = {0}, p = {0};
         buf_put(&k, kb, kend); while (k.len % SECT) buf_put8(&k, 0);
         if (rb) { buf_put(&p, rb, rn); while (p.len % SECT) buf_put8(&p, 0); }

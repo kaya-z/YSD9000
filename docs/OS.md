@@ -1,16 +1,20 @@
-# SORA — YSD9000 マイクロカーネル
+# SORA — YSD9000 マイクロカーネル (v0.15.0)
 
 名称「**SORA — Stack-Oriented Resource Arbiter**  
 A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
 (旧称 YMK。カーネル本体(HAL を含む)の名称は `sora`。)
+
+## 名称
+- 正式名は **SORA — Stack-Oriented Resource Arbiter**(スタック指向の資源調停器)。Forth(スタック指向)で書かれ、資源(メモリ、タスク、割込み)の調停だけをカーネルが受け持つ、という設計を表す。
+- **名前の由来は、声優の雨宮天(あまみやそら)さん**。Stack-Oriented Resource Arbiter は、あとから付けた表向きの説明(頭字語)。
 
 方針: **機械依存部は HAL(asm、`os/hal/hal.fs` + `boot.s`、約 200 行)に隔離**し、カーネル本体(`os/kernel/*.fs`)は Forth(機械非依存)。ユーザランドは C または Forth。
 
 ## 構成
 ```
 os/hal/     hal.fs boot.s          ベクタ表、トラップ/IRQ エントリ、コンテキスト保存/復帰、MMU 操作
-os/kernel/  defs mem task ipc syscall loader kernel
-os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほか(C)
+os/kernel/  defs mem pager task ipc syscall loader kernel
+os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほかの試験(C)/ デモ digits lm(NPU)cube(GPU)/ jwp basic(SD カード)
 ```
 - **メモリ**: 論理 64KB は 4KB×16 ページ。カーネルは KMAP、タスクごとに UMAP(TCB 内 16 エントリ)。
   ユーザ配置: text 0x1000(ROM を XIP、X のみ)、data/bss は私有 RAM ページ(4KB 境界)、stack ページ D/E(USP=0xF000)、page F は I/O(F_IO 権限のドライバのみ)。
@@ -18,7 +22,7 @@ os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello s
 - **IPC**(同期ランデブー): `send / recv / call / reply / replyrecv`。メッセージ = 4 ワード(tag,w1,w2,w3 → r2..r5)。
 - **割込み**: ユーザドライバ型。`SYS_IRQ_ATTACH` したタスクへ「tid 0(HW)からのメッセージ」として通知し、`SYS_IRQ_DONE` でマスク解除。
 - **システムコール**: `trap #0` 1 本(ベクタ 16)。詳細は下の「システムコール仕様」。
-- **ローダ**: ROMFS(0xB0000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO / F_SPAWN / F_IRQ / F_EXEC(シェルはデータ RWX)/ **F_GPU**(64。GPU の窓: FED40〜FED7F。NPU の窓と同じページ)/ **F_NPU**(32。NPU の窓だけ: 物理 FED00〜FED37 にあるレジスタの別名のページを、論理 page F に RW でマップする。I/O ページの残り(SD、UART、割込みなど)は見えない。SD から起動するプログラムは権限なしだが、プロセスサーバの `sd_policy`(ファイル名の表: `digits` だけ)に載った名前には F_NPU を与える。将来は NPU サーバ(IPC)も検討する)。
+- **ローダ**: ROMFS(0xB0000、ディレクトリ 'RF')から YXE を読み、アドレス空間を構築して起動。権限フラグ F_IO(1)/ F_SPAWN(2)/ F_IRQ(4)/ F_EXEC(8。シェルはデータ RWX)/ F_MEM(16。メモリサーバ)/ **F_GPU**(64。GPU の窓: FED40〜FED7F。NPU の窓と同じページ)/ **F_NPU**(32。NPU の窓だけ: 物理 FED00〜FED37 にあるレジスタの別名のページを、論理 page F に RW でマップする。I/O ページの残り(SD、UART、割込みなど)は見えない。SD から起動するプログラムは権限なしだが、プロセスサーバの `sd_policy`(ファイル名の表: `digits` と `lm` に F_NPU、`cube` に F_GPU)に載った名前には F_NPU を与える。将来は NPU サーバ(IPC)も検討する)。
 - **サーバ**: ファイル・コンソール・メモリ管理・プロセス管理などは全てユーザ空間のサーバ(mm / console / sdrv / fs / pm)。init が起動し、最後に shell を起動する。詳細は下の「ユーザ空間のサーバ」。
 - **シェル**: 常駐 Forth 外部インタプリタ。 プロンプトは `sora> `(コロン定義の途中は `...> `)。`ps`, `progs`, `run <name>`, 任意の Forth 式/ワード定義。
 
@@ -85,8 +89,8 @@ C からは `lib/os_ipc.s` の `_ipc(nr, peer, &msg)`(`os/include/ysdos.h` の�
 | **init** | 0 | Forth(`init.fs`) | – | SPAWN IO IRQ EXEC MEM | 最初のタスク。下の順にサーバを起動し、`[ ok ]` を表示し、shell を起動して**終了する**(常駐しない) | – |
 | **mm** メモリサーバ | 14 | C(`mm.c`) | `SVC_MM`=5 | SPAWN MEM | **ページャ**。遅延ヒープのページフォルトを処理し、タスクごとの割当上限を守らせる。共有メモリの管理、`free` の統計 | `MM.md` |
 | **console** コンソール | 1 | Forth(`console.fs`) | `SVC_CONSOLE`=0 | IO IRQ | UART(YSD8001)をユーザモードで駆動。受信は HAL の高速経路が溜めるリング(256B)から取り出す。`CON_PUTC`/`CON_WRITE`/`CON_GETC` | 下記、「UART 受信」節 |
-| **sdrv** SD ブロックドライバ | 9 | C(`sdrv.c`) | `SVC_BLOCK`=2 | IO | YSD8003 の 512B ブロック読出し。STAT を `yield` しながらポーリング(IRQ1 は console が持つ)。`BLK_READ`/`BLK_INFO` | `FS.md` |
-| **fs** ファイルシステムサーバ | 10 | C(`fs.c`) | `SVC_FS`=3 | SPAWN | SD 上の YFS(読出し専用)を sdrv 経由で読む。`FS_STAT/READ/READDIR/EXEC/INFO/PROG`。仮想ディレクトリ `/rom`(ROM/DOS のプログラムアーカイブ)も公開する | `FS.md` |
+| **sdrv** SD ブロックドライバ | 9 | C(`sdrv.c`) | `SVC_BLOCK`=2 | IO | YSD8003 / YSD8003A の 512B ブロックの読出しと書込み(書込みは YSD8003A のカードだけ)。STAT を `yield` しながらポーリング(IRQ1 は console が持つ)。`BLK_READ`/`BLK_WRITE`/`BLK_INFO` | `FS.md` |
+| **fs** ファイルシステムサーバ | 10 | C(`fs.c`) | `SVC_FS`=3 | SPAWN | SD 上の YFS(版数 2 は書込み可。ファイルとディレクトリの作成、書込み、削除、名前変更。`docs/FS.md`)を sdrv 経由で読み書きする。`FS_STAT/READ/READDIR/EXEC/INFO/PROG`。仮想ディレクトリ `/rom`(ROM/DOS のプログラムアーカイブ)も公開する | `FS.md` |
 | **pm** プロセスサーバ | 12 | C(`pm.c`) | `SVC_PM`=4 | SPAWN EXEC | 名前の解決、起動する権限の決定、`wait`、`kill` の許可判断、`ps`、シャットダウン。終了記録をカーネルから `SYS_REAP` で受ける。`PM_SPAWN/RUN/WAIT/KILL/LIST/SHUTDOWN` | `PM.md` |
 | **shell** | 2 | Forth(`shell.fs`) | – | EXEC のみ | サーバではなく対話プログラム(クライアント)。`run`/`kill`/`ps`/`free` などは pm、mm、fs へ依頼する | – |
 
@@ -114,7 +118,7 @@ shell ─→ pm ──→ fs ──→ sdrv ──→ (YSD8003 SD)
 | モード | 条件 | カーネル | プログラム(ROMFS) |
 |---|---|---|---|
 | **DOS モード**(ディスク OS) | SD に有効な OS | SD から RAM に読み込み、論理 0000- にマップ | SD から RAM フレームに読み込んだアーカイブ |
-| **ROMFS モード** | カード無し/OS 無し/ヘッダ不正/イメージ破損 | ブート ROM のカーネル | プログラム ROM(物理 80000-)のアーカイブ |
+| **ROMFS モード** | カード無し/OS 無し/ヘッダ不正/イメージ破損 | ブート ROM のカーネル | プログラム ROM(物理 B0000-)のアーカイブ |
 
 (「DOS モード」は「ディスクから OS を読み込んで動く」モードと解釈した。)
 ブートローダはまず `YSD9000_poc boot ROM 1.1.0`(ブート ROM のバージョン。初版は 1.0.0)を出し、SD カードの判定結果を 1 行で表示する: `SD card : OS found, loading (DOS mode)` / `SD card : not present, ROMFS mode` / `SD card : no OS found, ROMFS mode` / `SD card : invalid OS header, ROMFS mode` / `SD card : OS image corrupt, ROMFS mode`。続いてカーネルがロゴとバージョン(`src/common/version.h` から生成)、起動モード、メモリ量を表示し、init が各サーバの起動状況(`[ ok ] …`)を表示してシェルのバナーが出る。DOS モードの例:
@@ -123,19 +127,22 @@ shell ─→ pm ──→ fs ──→ sdrv ──→ (YSD8003 SD)
 YSD9000_poc boot ROM 1.1.0
   SD card : OS found, loading (DOS mode)
 
-  __   __  __  __   _  __
-  \ \ / / |  \/  | | |/ /     SORA microkernel 0.1.0
-   \ V /  | |\/| | | ' /      YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz
-    | |   | |  | | | . \
-    |_|   |_|  |_| |_|\_\
+   ____    ___   ____      _    
+  / ___|  / _ \ |  _ \    / \       SORA microkernel 0.2.0
+  \___ \ | | | || |_) |  / _ \      Stack-Oriented Resource Arbiter
+   ___) || |_| ||  _ <  / ___ \
+  |____/  \___/ |_| \_\/_/   \_\
+
+  YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz
 
   boot mode : DOS  (OS and programs loaded from the SD card)
-  memory    : 704 KB RAM, 684 KB free
+  memory    : 704 KB RAM, 420 KB free
 
   [ ok ] memory server (pager)
   [ ok ] console server
   [ ok ] SD card block driver
   [ ok ] file system server (YFS)
+  [ ok ] process server
   [ ok ] shell
 
 SORA shell  --  Forth in user mode.  Type 'help' for the commands.
@@ -150,11 +157,11 @@ SORA shell  --  Forth in user mode.  Type 'help' for the commands.
 
 カーネル(`boot.s` → Forth 変数 `boot_mode`/`kbase_ppn`/`kframes`/`prog_ppn`/`prog_frames`)は、受け取った値で KMAP(論理 0000-7FFF)を作り、カーネルとプログラムのフレームをフリープールから除外し、ローダ(`loader.fs`)はプログラムアーカイブの場所として `prog_ppn` を使う。以降は ROMFS モードと同じ: HAL init → kernel 初期化 → init(prog 0)→ console(prog 1)→ shell(prog 2)。
 
-**DOS モードの RAM 配置**(既定): カーネル = フレーム 00-04(物理 00000-04FFF)、プログラムアーカイブ = フレーム 40-70(物理 40000-)、残りがユーザのデータ/スタック用のフリープール。ブート時間は、SD からの読込み(約 270 セクタ)で約 680 万クロック(4 MHz で約 1.7 秒)。
+**DOS モードの RAM 配置**(既定): カーネル = フレーム 00-05(物理 00000-05FFF。22.6 KB、45 セクタ)、プログラムアーカイブ = フレーム 30-6F(物理 30000-6FFFF。256 KB、512 セクタ)、残りがユーザのデータ/スタック用のフリープール(RAM 704 KB のうち、起動直後に約 420 KB)。ブート時間は SD からの読込みが支配的で、約 557 セクタ(カーネル 45 + アーカイブ 512。以前の測定の 270 セクタで約 680 万クロックから、4 MHz で約 3.5 秒と見積もれる)。
 **ROM のプログラム一覧**は fs サーバの `/rom`(`progs` = `ls /rom`)。カーネルはアーカイブの生バイトを渡し(`SYS_ROMREAD`)、id からの起動(`SYS_SPAWN`)だけを持つ。
 **サーバ**: **mm(メモリサーバ。遅延ヒープのページャ、割当上限、`free`。`docs/MM.md`)**、console(UART)、sdrv(SD ブロック)、fs(YFS)、pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
 **SD カードの扱い(実行時)**: ブート後は、`sdrv`(ブロックドライバ)と `fs`(YFS ファイルシステムサーバ)が SD カードを読み、**カード上のアプリケーションを `run` で起動できる**(`docs/FS.md`。アプリをカードに入れる手順もここ)。DOS モードのカードには、OS・プログラムアーカイブの後ろに YFS ボリュームを置く(ブートブロックの +64 に位置を記録)。ROMFS モードでも、データカード(YFS が LBA 0)があれば同じように使える。
-**制限**: ① YSD8003 は読出し専用(RTL に書込み機能が無い)② SORA のカーネルは 28 KB まで(ブートローダ自体は 60 KB まで読める)③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)。
+**制限**: ① 書込みは YSD8003A のカードだけ(YSD8003 は読出し専用)② カーネルは 120 セクタ(60 KB)まで(ブートローダが論理 0000-6FFF の 7 フレームだけをマップする。今のカーネルは 22.6 KB)③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)④ ユーザの論理アドレス空間は 64 KB(16 ビットのポインタ)。
 
 ## ポーティング
 1. HAL(`hal.fs`/`boot.s`)のプリミティブ(トラップ/IRQ エントリスタブ、`hal-resume`、`hal-load-umap`、`hal-kmap`、`hal-mmu-on`、`hal-wait`、`hal-halt`、`hal-timer-ack`、`hal-irqmask`、`hal-cycles`、`hal-faddr/fcause`)を新アーキテクチャで再実装。
@@ -171,12 +178,12 @@ YSD8001 には受信 FIFO が無く、`RX_READY` が立っている間に次の�
 シミュレータの `-F`(テストベンチ側のフロー制御)は、プログラムの実行中に大量の入力を先行して貼る場合の自動テスト用で、通常の回帰テストは**フロー制御なしの 9600 baud**で動かしている(DOS/ROMFS 両モード)。長時間のカーネル区間の確認用に、シミュレータは「カーネルモードが連続する最長のクロック数」を統計に出す。
 
 ## 性能
-OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの 〜45% は Forth 内部インタプリタ(`lit`, `exit`, `@`, `+`…)が占有。ホットパスの IPC とスケジューラは 0.5.0 でアセンブラにした(下)。
+OS 上の Dhrystone は 1,589 D/s(0.90 DMIPS)、ベアメタルは 1,597 D/s(2026-12-02、シミュレータの ISA 見積りモデル)。ホットパスの IPC とスケジューラは 0.5.0 でアセンブラにした(下)。
 
 **IPC とスケジューラのアセンブラ化(0.5.0)**: `ipcbench`(SD カードの `/bin/ipcbench`: `ipcsrv` に 3000 回 `CALL` する、続けて 3000 回 `YIELD`)で測った。シミュレータ(ISA の見積り): `CALL` 1 回(往復で文脈切替 2 回)は約 20800 → 約 4500 クロック(4.6 倍)、`YIELD` 1 回は約 6500 → 約 1900 クロック(3.4 倍)、DOS モードのこの測定の全体は 98.7M → 36.1M クロック。**実機**(Tang Nano 9K、タイマの tick = 10 ms = 40000 クロック): `CALL` 3000 回が 3000 → 546 tick(約 40000 → 約 7300 クロック/回、5.5 倍)、`YIELD` 3000 回が 750 → 231 tick(約 10000 → 約 3100 クロック/回、3.2 倍)。
 
 ## テスト
-`make run-dos`(SD カードイメージ `build/disk.img` から起動)と `make run-os`(ROMFS モード)。
+`make run-dos`(SD カードイメージ `build/disk.img` から起動)と `make run-os`(ROMFS モード)。全件の回帰試験は `bash tests/run_par.sh`(並列、約 7 分)。
 `make test`: SD カードのファイルシステム(ls/cat/exec、60 回連続起動、権限、不正なイメージ)、DOS モード(SD から起動。プログラム ROM 無しで全テストスクリプトを実行)と ROMFS へのフォールバック(カード無し/空のカード/OS の無いカード/ヘッダ不正/カーネル破損/プログラム破損/カード切詰め)、カーネル起動/シェル、ユーザ定義ワード、ROMFS 一覧、C プログラム(hello/sieve)、2 クライアント+サーバの IPC ストレス(プリエンプション込み)。
 
 ## 変更履歴
@@ -214,3 +221,4 @@ OS 上 Dhrystone ≈ 766 D/s(ベアメタル 966 D/s)。カーネルモードの
 | 0.12.0 | 2026-11-28 | **F_NPU**(NPU の窓の権限。`defs.fs` `F_NPU` `NPU_PPN`、`loader.fs` の `map-io`、`ysdos.h`、init の `pm` と最初のタスクに F_NPU、`pm.c` の `sd_policy`)。SORA の版は 0.2.0 のまま。デモ `os/user/digits.c`(`/bin/digits`、重みは `/data/digits.bin`)が NPU を使う。RTL(`ysd_soc.v`)とシミュレータは、NPU のレジスタを FED00〜FED37 にも見せる(別名) |
 | 0.13.0 | 2026-11-29 | RAM が 704 KB(176 フレーム。`NPAGES` = $B0)、ROMFS は 0xB0000(フレーム B0-EF) |
 | 0.14.0 | 2026-11-30 | **F_GPU**(64。GPU の窓の権限。物理 FED40〜FED7F にあるレジスタの別名のページ = フレーム FE。NPU の窓と同じページなので、F_NPU か F_GPU のプログラムに `map-io` が論理ページ F をマップする。`defs.fs` `F_GPU`、`loader.fs`、`kernel.fs` の最初のタスク、`init.fs` の `pm`、`ysdos.h`、`pm.c` の `sd_policy`)。GPU の BLIT / LIST は物理アドレスの RAM を読むので、信頼できるプログラムだけに与える。デモ `os/user/cube.c`(`/bin/cube`)。SORA の版は 0.2.0 のまま |
+| 0.15.0 | 2026-12-02 | **改版**: 「名称」の節を追加(正式名と由来)。起動表示の例を現在のもの(新しいロゴ、SORA 0.2.0、`process server`、704 KB)に。ROMFS の位置(B0000)、sdrv / fs の書込み、DOS モードの RAM 配置(カーネル 00-05、アーカイブ 30-6F)、制限、性能、権限フラグ(F_MEM / F_NPU / F_GPU と `sd_policy`)を現状に合わせた。ロゴの `A` の 4 行目が 1 桁ずれていたのを直した(`kernel.fs`) |
