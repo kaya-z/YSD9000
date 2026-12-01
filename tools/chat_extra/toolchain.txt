@@ -1,0 +1,38 @@
+# 言い換えの追加(tools/chat/toolchain.txt の行と同じ順)
+bin|ツールの場所|ツールの置き場|全ツールのビルド|makeで作られるもの|ysd-ccはどこ|実行ファイルの場所|ツール一式
+版の確認|-V|ツールのバージョン|YSD_VERSION|version.h|バージョンの表示|版の定義|ツールの版を見る
+Versionヘッダ|ソースの版|Historyとは|更新の規則|版の管理|変更履歴の書き方|ヘッダの書式|ファイルの版
+ysd-as|アセンブラ|アセンブラの機能|マクロ|.rept|アセンブラの書き方|分岐の自動調整|ラベルと式
+インラインasm|asm文|Cからアセンブラ|asmの制約|CODEとEND-CODE|ASM:とは|アセンブラの埋め込み|GCC風asm
+ysd-ld|リンカ|リンカスクリプト|VMAとLMA|placeとwindow|リンクの方法|ROMとRAMの配置|リンカのオプション
+YOF|YAR|YXEとは|オブジェクト形式|アーカイブ形式|ファイル形式|YOF1とは|YAR1とは
+YXEヘッダ|YXEの16バイト|stackの指定|エントリとサイズ|YXEの構造|実行形式のヘッダ|YX|YXEのフィールド
+出力形式|Intel HEX|binの出力|マップファイル|-f hex|リンカの出力|ROMイメージの形式|-mとは
+シミュレータ|ysd-sim|-q|-i|-S|-t|シミュレータの使い方|シミュレータの引数
+-c|クロックの上限|打ち切り|暴走の防止|無限ループ対策|ysd-sim -c|実行時間の制限|シミュレータの打ち切り
+Dhrystone|DMIPSの計測|ベンチマーク|ysd-sim -D|dhrystone.c|1757で割る|性能の測り方|DMIPSとは
+DMIPSの値|Dhrystoneのスコア|0.85DMIPS|1496|性能の数値|このCPUの速さ|-O2の値|ベンチマーク結果
+性能値の正確さ|見積りのサイクル|RTLとの違い|実機との差|シミュレータの値は見積り|クロックモデル|正確なクロック|見積りモデル
+Cコンパイラ|ysd-cc|コンパイラの構成|パイプライン|コンパイルの流れ|cppとIR|最適化とレジスタ割り当て|コンパイラの内部
+Cの型|int|long|ポインタ|型の大きさ|intは16ビット|16ビットのint|longは32ビット
+long|32ビット演算|longの実装|___mulsi3|長整数|long掛け算|16ビットの組|longの扱い
+制限|未対応|float|double|long long|ビットフィールド|構造体の値渡し|使えない機能
+最適化|-O0|-O1|-O2|最適化レベル|最適化の種類|インライン展開|共通部分式
+-O2の効果|-O2の速さ|最適化の効果|-O1との差|2割速い|-O2とDhrystone|最適化の効き目|速くなる割合
+呼び出し規約|引数|スタック渡し|戻り値|ABI|引数の渡し方|関数の呼び方|r0に戻り値
+レジスタ|callee-saved|caller-saved|r2からr7|r8からr14|レジスタの保存|壊れるレジスタ|保存されるレジスタ
+フレームポインタ|SP相対|スタックの伸び|下方成長|スタックフレーム|フレームの作り方|スタックの向き|ワードアライン
+シンボル|アンダースコア|_main|asmからCを呼ぶ|Cの名前|シンボルの前置|名前修飾|call _func
+セクション|.text|.data|.bss|.rodata|crt0|データの初期値|セクションの配置
+ForthのABI|DTCのレジスタ|r14|r13|r12|r11|TOS|Forthのレジスタ割り当て
+割り込み関数|interrupt属性|ISRの書き方|割り込みハンドラ|retiで戻る|レジスタの保存|Cの割り込み|__attribute__
+システムコールのABI|trap #0|r0に番号|r2からr5|メッセージの渡し方|システムコールの規約|syscallの引数|呼び出しの方法
+ysd-forth|Forthコンパイラ|DTCアセンブリ|Forthの翻訳|ForthからC|Forthのビルド|CODEの機能|Forthの処理系
+Force|Forceコンパイラ|仕様のForce|Forthと解釈|ForceとForth|Forceとは何か|名前の解釈|ysd-forthの由来
+言語の混在|混在リンク|C、asm、Forth|同じ形式|オブジェクトの共通|tests/mixed|複数言語のリンク|混ぜて使う
+libc|標準ライブラリ|string|stdio|stdlib|ctype|ライブラリの内容|ランタイム
+文字列関数|memcpy|strcpy|手書きアセンブラ|文字列の速さ|ライブラリの速度|コピーの速さ|asmのライブラリ
+libcの場所|lib/|libc.a|crt0|ライブラリの置き場|ベアメタルのライブラリ|OS用のライブラリ|ライブラリのファイル
+makeの目標|make test|make run-dos|make fpga-bit|makeのターゲット|よく使うmake|ビルドの目標|Makefileの使い方
+テスト件数|回帰試験|make test|テストの種類|試験の件数|何件のテスト|自動試験|テストの内容
+並列テスト|run_par.sh|テストの時間|7分|並列実行|速い回帰試験|テストの高速化|bash tests/run_par.sh

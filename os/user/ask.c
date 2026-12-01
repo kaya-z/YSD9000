@@ -1,15 +1,17 @@
 /* ============================================================
  * YSD9000_poc  os/user/ask.c
- * Version : 0.1.1
+ * Version : 0.1.0
  * Date    : 2026-12-01
  * History :
+ *   0.1.0  2026-12-01  (the program's own version 0.2.0: the header must say the version of the project)  The big network (1024 features, 96 hidden units, 370 answers: /data/ask.bin ASK3): the weights live in RAM frames of the memory server (SYS_FRAMEALLOC / SYS_MAPFRAME, F_MEM) and the NPU
+ *                      streams them into its 32 KB by DMA, a tile of 24 rows at a time (docs/NPU_LLM.md 10).
  *   0.1.1  2026-12-01  The weights are read in 4096 byte pieces: a read of the file server costs a fixed time, so 128 bytes at a time took about 25 s, 4096 bytes about 3 s (measured on the board, docs/NPU_LLM.md 9).
  *   0.1.0  2026-12-01  Initial release.
  * ============================================================ */
 /* /bin/ask: "Sora" answers questions about this project.  The question (UTF-8, typed on the console) becomes a vector of hashed character 1-3-grams, the NPU computes
  * two GEMVs (a hidden layer with ReLU, then a score for every answer), the CPU takes the best score and its margin to the second; the answer is a sentence of the file
  * /data/ask.bin (tools/npu_intent.py --export, trained on the PC with tools/chat_corpus.txt).  A weak margin or the class "I do not know" gives "I do not know".
- * Needs the NPU window (F_NPU: the process server gives it to this program by its name).
+ * Needs the NPU window (F_NPU) and frames of the memory server (F_MEM): the process server gives both by the name of the program.
  *   Enter  ask      Backspace  erase a character      Ctrl-C, "q" or "終了"  quit */
 #include <stdio.h>
 #include <string.h>
@@ -19,13 +21,14 @@
 #define FILE_NAME "/data/ask.bin"
 #define MAXQ 120                            /* the bytes of a question */
 #define MAXC 60                             /* the characters of the normalised question */
-#define MAXF 512                            /* the features of the network (the file says how many) */
+#define MAXF 1024                           /* the features of the network (the file says how many) */
 
 static unsigned F, H, N, SH1, XV, UNK;
 static long THR;
 static unsigned long ANS_OFF;
-static unsigned L_A1, L_A2, L_X, L_H, L_B1, L_B2, L_Y;
+static unsigned L_X, L_H, L_B1, L_B2, L_Y, L_A, TB, R1, R2;          /* the map of the NPU local memory */
 static unsigned char xvec[MAXF];
+static int ppn1[32], ppn2[32], nf1, nf2;                              /* the RAM frames of W1 and W2 (the physical page numbers) */
 
 static void putn(unsigned long v)
 {
@@ -53,42 +56,74 @@ static unsigned u16(const unsigned char *p) { return (unsigned)(p[0] | (p[1] << 
 static long i32(const unsigned char *p) { return (long)((unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24)); }
 
 static unsigned char iobuf[4096];
-static void to_npu(unsigned dst, unsigned long off, unsigned n)       /* n bytes of the file to the local memory of the NPU */
+static void to_npu(unsigned dst, unsigned long off, unsigned n)       /* n bytes of the file to the local memory of the NPU (through the window) */
 {
-    unsigned char *b = iobuf;
     NPU_ADDR = dst;
     while (n) {
         unsigned k = n > sizeof iobuf ? (unsigned)sizeof iobuf : n, i;
-        if (rd(off, b, k)) return;
-        for (i = 0; i < k; i++) NPU_DATAB = b[i];
+        if (rd(off, iobuf, k)) return;
+        for (i = 0; i < k; i++) NPU_DATAB = iobuf[i];
         off += k; n -= k;
     }
+}
+
+/* a matrix of the file into RAM frames: a frame is mapped into this task for the copy, then unmapped; the page numbers stay for the DMA */
+static int to_frames(unsigned long off, unsigned long bytes, int *ppn, int *nf)
+{
+    int tid = ysd_gettid();
+    static int vp = -1;                                                    /* one page of this task's space for all the copies (every mapping lowers the limit of the break for good) */
+    *nf = 0;
+    while (bytes) {
+        unsigned k = bytes > 4096 ? 4096 : (unsigned)bytes;
+        int p = ysd_framealloc();
+        if (p < 0) { ps("ask: framealloc error "); putn((unsigned long)(-p)); ps("\r\n"); return -1; }
+        ppn[(*nf)++] = p;
+        if (vp < 0) vp = ysd_findva(tid, 1);
+        if (vp < 0) { ps("ask: findva error "); putn((unsigned long)(-vp)); ps(" brk "); putn((unsigned long)(unsigned)sbrk(0)); ps("\r\n"); return -2; }
+        { int mr = ysd_mapframe(tid, (unsigned)vp, p, 1); if (mr < 0) { ps("ask: mapframe error "); putn((unsigned long)(-mr)); ps(" page "); putn((unsigned long)vp); ps("\r\n"); return -2; } }
+        if (rd(off, iobuf, k)) { ysd_mapframe(tid, (unsigned)vp, 0, 0); return -3; }
+        memcpy((void *)((unsigned)vp << 12), iobuf, k);
+        ysd_mapframe(tid, (unsigned)vp, 0, 0);
+        off += k; bytes -= k;
+    }
+    return 0;
+}
+static void free_frames(void)
+{
+    int i;
+    for (i = 0; i < nf1; i++) ysd_framefree(ppn1[i]);
+    for (i = 0; i < nf2; i++) ysd_framefree(ppn2[i]);
+    nf1 = nf2 = 0;
 }
 
 static int load(void)
 {
     unsigned char h[32];
-    unsigned long o = 32;
-    unsigned cp1, a;
-    if (rd(0, h, 32) || memcmp(h, "ASK1", 4)) return -1;
+    unsigned long o = 32, b1off, w2off, b2off;
+    unsigned a;
+    int r;
+    if (rd(0, h, 32) || memcmp(h, "ASK3", 4)) return -1;
     F = u16(h + 4); H = u16(h + 6); N = u16(h + 8); SH1 = u16(h + 10); XV = u16(h + 12); UNK = u16(h + 14);
     THR = i32(h + 16); ANS_OFF = (unsigned long)i32(h + 20);
     if (F > MAXF || (F & 7) || (H & 7)) return -2;
-    cp1 = F;                                                  /* a row is a multiple of 8 bytes: the file has them so */
     a = 0;
-    L_A1 = a; a += H * cp1;
-    L_A2 = a; a += N * H;
-    L_X = a; a += cp1;
-    L_H = a; a += H;
+    L_X = a; a += F;
+    L_H = a; a += H; a = (a + 7) & ~7u;
     L_B1 = a; a += 4 * H;
-    L_B2 = a; a += 4 * N;
-    a = (a + 7) & ~7u;
-    L_Y = a;
-    if ((unsigned long)a + 4UL * N > 0x8000UL) return -3;
-    to_npu(L_A1, o, H * cp1); o += (unsigned long)H * cp1;
-    to_npu(L_B1, o, 4 * H);   o += 4UL * H;
-    to_npu(L_A2, o, N * H);   o += (unsigned long)N * H;
-    to_npu(L_B2, o, 4 * N);
+    L_B2 = a; a += 4 * N; a = (a + 7) & ~7u;
+    L_Y = a; a += 4 * N; a = (a + 7) & ~7u;
+    L_A = a;
+    if (a >= 0x8000u - 4096u) return -3;
+    TB = ((0x8000u - a) / 4096u) * 4096u;                                 /* the tile: whole frames */
+    R1 = TB / F; R2 = TB / H;                                              /* the rows of a tile of W1, of W2 */
+    if (R1 == 0 || R2 == 0 || R1 > H) R1 = H;
+    b1off = o + (unsigned long)H * F; w2off = b1off + 4UL * H; b2off = w2off + (unsigned long)N * H;
+    to_npu(L_B1, b1off, 4 * H);
+    to_npu(L_B2, b2off, 4 * N);
+    r = to_frames(o, (unsigned long)H * F, ppn1, &nf1);
+    if (r) { free_frames(); return -10 + r; }
+    r = to_frames(w2off, (unsigned long)N * H, ppn2, &nf2);
+    if (r) { free_frames(); return -20 + r; }
     return 0;
 }
 
@@ -152,18 +187,50 @@ static int gemv(unsigned a, unsigned x, unsigned y, unsigned rows, unsigned cols
     NPU_STATUS = NPU_DONE;
     return 0;
 }
+static int dma_frame(int ppn, unsigned loc, unsigned len)             /* a RAM frame (physical address ppn * 4096) into the local memory */
+{
+    NPU_DMA_RAM_L = (unsigned)(((unsigned)ppn << 12) & 0xFFFF); NPU_DMA_RAM_H = (unsigned)ppn >> 4; NPU_DMA_LOC = loc; NPU_DMA_LEN = len;
+    NPU_CMD = NPU_DMA_IN;
+    while (NPU_STATUS & NPU_BUSY) ;
+    if (NPU_STATUS & NPU_ERR) { NPU_STATUS = 7; return -1; }
+    NPU_STATUS = NPU_DONE;
+    return 0;
+}
+/* the tile of a matrix that starts at the byte `start` and has `bytes` bytes: the frames to the local memory at L_A */
+static int dma_tile(const int *ppn, unsigned long start, unsigned bytes)
+{
+    unsigned j = 0;
+    int f = (int)(start / 4096);
+    while (bytes) {
+        unsigned k = bytes > 4096 ? 4096 : bytes;
+        if (dma_frame(ppn[f++], L_A + j * 4096u, k)) return -1;
+        bytes -= k; j++;
+    }
+    return 0;
+}
 static unsigned long npu_clk;
 static long best_margin;
 static int classify(void)
 {
-    unsigned i, best = 0;
+    unsigned i, t, best = 0;
+    unsigned long dclk = 0;
     long bs = -2147483647L - 1, ss = -2147483647L - 1;
     NPU_ADDR = L_X;
     for (i = 0; i < F; i++) NPU_DATAB = xvec[i];
-    if (gemv(L_A1, L_X, L_H, H, F, SH1, NPU_F_RELU | NPU_F_BIAS, L_B1)) return -1;
-    npu_clk = NPU_CYCLES;
-    if (gemv(L_A2, L_H, L_Y, N, H, 0, NPU_F_BIAS | NPU_F_OUT32, L_B2)) return -1;
-    npu_clk += NPU_CYCLES;
+    npu_clk = 0;
+    for (t = 0; t * R1 < H; t++) {                                        /* the hidden layer: W1 tile by tile */
+        unsigned rows = H - t * R1 < R1 ? H - t * R1 : R1;
+        if (dma_tile(ppn1, (unsigned long)t * R1 * F, rows * F)) return -1;
+        dclk += NPU_CYCLES;
+        if (gemv(L_A, L_X, L_H + t * R1, rows, F, SH1, NPU_F_RELU | NPU_F_BIAS, L_B1 + 4 * t * R1)) return -1;
+        npu_clk += NPU_CYCLES;
+    }
+    for (t = 0; t * R2 < N; t++) {                                        /* the scores: W2 tile by tile */
+        unsigned rows = N - t * R2 < R2 ? N - t * R2 : R2;
+        if (dma_tile(ppn2, (unsigned long)t * R2 * H, rows * H)) return -1;
+        if (gemv(L_A, L_H, L_Y + 4 * t * R2, rows, H, 0, NPU_F_BIAS | NPU_F_OUT32, L_B2 + 4 * t * R2)) return -1;
+        npu_clk += NPU_CYCLES;
+    }
     NPU_ADDR = L_Y;
     for (i = 0; i < N; i++) {
         unsigned lo = NPU_DATAW, hi = NPU_DATAW;
@@ -223,7 +290,7 @@ static int readline(void)
 int main(void)
 {
     puts("ask: loading " FILE_NAME " ...");
-    { int r = load(); if (r) { ps("ask: cannot read " FILE_NAME " (tools/npu_intent.py --export), code "); putn((unsigned long)(-r)); ps("\r\n"); return 1; } }
+    { unsigned long t0 = ysd_cycles(); int r = load(); if (r) { ps("ask: cannot read " FILE_NAME " (tools/npu_ask.py --flat --export), code "); putn((unsigned long)(-r)); ps("\r\n"); return 1; } ps("ask: loaded in "); putn((ysd_cycles() - t0) / 4000000UL); ps(" s\r\n"); }
     if (NPU_ID != 0x8007) { puts("ask: no NPU (the NPU window needs F_NPU)"); return 2; }
     sgr("1;37;44"); ps(" ソラ  YSD9000 の説明係   NPU が質問を分類して答えます "); sgr("0"); ps("\r\n");
     sgr("36"); ps(" 質問を入力して Enter。終了は q か Ctrl-C。"); sgr("0"); ps("\r\n\r\n");
@@ -242,6 +309,7 @@ int main(void)
         else answer(idx);
         ps("\r\n"); sgr("36"); ps("        NPU "); putn(npu_clk); ps(" クロック"); sgr("0"); ps("\r\n\r\n");
     }
+    free_frames();
     puts("ask: bye");
     return 0;
 }

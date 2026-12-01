@@ -203,10 +203,10 @@ SDDEPS  = $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(B
 $(BUILD)/demo/digits.bin: tools/npu_digits.py
 	@mkdir -p $(BUILD)/demo
 	python3 tools/npu_digits.py -o $@ --epochs 24 --per 40 > $(BUILD)/demo/digits.log
-# the question answering demo (os/user/ask.c): the classifier is trained on the PC (numpy; about 10 s) on the question and answer pairs
-$(BUILD)/demo/ask.bin: tools/npu_intent.py tools/npu_chat.py tools/npu_tfm_study.py tools/chat_corpus.txt tools/chat_variants.txt tools/chat_negative.txt
+# the question answering demo (os/user/ask.c): the classifier is trained on the PC (numpy; about 1 min) on the question and answer pairs
+$(BUILD)/demo/ask.bin: tools/npu_ask.py tools/npu_intent.py tools/npu_chat.py tools/npu_tfm_study.py tools/chat_corpus.txt tools/chat_variants.txt tools/chat_negative.txt $(wildcard tools/chat/*.txt tools/chat_extra/*.txt tools/chat_extra2/*.txt)
 	@mkdir -p $(BUILD)/demo
-	PYTHONIOENCODING=utf-8 python3 tools/npu_intent.py --thr 0.5 --thrs 0.5 --export $@ > $(BUILD)/demo/ask.log
+	PYTHONIOENCODING=utf-8 python3 tools/npu_ask.py --flat --F 1024 --H 96 --export $@ > $(BUILD)/demo/ask.log
 $(BUILD)/demo/lm.bin: tools/npu_lm.py tools/lm_corpus.txt
 	@mkdir -p $(BUILD)/demo
 	python3 tools/npu_lm.py -o $@ > $(BUILD)/demo/lm.log
