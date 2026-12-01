@@ -3,6 +3,8 @@
  * Version : 0.1.0
  * Date    : 2026-12-01
  * History :
+ *   0.1.0  2026-12-02  (ask 0.4.0) The file is read in pieces of 16 KB (the load: 14 s -> about 12 s), the table of the answers is read once, the log is written when the program ends (or every 600 bytes)
+ *                      instead of after every question (a write to the card costs about half a second), a dot for every piece while loading.
  *   0.1.0  2026-12-01  (ask 0.3.0) Three candidates (the titles of the three best answers) when the margin is weak; the questions are appended to /data/askq.log (the card must be writable); the answer is read whole
  *                      (it was cut at 95 bytes); the file is ASK4 (every answer: title NUL answer NUL).
  *   0.1.0  2026-12-01  (the program's own version 0.2.0: the header must say the version of the project)  The big network (1024 features, 96 hidden units, 370 answers: /data/ask.bin ASK3): the weights live in RAM frames of the memory server (SYS_FRAMEALLOC / SYS_MAPFRAME, F_MEM) and the NPU
@@ -30,6 +32,8 @@ static long THR, DMIN;
 static unsigned long ANS_OFF;
 static unsigned L_X, L_H, L_B1, L_B2, L_Y, L_A, TB, R1, R2;          /* the map of the NPU local memory */
 static unsigned char xvec[MAXF];
+#define MAXN 640
+static unsigned long ans_off_tab[MAXN];                                 /* where every answer is in the file (read once: a read of the file server costs 0.1 s) */
 static int ppn1[32], ppn2[32], nf1, nf2;                              /* the RAM frames of W1 and W2 (the physical page numbers) */
 
 static void putn(unsigned long v)
@@ -47,7 +51,7 @@ static int rd(unsigned long off, void *p, unsigned n)
 {
     unsigned char *d = (unsigned char *)p;
     while (n) {
-        unsigned k = n > 4096 ? 4096 : n;
+        unsigned k = n > 16384 ? 16384 : n;
         int r = ysd_fs_read(FILE_NAME, off, d, k);
         if (r <= 0) return -1;
         off += (unsigned)r; d += r; n -= (unsigned)r;
@@ -57,7 +61,7 @@ static int rd(unsigned long off, void *p, unsigned n)
 static unsigned u16(const unsigned char *p) { return (unsigned)(p[0] | (p[1] << 8)); }
 static long i32(const unsigned char *p) { return (long)((unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24)); }
 
-static unsigned char iobuf[4096];
+static unsigned char iobuf[16384];
 static void to_npu(unsigned dst, unsigned long off, unsigned n)       /* n bytes of the file to the local memory of the NPU (through the window) */
 {
     NPU_ADDR = dst;
@@ -76,16 +80,21 @@ static int to_frames(unsigned long off, unsigned long bytes, int *ppn, int *nf)
     static int vp = -1;                                                    /* one page of this task's space for all the copies (every mapping lowers the limit of the break for good) */
     *nf = 0;
     while (bytes) {
-        unsigned k = bytes > 4096 ? 4096 : (unsigned)bytes;
-        int p = ysd_framealloc();
-        if (p < 0) { ps("ask: framealloc error "); putn((unsigned long)(-p)); ps("\r\n"); return -1; }
-        ppn[(*nf)++] = p;
-        if (vp < 0) vp = ysd_findva(tid, 1);
-        if (vp < 0) { ps("ask: findva error "); putn((unsigned long)(-vp)); ps(" brk "); putn((unsigned long)(unsigned)sbrk(0)); ps("\r\n"); return -2; }
-        { int mr = ysd_mapframe(tid, (unsigned)vp, p, 1); if (mr < 0) { ps("ask: mapframe error "); putn((unsigned long)(-mr)); ps(" page "); putn((unsigned long)vp); ps("\r\n"); return -2; } }
-        if (rd(off, iobuf, k)) { ysd_mapframe(tid, (unsigned)vp, 0, 0); return -3; }
-        memcpy((void *)((unsigned)vp << 12), iobuf, k);
-        ysd_mapframe(tid, (unsigned)vp, 0, 0);
+        unsigned k = bytes > sizeof iobuf ? (unsigned)sizeof iobuf : (unsigned)bytes, o = 0;
+        if (rd(off, iobuf, k)) return -3;                                  /* a big piece at a time: every read of the file server has a fixed cost (the directories) */
+        putchar('.');                                                       /* the load takes a while: a dot for every piece */
+        while (o < k) {
+            unsigned n = k - o > 4096 ? 4096 : k - o;
+            int p = ysd_framealloc();
+            if (p < 0) { ps("ask: framealloc error "); putn((unsigned long)(-p)); ps("\r\n"); return -1; }
+            ppn[(*nf)++] = p;
+            if (vp < 0) vp = ysd_findva(tid, 1);
+            if (vp < 0) { ps("ask: findva error "); putn((unsigned long)(-vp)); ps("\r\n"); return -2; }
+            { int mr = ysd_mapframe(tid, (unsigned)vp, p, 1); if (mr < 0) { ps("ask: mapframe error "); putn((unsigned long)(-mr)); ps(" page "); putn((unsigned long)vp); ps("\r\n"); return -2; } }
+            memcpy((void *)((unsigned)vp << 12), iobuf + o, n);
+            ysd_mapframe(tid, (unsigned)vp, 0, 0);
+            o += n;
+        }
         off += k; bytes -= k;
     }
     return 0;
@@ -120,12 +129,15 @@ static int load(void)
     R1 = TB / F; R2 = TB / H;                                              /* the rows of a tile of W1, of W2 */
     if (R1 == 0 || R2 == 0 || R1 > H) R1 = H;
     b1off = o + (unsigned long)H * F; w2off = b1off + 4UL * H; b2off = w2off + (unsigned long)N * H;
+    if (N > MAXN) return -4;
     to_npu(L_B1, b1off, 4 * H);
     to_npu(L_B2, b2off, 4 * N);
     r = to_frames(o, (unsigned long)H * F, ppn1, &nf1);
     if (r) { free_frames(); return -10 + r; }
     r = to_frames(w2off, (unsigned long)N * H, ppn2, &nf2);
     if (r) { free_frames(); return -20 + r; }
+    if (rd(ANS_OFF, iobuf, 4 * N)) { free_frames(); return -30; }
+    { unsigned i; for (i = 0; i < N; i++) ans_off_tab[i] = (unsigned long)i32(iobuf + 4 * i); }
     return 0;
 }
 
@@ -260,12 +272,8 @@ static unsigned linelen;
 static unsigned char ebuf[320];
 static int read_entry(int idx, const unsigned char **title, const unsigned char **ans)
 {
-    unsigned char o4[4];
-    unsigned long off;
     int n, k;
-    if (rd(ANS_OFF + 4UL * (unsigned)idx, o4, 4)) return -1;
-    off = ANS_OFF + (unsigned long)i32(o4);
-    n = ysd_fs_read(FILE_NAME, off, ebuf, sizeof ebuf - 2);
+    n = ysd_fs_read(FILE_NAME, ANS_OFF + ans_off_tab[idx], ebuf, sizeof ebuf - 2);
     if (n < 0) return -1;
     ebuf[n] = 0; ebuf[n + 1] = 0;
     for (k = 0; k < n && ebuf[k]; k++) ;
@@ -312,20 +320,32 @@ static void put_num(unsigned char *d, unsigned *n, long v)
     while (v) { t[i++] = (char)('0' + (int)(v % 10)); v /= 10; }
     while (i) d[(*n)++] = (unsigned char)t[--i];
 }
+static unsigned char logbuf[768];                                     /* the lines wait here: a write to the card costs about half a second */
+static unsigned loglen;
+static unsigned long logsize;
+static int logsize_known;
+static void log_flush(void)
+{
+    if (!log_ok || loglen == 0) return;
+    if (!logsize_known) {
+        int type = 0;
+        if (ysd_fs_stat(LOG_NAME, &logsize, &type) < 0) {
+            if (ysd_fs_create(LOG_NAME, 1) < 0) { log_ok = 0; return; }
+            logsize = 0;
+        }
+        logsize_known = 1;
+    }
+    if (ysd_fs_write(LOG_NAME, logsize, logbuf, loglen) < 0) { log_ok = 0; return; }
+    logsize += loglen; loglen = 0;
+}
 static void log_question(char kind, int idx)
 {
-    unsigned long sz = 0;
-    int type = 0;
-    unsigned n = 0, i;
-    static unsigned char lb[MAXQ + 40];
+    unsigned n = loglen, i;
     if (!log_ok) return;
-    if (ysd_fs_stat(LOG_NAME, &sz, &type) < 0) {
-        if (ysd_fs_create(LOG_NAME, 1) < 0) { log_ok = 0; return; }
-        sz = 0;
-    }
-    for (i = 0; i < linelen && n < MAXQ; i++) lb[n++] = line[i];
-    lb[n++] = '\t'; lb[n++] = (unsigned char)kind; lb[n++] = '\t'; put_num(lb, &n, idx); lb[n++] = '\t'; put_num(lb, &n, best_margin); lb[n++] = '\n';
-    if (ysd_fs_write(LOG_NAME, sz, lb, n) < 0) log_ok = 0;
+    if (n + MAXQ + 40 > sizeof logbuf) { log_flush(); n = loglen; if (!log_ok) return; }
+    for (i = 0; i < linelen && i < MAXQ; i++) logbuf[n++] = line[i];
+    logbuf[n++] = '\t'; logbuf[n++] = (unsigned char)kind; logbuf[n++] = '\t'; put_num(logbuf, &n, idx); logbuf[n++] = '\t'; put_num(logbuf, &n, best_margin); logbuf[n++] = '\n';
+    loglen = n;
 }
 
 /* ---- the line of the question */
@@ -380,6 +400,7 @@ int main(void)
         else { answer(idx); log_question('A', idx); }
         ps("\r\n"); sgr("36"); ps("        NPU "); putn(npu_clk); ps(" クロック"); sgr("0"); ps("\r\n\r\n");
     }
+    log_flush();
     free_frames();
     puts("ask: bye");
     return 0;
