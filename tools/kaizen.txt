@@ -1,0 +1,7 @@
+
+2026-12-03 tools/chat/seiyuu.txt (new topic): voice actor knowledge base for /bin/ask (Amamiya Sora, Izawa Shiori, Ohara Sayaka), 40 answers.
+  Source: public pages (ja.wikipedia, 2026-12), only facts read in the page text itself; the tool summaries (which were wrong about birth dates and awards) are not used. Private matters left out.
+  Training (--flat --F 1024 --H 96): 473 answers, held-out wording 45%, out of scope refused 8/9. No chat_extra wordings for the topic yet, so more wordings should raise the held-out rate.
+  Not yet done: make build/disk.img and the run on the board.
+2026-12-03 tools/chat_extra/seiyuu.txt: wordings made from templates (alias names + question stems). Held-out 45% -> 56%, out of scope refused 8/9 -> 7/9. build/disk.img rebuilt (not written to an SD card, not run on the board).
+2026-12-03 tools/chat_negative.txt: 29 out-of-scope questions added (other voice actors, anime, entertainers; none of the 9 evaluation questions of npu_intent.py). Out of scope refused 7/9 -> 8/9, held-out 56% -> 55%. disk.img rebuilt.
