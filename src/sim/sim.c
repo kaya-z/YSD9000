@@ -427,6 +427,7 @@ static int stor_pulse;
 static uint64_t sd_reads, sd_errors, sd_writes;
 static int opt_sd_sc;                                       /* -sdsc: a byte addressed SDSC card (OCR CCS = 0): the initialisation fails (INIT error) */
 static int opt_sd_a, opt_sd_wr, opt_sd_ro;                  /* -sd 8003a, -sdw (persist writes), -sdro (write protected) */
+static int opt_sd_nowp;                                     /* -nowp: the YSD8003A without the word port (the Tang Nano 9K build): SD_ID bit2 = 0, FCB6 / FCB7 read 0 */
 static const char *sd_path;
 static int sd_bad_lba = -1, sd_bad_code;                    /* -sdbad LBA:CODE: a write to that block fails with CODE (5, 6 or 7) */
 
@@ -513,7 +514,10 @@ static uint8_t sd_read8(unsigned off)
     case 0x09: return sd.bufptr >> 8;
     case 0x0A: { uint8_t v = sd.buf[sd.bufptr]; if (!(opt_sd_a && sd.in_flight && sd.op_write)) sd.bufptr = (sd.bufptr + 1) & 511; return v; }   // (8003A: BUF_PTR is the card's address during a write)
     case 0x0C: return sd.irqctrl;
-    case 0x0D: return opt_sd_a ? (uint8_t)(1 | (opt_sd_ro ? 2 : 0)) : 0;   // SD_ID (8003A): bit0 writes, bit1 write protected
+    case 0x0D: return opt_sd_a ? (uint8_t)(1 | (opt_sd_ro ? 2 : 0) | (opt_sd_nowp ? 0 : 4)) : 0;   // SD_ID (8003A): bit0 writes, bit1 write protected, bit2 the word port
+    case 0x16: return (opt_sd_a && !opt_sd_nowp) ? sd.buf[sd.bufptr & 0x1FE] : 0;                // SD_DATAW low byte (8003A): the even byte of the pair at BUF_PTR, no side effect
+    case 0x17: if (!opt_sd_a || opt_sd_nowp) return 0;                                         // SD_DATAW high byte: the odd byte; BUF_PTR += 2 (not while a write sends the buffer)
+               { uint8_t v = sd.buf[(sd.bufptr & 0x1FE) + 1]; if (!(sd.in_flight && sd.op_write)) sd.bufptr = (sd.bufptr + 2) & 511; return v; }
     case 0x0E: return disk_sectors & 0xFF;
     case 0x0F: return (disk_sectors >> 8) & 0xFF;
     case 0x10: return (disk_sectors >> 16) & 0xFF;
@@ -538,6 +542,8 @@ static void sd_write8(unsigned off, uint8_t v)
     case 0x0A:
         if (opt_sd_a && (sd.in_flight || sd.exec_pending)) break;      // 8003A: no buffer writes during a transfer
         sd.buf[sd.bufptr] = v; sd.bufptr = (sd.bufptr + 1) & 511; break;
+    case 0x16: if (opt_sd_a && !opt_sd_nowp && !(sd.in_flight || sd.exec_pending)) sd.buf[sd.bufptr & 0x1FE] = v; break;         // SD_DATAW low byte (8003A)
+    case 0x17: if (opt_sd_a && !opt_sd_nowp && !(sd.in_flight || sd.exec_pending)) { sd.buf[(sd.bufptr & 0x1FE) + 1] = v; sd.bufptr = (sd.bufptr + 2) & 511; } break;   // high byte: BUF_PTR += 2
     case 0x0C: sd.irqctrl = v & 3; break;
     default: break;                                          /* STAT, DISK_*: read only */
     }
@@ -1176,7 +1182,7 @@ static uint8_t io_read8(uint32_t pa)
         default: return 0;
         }
     }
-    if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) return sd_read8(pa - STOR_BASE);
+    if ((pa >= STOR_BASE && pa < STOR_BASE + 0x12) || (pa >= STOR_BASE + 0x16 && pa < STOR_BASE + 0x18)) return sd_read8(pa - STOR_BASE);
     if (pa >= HDMI_BASE && pa < HDMI_BASE + 8) {
         switch (pa - HDMI_BASE) {
         case 2: return kanji_img ? 6 : 2;                        /* LOCKED, KANJI (-kanji: the kanji image is there); never BUSY (the model takes a byte at once) */
@@ -1249,7 +1255,7 @@ static void io_write8(uint32_t pa, uint8_t v)
         }
         return;
     }
-    if (pa >= STOR_BASE && pa < STOR_BASE + 0x12) { sd_write8(pa - STOR_BASE, v); return; }
+    if ((pa >= STOR_BASE && pa < STOR_BASE + 0x12) || (pa >= STOR_BASE + 0x16 && pa < STOR_BASE + 0x18)) { sd_write8(pa - STOR_BASE, v); return; }
     if (pa >= HDMI_BASE && pa < HDMI_BASE + 8) {
         switch (pa - HDMI_BASE) {
         case 0: hd_put(v); break;
@@ -2044,6 +2050,7 @@ static void usage(void)
         "  -p          profile by symbol\n"
         "  -D RUNS     Dhrystone: number of runs (overrides YSD8002 SW_RUNS)\n"
         "  -S FILE     SD card image for the YSD8003 storage controller (512-byte sectors, SDHC)\n"
+        "  -nowp        with -sd 8003a: no word port (SD_DATAW, SD_ID bit2 = 0), as the Tang Nano 9K build\n"
         "  -gfx FILE    write the shown surface of the YSD8008 GPU (palette indexes, hex) to FILE at exit\n"
         "  -screen FILE write the contents of the YSD8005 text screen (80x25: characters, attributes, cursor) to FILE at exit\n"
         "  -mem FILE   memory-cycle timing parameters (docs/MEMTIMING.md, e.g. fpga/timing/tn9k.tim): the clocks of every bus cycle by region and kind, and the other clocks of the instructions\n"
@@ -2139,6 +2146,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a, "-sdw")) opt_sd_wr = 1;
         else if (!strcmp(a, "-sdro")) opt_sd_ro = 1;
+        else if (!strcmp(a, "-nowp")) opt_sd_nowp = 1;
         else if (!strcmp(a, "-sdsc")) opt_sd_sc = 1;
         else if (!strcmp(a, "-sdbad") && i + 1 < argc) {
             unsigned l, c;

@@ -24,6 +24,7 @@
 #define SD_BUFPTR_HI	SD_REG(0xFCA9)
 #define SD_DATA		SD_REG(0xFCAA)
 #define SD_ID		SD_REG(0xFCAD)
+#define SD_DATAW	(*(volatile uint16_t *)0xFCB6)	/* YSD8003A, SD_ID bit2: two buffer bytes in one 16 bit access, BUF_PTR += 2 */
 #define SD_DISK(n)	SD_REG(0xFCAE + (n))
 #define ST_ERROR	0x02
 #define ST_READY	0x04
@@ -59,8 +60,15 @@ static int sd_sector(uint32_t block, uint8_t *buf, uint_fast8_t is_read)
 	if (!is_read) {
 		SD_BUFPTR_LO = 0;
 		SD_BUFPTR_HI = 0;
-		for (i = 0; i < 512; i++)
-			SD_DATA = buf[i];
+		if ((SD_ID & 4) && !((uint16_t)buf & 1)) {	/* the word port (the buffer needs an even address) */
+			const uint16_t *w = (const uint16_t *)buf;
+			for (i = 0; i < 256; i += 4) {
+				SD_DATAW = w[0]; SD_DATAW = w[1]; SD_DATAW = w[2]; SD_DATAW = w[3];
+				w += 4;
+			}
+		} else
+			for (i = 0; i < 512; i++)
+				SD_DATA = buf[i];
 		SD_CMD = 1;		/* WRITE_SETUP: for the next EXEC only */
 	} else
 		SD_CMD = 0;
@@ -70,9 +78,17 @@ static int sd_sector(uint32_t block, uint8_t *buf, uint_fast8_t is_read)
 	while (!(st & (ST_ERROR | ST_READY)));
 	if (st & ST_ERROR)
 		return -1;
-	if (is_read)
-		for (i = 0; i < 512; i++)
-			buf[i] = SD_DATA;
+	if (is_read) {
+		if ((SD_ID & 4) && !((uint16_t)buf & 1)) {
+			uint16_t *w = (uint16_t *)buf;
+			for (i = 0; i < 256; i += 4) {
+				w[0] = SD_DATAW; w[1] = SD_DATAW; w[2] = SD_DATAW; w[3] = SD_DATAW;
+				w += 4;
+			}
+		} else
+			for (i = 0; i < 512; i++)
+				buf[i] = SD_DATA;
+	}
 	return 0;
 }
 

@@ -148,7 +148,7 @@ module tn9k_top (
     wire [7:0] exit_code;
     wire [4:0] dbg;
     wire       os_run;
-    ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
+    ysd_soc #(.SD_WORD_PORT(1'b0), .ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
                 .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(!FAST && `RAM_SEQ_EN), .CPU_PREFETCH(`CPU_PF_EN)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_ok(1'b0), .ram_s_seq(1'b0), .ram_s_data(16'd0), .ram_s_idle(1'b0), .uart_txd(uart_tx), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),

@@ -36,6 +36,7 @@
 #define SD_BUFPTR_LO    IO8(0xFCA8)
 #define SD_BUFPTR_HI    IO8(0xFCA9)
 #define SD_DATA         IO8(0xFCAA)
+#define SD_DATAW        (*(volatile u16 *)0xFCB6)   /* YSD8003A, SD_ID bit2: two buffer bytes in one 16 bit access, BUF_PTR += 2 */
 #define SD_ID           IO8(0xFCAD)             /* YSD8003A: bit0 = block write, bit1 = card write protected (YSD8003: 0) */
 #define SD_ERROR        0x02
 #define SD_READY        0x04

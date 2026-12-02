@@ -212,7 +212,23 @@ sd_read:
         jeq   1b                        ; the controller's timeouts guarantee that one of them comes
         and   r0,#2
         jne   2f
-        mov   r3,#512
+        ldb   r3,[0xFCAD]               ; SD_ID bit2: the word port SD_DATAW (YSD8003A): two bytes in one access, half the instructions
+        and   r3,#4
+        jeq   4f
+        mov   r3,#64                    ; 64 x 4 words
+5:      mov   r0,[0xFCB6]
+        st    r0,[r2]+
+        mov   r0,[0xFCB6]
+        st    r0,[r2]+
+        mov   r0,[0xFCB6]
+        st    r0,[r2]+
+        mov   r0,[0xFCB6]
+        st    r0,[r2]+
+        dec   r3
+        jne   5b
+        clr   r0
+        ret
+4:      mov   r3,#512
 3:      ldb   r0,[0xFCAA]
         stb   r0,[r2]+
         dec   r3
