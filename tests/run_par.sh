@@ -79,6 +79,7 @@ for f in $order; do
     if [ "$f" = MK ]; then chain_mk &
     elif [ "$f" = FP ]; then chain_fp &
     elif [ "$f" = "$sdjob" ]; then ( while ! grep -aq '^@@ ' ${prevjob%.sh}.log 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses the files that the section before it makes in build/, e.g. os_in.txt)
+    elif grep -q 'build/sd/' $f; then ( while ! grep -aq '^@@ ' $sdlog 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses files that the SD section makes in build/sd/, e.g. rate1.txt)
     else wrap $f & fi
 done
 wait

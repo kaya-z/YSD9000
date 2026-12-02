@@ -100,10 +100,14 @@ static int rom_lookup(const char *path, fs_dirent_t *out, int *err)
 }
 
 static int blk_tid;
-static unsigned char sec[512];                  /* one-sector cache (directories, file data being read) */
+#define NCACHE 4                                /* sectors cached (directories, file data being read): LRU */
+static unsigned char cbuf[NCACHE][512];
+static unsigned char *sec = cbuf[0];            /* the sector that read_rel last gave (a cache slot) */
+static int pc_ok;                               /* the path cache below is valid */
 static unsigned char wbuf[512];                 /* sector being built for a write */
-static unsigned long cache_rel;
-static int cache_ok;
+static unsigned long c_rel[NCACHE];             /* the volume-relative sector held by a slot */
+static unsigned char c_ok[NCACHE];
+static unsigned long c_tick[NCACHE], c_now;     /* last use (LRU) */
 static unsigned long vol_base, vol_sectors, root_start;
 static unsigned root_sectors;
 static int vol_ver;                             /* 1 read only, 2 writable (bitmap) */
@@ -140,12 +144,24 @@ static int blk_read(unsigned long lba, void *dst)
     return blk_call(BLK_READ, lba, dst, 0) < 0 ? FS_EIO : 0;
 }
 
-static int read_rel(unsigned long rel)          /* volume-relative sector -> sec[] */
+static void cache_drop(void)                    /* forget everything (mount) */
 {
-    if (cache_ok && cache_rel == rel) return 0;
-    cache_ok = 0;
-    if (blk_read(vol_base + rel, sec)) return FS_EIO;
-    cache_rel = rel; cache_ok = 1;
+    int i;
+    for (i = 0; i < NCACHE; i++) c_ok[i] = 0;
+    sec = cbuf[0]; pc_ok = 0;
+}
+
+static int read_rel(unsigned long rel)          /* volume-relative sector -> sec (a cache slot: the least recently used one is reused) */
+{
+    int i, v = -1;
+    c_now++;
+    for (i = 0; i < NCACHE; i++)
+        if (c_ok[i] && c_rel[i] == rel) { c_tick[i] = c_now; sec = cbuf[i]; return 0; }
+    for (i = 0; i < NCACHE; i++) if (!c_ok[i]) { v = i; break; }              /* a free slot, else the least recently used */
+    if (v < 0) { v = 0; for (i = 1; i < NCACHE; i++) if (c_tick[i] < c_tick[v]) v = i; }
+    c_ok[v] = 0;
+    if (blk_read(vol_base + rel, cbuf[v])) return FS_EIO;
+    c_rel[v] = rel; c_ok[v] = 1; c_tick[v] = c_now; sec = cbuf[v];
     return 0;
 }
 
@@ -160,10 +176,12 @@ static int can_write(void)
 
 static int write_rel(unsigned long rel, const void *src)       /* src -> volume-relative sector */
 {
-    int r;
+    int r, i;
     if (rel >= vol_sectors) return FS_EIO;                    /* never outside the volume */
-    if (cache_ok && cache_rel == rel) cache_ok = 0;
+    pc_ok = 0;                                                /* a write may change any directory entry */
+    for (i = 0; i < NCACHE; i++) if (c_ok[i] && c_rel[i] == rel) c_ok[i] = 0;         /* a cached copy would be stale (unless src is that slot: it is then valid again below) */
     r = blk_call(BLK_WRITE, vol_base + rel, (void *)src, 0);
+    if (r == 0) for (i = 0; i < NCACHE; i++) if ((const void *)src == (const void *)cbuf[i]) { c_rel[i] = rel; c_ok[i] = 1; c_tick[i] = ++c_now; }   /* write through: the slot holds what the card holds */
     return r == 0 ? 0 : (r == -2 ? FS_EROFS : FS_EIO);
 }
 
@@ -322,9 +340,10 @@ static int ext_grow(unsigned long *start, unsigned *alloc, unsigned want, int sl
 
 static int mount(void)
 {
-    unsigned *w = (unsigned *)sec;
+    unsigned *w;
     if (mounted >= 0) return mounted ? 0 : FS_ENOFS;
-    cache_ok = 0; vol_base = 0; bm_ok = 0; bm_dirty = 0; pf_n = 0;
+    cache_drop(); vol_base = 0; bm_ok = 0; bm_dirty = 0; pf_n = 0;
+    w = (unsigned *)sec;
     if (blk_read(0, sec)) return FS_EIO;                        /* no card: try again on the next request */
     if (w[0] == 0x4F59 && w[1] == 0x3153) {                     /* "YOS1" boot block: the volume follows the OS */
         vol_base = ((unsigned long)w[33] << 16) | w[32];
@@ -407,7 +426,7 @@ static int find_in_dir(const dir_t *d, const char *name, fs_dirent_t *out)
     return FS_ENOENT;
 }
 
-static int lookup(const char *path, fs_dirent_t *out)
+static int lookup_walk(const char *path, fs_dirent_t *out)
 {
     dir_t d;
     int r;
@@ -440,6 +459,21 @@ static int lookup(const char *path, fs_dirent_t *out)
         if (cur.type != FS_TYPE_DIR) return FS_ENOTDIR;
         dir_of(&d, &cur, &found_loc);
     }
+}
+
+/* the last path that was resolved, with its entry: a program that reads a file in pieces (ysd_fs_read) asks for the same path again and again.  Every write of a sector
+ * (write_rel: a file, a directory entry, the bitmap, the superblock) forgets it, as does a mount. */
+#define PC_MAX 64
+static char pc_path[PC_MAX];
+static fs_dirent_t pc_ent;
+static loc_t pc_loc;
+static int lookup(const char *path, fs_dirent_t *out)
+{
+    int r;
+    if (pc_ok && strcmp(path, pc_path) == 0) { *out = pc_ent; found_loc = pc_loc; return 0; }
+    r = lookup_walk(path, out);
+    if (r == 0 && strlen(path) < PC_MAX && !is_rom_path(path)) { strcpy(pc_path, path); pc_ent = *out; pc_loc = found_loc; pc_ok = 1; }
+    return r;
 }
 
 /* copy a NUL-terminated string out of the blocked client, one page-bounded chunk at a time */
