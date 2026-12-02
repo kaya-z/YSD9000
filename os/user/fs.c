@@ -144,6 +144,13 @@ static int blk_read(unsigned long lba, void *dst)
     return blk_call(BLK_READ, lba, dst, 0) < 0 ? FS_EIO : 0;
 }
 
+static unsigned bigbuf[256 * 8];                /* up to 8 sectors from the block driver with one request (BLK_READN); not in the sector cache: file data would push the directories out */
+
+static int blk_readn(unsigned long lba, unsigned n, void *dst)          /* n (1..8) sectors from the card to dst (n * 512 bytes) */
+{
+    return blk_call(BLK_READN | (int)(n << 8), lba, dst, 0) < 0 ? FS_EIO : 0;
+}
+
 static void cache_drop(void)                    /* forget everything (mount) */
 {
     int i;
@@ -498,7 +505,18 @@ static int do_read(const fs_dirent_t *e, int from, unsigned long off, unsigned d
     if ((unsigned long)len > size - off) len = (unsigned)(size - off);
     while (total < len) {
         unsigned o = (unsigned)(off & 511), n = 512 - o;
-        int r = read_rel(ent_start(e) + (off >> 9));
+        int r;
+        if (o == 0 && len - total >= 1024) {                          /* two whole sectors or more: up to 8 at once, one request to the driver and one PUTDATA to the client */
+            unsigned ns = (len - total) >> 9;
+            if (ns > 8) ns = 8;
+            r = blk_readn(vol_base + ent_start(e) + (off >> 9), ns, bigbuf);
+            if (r) return r;
+            n = ns << 9;
+            if (ysd_putdata(from, dst + total, bigbuf, n) < 0) return FS_EIO;
+            total += n; off += n;
+            continue;
+        }
+        r = read_rel(ent_start(e) + (off >> 9));
         if (r) return r;
         if (n > len - total) n = len - total;
         if (ysd_putdata(from, dst + total, sec + o, n) < 0) return FS_EIO;

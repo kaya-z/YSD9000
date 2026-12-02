@@ -65,7 +65,8 @@ chain_fp() {                                                                    
     wrap ${fpn%.sh}_0.sh
     grep -q 'FAIL' ${fpn%.sh}_0.log && return
     while ! grep -aq '^@@ ' $sdlog 2>/dev/null; do sleep 1; done          # (they use the images and the reference screens that the SD section makes in build/: wait for all of it)
-    for p in ${fpn%.sh}_[1-9]*.sh; do wrap $p & done
+    for p in $(grep -l 'ysd-sim -q -gfx' ${fpn%.sh}_[1-9]*.sh); do wrap $p; done      # (the pieces that make a reference picture with the simulator go first: the piece that checks the RTL against it must not run before)
+    for p in $(grep -L 'ysd-sim -q -gfx' ${fpn%.sh}_[1-9]*.sh); do wrap $p & done
     wait
 }
 ls $D/j??.sh | grep -v 'j01.sh' | grep -v "$mkn" > $D/list.txt

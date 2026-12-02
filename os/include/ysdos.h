@@ -87,6 +87,7 @@ typedef struct { int tag, w1, w2, w3; } ysd_msg_t;      /* message = r2..r5 */
  * BLK_WRITE: w1 = LBA low, w2 = LBA high, w3 = address of a 512-byte readable buffer in the caller -> reply tag = 0 / -1 (card error)
  *            / -2 (no write support or write protected) / -5 (bad buffer)                                          */
 #define BLK_READ 1
+#define BLK_READN 4                /* tag = BLK_READN | (n << 8), n = 1..8: w1 / w2 = LBA, w3 = address of an n * 512 byte writable buffer: n sectors with one PUTDATA -> reply tag = 0 / <0 */
 #define BLK_INFO 2
 #define BLK_WRITE 3
 

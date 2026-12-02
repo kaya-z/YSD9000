@@ -14,8 +14,10 @@
 
 static unsigned blkw[256];                                  /* the block, as words (the word port needs an even address) */
 #define blk ((unsigned char *)blkw)
+#define NMAX 8                                              /* BLK_READN: up to 8 sectors a request */
+static unsigned blkn[256 * NMAX];                           /* ... read into this buffer, and handed over with one PUTDATA */
 
-static int read_block(unsigned lo, unsigned hi)
+static int read_block(unsigned lo, unsigned hi, unsigned *dst)           /* the sector goes to dst (512 bytes, even address) */
 {
     unsigned char s;
     unsigned i;
@@ -28,12 +30,12 @@ static int read_block(unsigned lo, unsigned hi)
     }
     if (s & SD_ERROR) return -1;
     if (SD_ID & 4) {                                          /* the word port of the YSD8003A: two bytes a access, 8 words a turn */
-        unsigned *w = blkw;
+        unsigned *w = dst;
         for (i = 0; i < 32; i++) {
             w[0] = SD_DATAW; w[1] = SD_DATAW; w[2] = SD_DATAW; w[3] = SD_DATAW; w[4] = SD_DATAW; w[5] = SD_DATAW; w[6] = SD_DATAW; w[7] = SD_DATAW;
             w += 8;
         }
-    } else for (i = 0; i < 512; i++) blk[i] = SD_DATA;
+    } else { unsigned char *b = (unsigned char *)dst; for (i = 0; i < 512; i++) b[i] = SD_DATA; }
     return 0;
 }
 
@@ -69,12 +71,21 @@ int main(void)
     from = ysd_recv(YSD_ANY, &m);
     for (;;) {
         int st;
-        switch (m.tag) {
+        switch ((int)m.tag & 255) {
         case BLK_READ:
-            st = read_block((unsigned)m.w1, (unsigned)m.w2);
+            st = read_block((unsigned)m.w1, (unsigned)m.w2, blkw);
             if (st == 0) st = ysd_putdata(from, (unsigned)m.w3, blk, 512);
             m.tag = st < 0 ? st : 0;
             break;
+        case BLK_READN: {                                     /* tag = BLK_READN | (n << 8): n sectors from the LBA to the buffer (n * 512 bytes) with one PUTDATA */
+            unsigned n = (unsigned)m.tag >> 8, i;
+            unsigned long lba = ((unsigned long)(unsigned)m.w2 << 16) | (unsigned)m.w1;
+            st = (n == 0 || n > NMAX) ? -5 : 0;
+            for (i = 0; st == 0 && i < n; i++, lba++) st = read_block((unsigned)lba, (unsigned)(lba >> 16), blkn + 256u * i);
+            if (st == 0) st = ysd_putdata(from, (unsigned)m.w3, blkn, 512u * n);
+            m.tag = st < 0 ? st : 0;
+            break;
+        }
         case BLK_WRITE:
             st = ysd_getdata(from, (unsigned)m.w3, blk, 512) < 0 ? -5 : write_block((unsigned)m.w1, (unsigned)m.w2);
             m.tag = st;
