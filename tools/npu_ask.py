@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # ============================================================
 # YSD9000_poc  tools/npu_ask.py
-# Version : 0.3.0
+# Version : 0.4.0
 # Date    : 2026-12-01
 # History :
+#   0.4.0  2026-12-03  --only NAME / --exclude NAME: the answers of a part of the topics (the questions of the other topics become "out of scope" examples): /bin/ask without the voice actors, /bin/seiyuu with them only.
 #   0.3.0  2026-12-01  ASK4: every answer is stored as "title NUL answer NUL" (the title = the first question of the answer: the program shows the three nearest titles when it is not sure).
 #   0.2.0  2026-12-01  --flat: one head for all the answers (the "out of scope" is one more answer); --export writes ASK3 for /bin/ask 0.2.0 (the weights are streamed from RAM frames to the NPU by DMA).
 #   0.1.0  2026-12-01  Initial release (the answers are sharded by topic: one hidden layer for all, a router head that picks the topic, a head for every topic that the program loads from the card).
@@ -49,13 +50,15 @@ def load_topics(hold):
         topics.append((os.path.splitext(os.path.basename(f))[0], rows))
     return topics
 
-def build(topics, F, rng, per, hold, aug=True):
+def build(topics, F, rng, per, hold, aug=True, extra_neg=()):
     X, T, A, held = [], [], [], []
     for ti, (name, rows) in enumerate(topics):
         for ai, (a, qs, no) in enumerate(rows):
             tr = qs
-            if hold and ti > 0 and no >= 4:                               # the last of the questions of the topic file (not of the added wordings) is held out
+            if hold and topics[ti][0] != 'core' and no >= 4:                               # the last of the questions of the topic file (not of the added wordings) is held out
                 held.append((qs[no - 1], ti, ai)); tr = qs[:no - 1] + qs[no:]
+            elif hold and topics[ti][0] != 'core' and len(qs) >= 4:                        # a topic file with fewer than four questions on a line: the last added wording is held out
+                held.append((qs[-1], ti, ai)); tr = qs[:-1]
             for q in tr:
                 for v in [q] + C.expand(q, rng, per):
                     X.append(I.feats(v, F)); T.append(ti); A.append(ai)
@@ -63,7 +66,7 @@ def build(topics, F, rng, per, hold, aug=True):
                 parts = [a] + [p for p in re.split('[。、]', a) if len(p) >= 4]
                 for p_ in parts: X.append(I.feats(p_, F)); T.append(ti); A.append(ai)
     neg = [l.rstrip('\n') for l in open(os.path.join(HERE, 'chat_negative.txt'), encoding='utf-8') if l.strip() and not l.startswith('#')]
-    for q in neg:
+    for q in list(neg) + list(extra_neg):
         for v in [q] + C.expand(q, rng, per):
             X.append(I.feats(v, F)); T.append(len(topics)); A.append(-1)
     return np.array(X, np.float32), np.array(T), np.array(A), held
@@ -157,11 +160,11 @@ def write_file(path, q, topics, F, H, xv=1):
     with open(path, 'wb') as f: f.write(hdr + body + ents + b''.join(blocks))
     return pos
 
-def flat_data(topics, F, rng, per, hold, aug=True):
+def flat_data(topics, F, rng, per, hold, aug=True, extra_neg=()):
     """one list of answers: -> rows, X, Y (the last class is "out of scope"), held (question, answer index)"""
     rows = []; off = []
     for _, r in topics: off.append(len(rows)); rows += r
-    X, T, A, held = build(topics, F, rng, per, hold, aug)
+    X, T, A, held = build(topics, F, rng, per, hold, aug, extra_neg)
     nt = len(topics); N = len(rows)
     Y = np.where(T < nt, np.array([off[t] if t < nt else 0 for t in T]) + A, N)
     return rows, X, Y, [(q, off[ti] + ai) for q, ti, ai in held], off
@@ -215,23 +218,42 @@ def write_flat(path, q, rows, F, H):
     with open(path, 'wb') as f: f.write(hdr + body + struct.pack('<%dI' % N, *offs) + b''.join(strs))
     return ans_off + o
 
+def split_topics(topics, only, exclude):
+    """-> kept topics, the questions of the other topics (they become "out of scope" examples) and their held-out wordings"""
+    keep = [tp for tp in topics if (not only or tp[0] in only) and tp[0] not in exclude]
+    other = [tp for tp in topics if tp not in keep]
+    neg = []; held_other = []
+    for name, rows in other:
+        for r in rows:
+            qs, no = r[1], r[2]
+            neg += qs[:max(0, no - 1)] + qs[no:]
+            if no >= 4: held_other.append(qs[no - 1])
+            elif no: neg.append(qs[no - 1])
+    return keep, neg, held_other
+
 def main_flat(a):
     rng = np.random.RandomState(a.seed)
     topics = load_topics(not a.nohold)
-    rows, X, Y, held, off = flat_data(topics, a.F, rng, a.per, not a.nohold, not a.noaug)
+    topics, extra_neg, held_other = split_topics(topics, a.only.split(',') if a.only else [], a.exclude.split(',') if a.exclude else [])
+    rows, X, Y, held, off = flat_data(topics, a.F, rng, a.per, not a.nohold, not a.noaug, extra_neg)
     N = len(rows) + 1
-    print('flat: %d answers (+ out of scope); %d training questions; %d held out; F %d, H %d: W1 %d KB, W2 %d KB' % (len(rows), len(X), len(held), a.F, a.H, a.H * a.F // 1024, N * a.H // 1024))
+    print('flat: %d answers (+ out of scope); %d training questions (%d questions of other topics as out of scope); %d held out; F %d, H %d: W1 %d KB, W2 %d KB' % (len(rows), len(X), len(extra_neg), len(held), a.F, a.H, a.H * a.F // 1024, N * a.H // 1024))
     net = FlatNet(a.F, a.H, N, rng); flat_train(net, X, Y, a.epochs, rng)
     q = FlatQuant(net, X, a.thr)
     pairs, _ = C.load(os.path.join(HERE, 'chat_corpus.txt'))
-    aid = {r[0]: i for i, r in enumerate(topics[0][1])}; q2a = dict(pairs)
-    tests = list(held) + [(qq, aid[q2a[ref]]) for qq, ref in I.UNSEEN]
+    tests = list(held)
+    if topics and topics[0][0] == 'core':
+        aid = {r[0]: i for i, r in enumerate(topics[0][1])}; q2a = dict(pairs)
+        tests += [(qq, aid[q2a[ref]]) for qq, ref in I.UNSEEN]
     ok = rej = 0
     for qq, ai in tests:
         k = q.answer(I.feats(qq, a.F)); ok += (k == ai); rej += (k == -1)
-    print('integers of the NPU, threshold %.1f: held-out wording (%d questions): answer right %.0f%%, refused %d' % (a.thr, len(tests), 100.0 * ok / len(tests), rej))
+    print('integers of the NPU, threshold %.1f: held-out wording (%d questions): answer right %.0f%%, refused %d' % (a.thr, len(tests), 100.0 * ok / max(1, len(tests)), rej))
     oos = sum(q.answer(I.feats(x, a.F)) == -1 for x in I.OUT_OF_SCOPE)
     print('questions out of scope refused: %d / %d' % (oos, len(I.OUT_OF_SCOPE)))
+    if held_other:
+        oth = sum(q.answer(I.feats(x, a.F)) == -1 for x in held_other)
+        print('held-out questions of the other topics refused: %d / %d' % (oth, len(held_other)))
     if a.export:
         n = write_flat(a.export, q, rows, a.F, a.H)
         print('wrote %s (%d bytes): shift %d, threshold %d' % (a.export, n, q.sh1, q.thr))
@@ -240,7 +262,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--F', type=int, default=480); ap.add_argument('--H', type=int, default=48); ap.add_argument('--epochs', type=int, default=120)
     ap.add_argument('--per', type=int, default=6); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--thr', type=float, default=4.0)
-    ap.add_argument('--export', default=None); ap.add_argument('--flat', action='store_true'); ap.add_argument('--nohold', action='store_true'); ap.add_argument('--noaug', action='store_true')
+    ap.add_argument('--export', default=None); ap.add_argument('--flat', action='store_true'); ap.add_argument('--only', default=''); ap.add_argument('--exclude', default=''); ap.add_argument('--nohold', action='store_true'); ap.add_argument('--noaug', action='store_true')
     a = ap.parse_args()
     if a.flat: return main_flat(a)
     rng = np.random.RandomState(a.seed)
