@@ -31,6 +31,7 @@
 #define SD_LBA_HI   (*(volatile unsigned int *)0xFCA6)
 #define SD_BUF_PTR  (*(volatile unsigned int *)0xFCA8)    /* 0..511 */
 #define SD_DATA     (*(volatile unsigned char *)0xFCAA)   /* read/write sector buffer byte, BUF_PTR++ */
+#define SD_DATAW    (*(volatile unsigned int *)0xFCB6)    /* YSD8003A, SD_ID bit2: 16 bit access = two buffer bytes (the pair at BUF_PTR, low byte first), BUF_PTR += 2 */
 #define SD_IRQ_CTRL (*(volatile unsigned char *)0xFCAC)   /* bit0 IRQ_EN (completion and error) */
 #define SD_ID       (*(volatile unsigned char *)0xFCAD)   /* YSD8003A: bit0 writes supported, bit1 card write protected (0 on the YSD8003) */
 #define SD_DISK_LO  (*(volatile unsigned int *)0xFCAE)    /* total sectors */

@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8003.v
-// Version : 0.2.4
-// Date    : 2026-11-28
+// Version : 0.3.0
+// Date    : 2026-12-02
 // History :
+//   0.3.0  2026-12-02  YSD8003A only: parameter WORD_PORT (1: the word port, 0: none and the single 512 byte buffer as before: the Tang Nano 9K, whose logic is 93% full, is built without it). The word port SD_DATAW (+16 low byte, +17 high byte: a 16 bit access reads / writes two buffer bytes, BUF_PTR += 2; the buffer is two banks of 256 bytes), SD_ID bit2 = 1.
 //   0.2.4  2026-11-28  YSD8003A only (the YSD8003 is unchanged): the card size is read from the CSD (CMD9, after CMD58): SD_DISK (+E..+11) is a register, 0 until the initialisation succeeds, then (C_SIZE + 1) * 1024 (saturated at 0xFFFFFFFF); a SD_DISK read waits (`ready` low) while the initialisation runs (the OS reads it at boot);
 //                      a write with LBA >= SD_DISK ends with SD_ERRCODE 2 (RANGE); a CSD that is not version 2.0 (CSD_STRUCTURE 1), or no answer to CMD9, is an INIT error.  (From the YSD8006 of the YSD8800, checked on the Tang Nano 9K.)
 //   0.2.3  2026-11-26  c_ocr is reset in the command FSM only (it had two drivers: Gowin synthesis error EX2000, found on the board by the Tang Nano 9K check)
@@ -20,6 +21,7 @@
 module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
                 parameter [31:0] CLK_HZ = 32'd33750000,   // the clock of this module (tn9k_top.v passes the real one) (the time-outs are in clocks: design doc 4.7)
                 parameter        WRITE_EN = 1'b1,         // 1: YSD8003A (block write), 0: YSD8003
+                parameter        WORD_PORT = 1'b1,        // YSD8003A: the word port SD_DATAW (two banks of 256 bytes); 0: none, one bank of 512 bytes (SD_ID bit2 = 0)
                 parameter [7:0]  SLOW_DIV = 8'd83,        // SCK half period - 1 while initialising (400 kHz at 67.5 MHz)
                 parameter [7:0]  FAST_DIV = 8'd2) (       // after it (about 11 MHz)
     input  wire       clk,
@@ -63,8 +65,8 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     reg        csd_bad;                          // CMD9 failed (R1, token)
     wire [32:0] csd_total = {1'b0, csd_csize, 10'b0} + 33'd1024;   // (C_SIZE + 1) * 1024
     wire [31:0] disk_size = WRITE_EN ? disk_sec : DISK_SECTORS;
-    reg [7:0]  sbuf [0:511];
-    reg [7:0]  sbuf_rd;
+    localparam WP = WRITE_EN && WORD_PORT;
+    wire [7:0] sbuf_rd, rd_e, rd_o;              // the byte at BUF_PTR (registered: one clock behind BUF_PTR); the pair of the word port
     wire [7:0] stat = {5'b0, stat_bits[1], stat_bits[0], 1'b0};
     wire       stat_idle = (stat[2:1] != 2'b00);
     // a SD_DISK read (YSD8003A) waits for the end of the initialisation: the size comes from the CSD, and the OS reads it at boot (a card that does not answer ends the wait in INIT_TMO)
@@ -75,12 +77,38 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
     wire xfer_wr    = WRITE_EN && (in_flight || exec_pending || want_exec);       // a transfer (or a pended one): the buffer belongs to the card
     wire xfer_wr_op = WRITE_EN && in_flight && op_write;                          // a write is sending the buffer: BUF_PTR is its address
     wire buf_cpu_wr = wr && a == 5'h0A && !xfer_wr;
+    wire wp_lo      = WP && wr && a == 5'h16 && !xfer_wr;                         // word port, low byte: the even byte of the pair at BUF_PTR
+    wire wp_hi      = WP && wr && a == 5'h17 && !xfer_wr;                         // word port, high byte: the odd byte; BUF_PTR += 2
     reg  buf_eng_wr; reg [8:0] buf_eng_addr; reg [7:0] buf_eng_data;
-    always @(posedge clk) begin
-        if (buf_eng_wr) sbuf[buf_eng_addr] <= buf_eng_data;
-        else if (buf_cpu_wr) sbuf[bufptr] <= wdata;
-        sbuf_rd <= sbuf[bufptr];
-    end
+    generate if (WP) begin : g_wp
+        reg [7:0]  sbuf_e [0:255];                   // the sector buffer: two banks, the even and the odd bytes (the word port reads a pair in one access)
+        reg [7:0]  sbuf_o [0:255];
+        reg [7:0]  r_e, r_o;
+        reg        ptr0_d;                           // bufptr[0] of the clock in which r_e / r_o were read
+        wire [7:0] bw_a = buf_eng_wr ? buf_eng_addr[8:1] : bufptr[8:1];
+        wire [7:0] bw_d = buf_eng_wr ? buf_eng_data : wdata;
+        wire       bw_e = buf_eng_wr ? !buf_eng_addr[0] : ((buf_cpu_wr && !bufptr[0]) || wp_lo);
+        wire       bw_o = buf_eng_wr ? buf_eng_addr[0]  : ((buf_cpu_wr && bufptr[0])  || wp_hi);
+        always @(posedge clk) begin
+            if (bw_e) sbuf_e[bw_a] <= bw_d;
+            if (bw_o) sbuf_o[bw_a] <= bw_d;
+            r_e <= sbuf_e[bufptr[8:1]];
+            r_o <= sbuf_o[bufptr[8:1]];
+            ptr0_d <= bufptr[0];
+        end
+        assign rd_e = r_e; assign rd_o = r_o;
+        assign sbuf_rd = ptr0_d ? r_o : r_e;
+    end else begin : g_sb
+        reg [7:0]  sbuf [0:511];                     // one bank of 512 bytes
+        reg [7:0]  r;
+        always @(posedge clk) begin
+            if (buf_eng_wr) sbuf[buf_eng_addr] <= buf_eng_data;
+            else if (buf_cpu_wr) sbuf[bufptr] <= wdata;
+            r <= sbuf[bufptr];
+        end
+        assign rd_e = 8'd0; assign rd_o = 8'd0;
+        assign sbuf_rd = r;
+    end endgenerate
 
     // ---- command FSM: [dummy FF] cmd arg(4) crc, then poll R1 (up to 16 bytes), optionally 4 more bytes (R7), optional CS release ----
     localparam C_IDLE = 4'd0, C_TX = 4'd1, C_TXW = 4'd2, C_R1 = 4'd3, C_R1W = 4'd4, C_R7 = 4'd5, C_R7W = 4'd6, C_TAIL = 4'd7,
@@ -175,6 +203,8 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             if (rd && a == 5'h02) busy_latch <= 1'b0;
             if (rd && a == 5'h0A && !xfer_wr_op) bufptr <= bufptr + 9'd1;
             if (buf_cpu_wr) bufptr <= bufptr + 9'd1;
+            if (WP && rd && a == 5'h17 && !xfer_wr_op) bufptr <= bufptr + 9'd2;      // the word port: the pair at BUF_PTR (rounded down to even), then BUF_PTR += 2
+            if (wp_hi) bufptr <= bufptr + 9'd2;
             if (wr) case (a)
                 5'h00: begin
                     cmd <= wdata;
@@ -372,7 +402,9 @@ module ysd8003 #(parameter [31:0] DISK_SECTORS = 32'h00100000,
             5'h09: rdata = {7'b0, bufptr[8]};
             5'h0A: rdata = sbuf_rd;
             5'h0C: rdata = irqctrl;
-            5'h0D: rdata = WRITE_EN ? {6'b0, wp, 1'b1} : 8'd0;
+            5'h0D: rdata = WRITE_EN ? {5'b0, WORD_PORT ? 1'b1 : 1'b0, wp, 1'b1} : 8'd0;                  // SD_ID: bit0 writes, bit1 write protected, bit2 the word port
+            5'h16: rdata = rd_e;                                       // SD_DATAW low byte (no side effect)
+            5'h17: rdata = rd_o;                                       // SD_DATAW high byte (BUF_PTR += 2)
             5'h0E: rdata = disk_size[7:0];
             5'h0F: rdata = disk_size[15:8];
             5'h10: rdata = disk_size[23:16];

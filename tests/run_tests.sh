@@ -210,6 +210,11 @@ bin/ysd-mkdisk -o $B/pat2048.img -p 2048
 make build/t_sd8003a_c.hex >/dev/null 2>&1
 out=$(bin/ysd-sim -q -sd 8003a -S $B/pat2048.img build/t_sd8003a_c.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: SD_DISK is the card size, a write to LBA >= SD_DISK ends in ERROR code 2 (the last block works)" || bad "t_sd8003a_c" "$out"
 out=$(bin/ysd-sim -q -S $B/pat2048.img build/t_sd8003a_c.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003: t_sd8003a_c does nothing (no writes)" || bad "t_sd8003a_c on 8003" "$out"
+make build/t_sd8003a_w.hex >/dev/null 2>&1
+out=$(bin/ysd-sim -q -sd 8003a -S $B/pat8.img build/t_sd8003a_w.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: the word port SD_DATAW (FCB6): a block read with words = with bytes, BUF_PTR + 2 (also odd, and at the end), a block written with words reads back the same" || bad "t_sd8003a_w (sim)" "$out"
+out=$(bin/ysd-sim -q -I A5 -sd 8003a -S $B/pat8.img build/t_sd8003a_w.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A: the word port, -I A5" || bad "t_sd8003a_w -I A5" "$out"
+out=$(bin/ysd-sim -q -S $B/pat8.img build/t_sd8003a_w.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003: t_sd8003a_w does nothing (no word port: SD_ID bit2 = 0)" || bad "t_sd8003a_w (YSD8003)" "$out"
+out=$(bin/ysd-sim -q -sd 8003a -nowp -S $B/pat8.img build/t_sd8003a_w.hex 2>&1); [ "$out" = "PASS" ] && ok "YSD8003A -nowp (the 9K build): t_sd8003a_w does nothing (SD_ID bit2 = 0)" || bad "t_sd8003a_w (-nowp)" "$out"
 for c in 5 6 7; do
     out=$(bin/ysd-sim -q -sd 8003a -sdbad 6:$c -S $B/pat8.img build/t_sd8003a_f.hex 2>&1 | tr '\n' ' ')
     want="code=$c clocks=short PASS "; [ $c = 7 ] && want="code=7 clocks=long PASS "
@@ -609,6 +614,8 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(rv t_sd8003a_p -S build/sd/pat8.img); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "1 block writes" && ok "YSD8003A (RTL): a pended write stays a write when READ_SETUP is written after the EXEC" || bad "t_sd8003a_p (RTL)" "$out"
     out=$(rv t_sd8003a_sc -S build/sd/pat8.img -sdsc); echo "$out" | grep -q "^PASS" && echo "$out" | grep -q "sd_fail 1" && ok "YSD8003A (RTL): CMD58 with CCS = 0 (byte addressed SDSC card) fails the initialisation" || bad "t_sd8003a_sc (RTL)" "$out"
     python3 fpga/scripts/hex2mem.py build/t_sd8003a_c.hex build/periph/t_sd8003a_c.mem
+    python3 fpga/scripts/hex2mem.py build/t_sd8003a_w.hex build/periph/t_sd8003a_w.mem
+    out=$(rv t_sd8003a_w -S build/sd/pat8.img); echo "$out" | grep -q "^PASS" && ok "YSD8003A (RTL): the word port SD_DATAW (two buffer banks): the same checks as the simulator" || bad "t_sd8003a_w (RTL)" "$out"
     for m in 0 1; do
         out=$(rv t_sd8003a_c -S build/sd/pat2048.img -csd $m); echo "$out" | grep -q "^PASS" && ok "YSD8003A (RTL): the card size from the CSD (CMD9) = 2048, a write beyond it ends in code 2 (CSD reserved bits: -csd $m)" || bad "t_sd8003a_c (RTL, -csd $m)" "$out"
     done

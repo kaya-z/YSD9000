@@ -64,18 +64,21 @@ chain_mk() {                                                                    
 chain_fp() {                                                                    # the FPGA section: prep (models, .mem files), then its pieces at the same time
     wrap ${fpn%.sh}_0.sh
     grep -q 'FAIL' ${fpn%.sh}_0.log && return
-    while ! grep -aq 'SD_DISK is the card size' $sdlog 2>/dev/null; do sleep 1; done          # (they use the images that the SD section makes in build/sd)
+    while ! grep -aq '^@@ ' $sdlog 2>/dev/null; do sleep 1; done          # (they use the images and the reference screens that the SD section makes in build/: wait for all of it)
     for p in ${fpn%.sh}_[1-9]*.sh; do wrap $p & done
     wait
 }
 ls $D/j??.sh | grep -v 'j01.sh' | grep -v "$mkn" > $D/list.txt
 # the long ones first
 sdlog=$(grep -l 'B=build/sd' $D/j??.sh | head -1); sdlog=${sdlog%.sh}.log
+sdjob=$(grep -l 'B=build/sd' $D/j??.sh | head -1)
+prevjob=$(ls $D/j??.sh | sort | grep -B1 -x "$sdjob" | head -1)
 order=$( { echo MK; echo FP; grep -l 'B=build/sd' $D/j??.sh; cat $D/list.txt; } | awk '!s[$0]++' )
 for f in $order; do
     while [ "$(jobs -r | wc -l)" -ge "$JOBS" ]; do sleep 0.3; done
     if [ "$f" = MK ]; then chain_mk &
     elif [ "$f" = FP ]; then chain_fp &
+    elif [ "$f" = "$sdjob" ]; then ( while ! grep -aq '^@@ ' ${prevjob%.sh}.log 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses the files that the section before it makes in build/, e.g. os_in.txt)
     else wrap $f & fi
 done
 wait

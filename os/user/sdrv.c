@@ -12,7 +12,8 @@
 #include "ysdos.h"
 #include "ysd9000.h"
 
-static unsigned char blk[512];
+static unsigned blkw[256];                                  /* the block, as words (the word port needs an even address) */
+#define blk ((unsigned char *)blkw)
 
 static int read_block(unsigned lo, unsigned hi)
 {
@@ -26,7 +27,13 @@ static int read_block(unsigned lo, unsigned hi)
         ysd_yield();
     }
     if (s & SD_ERROR) return -1;
-    for (i = 0; i < 512; i++) blk[i] = SD_DATA;
+    if (SD_ID & 4) {                                          /* the word port of the YSD8003A: two bytes a access, 8 words a turn */
+        unsigned *w = blkw;
+        for (i = 0; i < 32; i++) {
+            w[0] = SD_DATAW; w[1] = SD_DATAW; w[2] = SD_DATAW; w[3] = SD_DATAW; w[4] = SD_DATAW; w[5] = SD_DATAW; w[6] = SD_DATAW; w[7] = SD_DATAW;
+            w += 8;
+        }
+    } else for (i = 0; i < 512; i++) blk[i] = SD_DATA;
     return 0;
 }
 
@@ -37,7 +44,13 @@ static int write_block(unsigned lo, unsigned hi)
     if (!(SD_ID & 1)) return -2;                              /* YSD8003: no write */
     if (SD_ID & 2) return -2;                                 /* the card is write protected */
     SD_BUF_PTR = 0;
-    for (i = 0; i < 512; i++) SD_DATA = blk[i];
+    if (SD_ID & 4) {                                          /* the word port: BUF_PTR is 0, the words go in pairs of bytes */
+        const unsigned *w = blkw;
+        for (i = 0; i < 32; i++) {
+            SD_DATAW = w[0]; SD_DATAW = w[1]; SD_DATAW = w[2]; SD_DATAW = w[3]; SD_DATAW = w[4]; SD_DATAW = w[5]; SD_DATAW = w[6]; SD_DATAW = w[7];
+            w += 8;
+        }
+    } else for (i = 0; i < 512; i++) SD_DATA = blk[i];
     SD_LBA_LO = lo; SD_LBA_HI = hi;
     SD_CMD = 1; SD_CMD = 2;                                   /* WRITE_SETUP, EXEC */
     for (;;) {

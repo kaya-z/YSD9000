@@ -75,6 +75,15 @@ static u8 sd_read(u16 lo, u16 hi, u8 *p)
     SD_CMD = 2;                         /* EXEC */
     st = sd_wait();
     if (st & SD_ERROR) return E_IO;
+    if ((SD_ID & 4) && !((u16)p & 1)) {   /* the word port of the YSD8003A: two bytes an access, 8 words a turn */
+        u16 *w = (u16 *)p;
+        for (i = 0; i < BLKSIZE; i += 16) {
+            w[0] = SD_DATAW; w[1] = SD_DATAW; w[2] = SD_DATAW; w[3] = SD_DATAW;
+            w[4] = SD_DATAW; w[5] = SD_DATAW; w[6] = SD_DATAW; w[7] = SD_DATAW;
+            w += 8;
+        }
+        return E_OK;
+    }
     for (i = 0; i < BLKSIZE; i += 8) {  /* DATA advances the buffer pointer, which EXEC set to 0 (eight bytes a turn: the loop costs as much as the bus) */
         p[0] = SD_DATA; p[1] = SD_DATA; p[2] = SD_DATA; p[3] = SD_DATA;
         p[4] = SD_DATA; p[5] = SD_DATA; p[6] = SD_DATA; p[7] = SD_DATA;
@@ -89,7 +98,14 @@ static u8 sd_write(u16 lo, u16 hi, const u8 *p)
     u8 st;
     SD_BUFPTR_LO = 0;
     SD_BUFPTR_HI = 0;
-    for (i = 0; i < BLKSIZE; i += 8) {
+    if ((SD_ID & 4) && !((u16)p & 1)) {   /* the word port */
+        const u16 *w = (const u16 *)p;
+        for (i = 0; i < BLKSIZE; i += 16) {
+            SD_DATAW = w[0]; SD_DATAW = w[1]; SD_DATAW = w[2]; SD_DATAW = w[3];
+            SD_DATAW = w[4]; SD_DATAW = w[5]; SD_DATAW = w[6]; SD_DATAW = w[7];
+            w += 8;
+        }
+    } else for (i = 0; i < BLKSIZE; i += 8) {
         SD_DATA = p[0]; SD_DATA = p[1]; SD_DATA = p[2]; SD_DATA = p[3];
         SD_DATA = p[4]; SD_DATA = p[5]; SD_DATA = p[6]; SD_DATA = p[7];
         p += 8;

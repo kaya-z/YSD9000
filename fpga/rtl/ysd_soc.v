@@ -27,6 +27,7 @@ module ysd_soc #(
     parameter        CHARSET     = 1,         // YSD8005: the character set of the console bytes after the reset (0 raw, 1 UTF-8, 2 EUC-JP, 3 Shift_JIS)
     parameter        ROM_FOLD    = 1'b1,      // 1: the boot ROM is 8 KB (pages 0 and 7 of the 32 KB: the reset vector and the loader) -- the board has no BSRAM to spare; 0: all 32 KB
     parameter        SD_WRITE_EN = 1'b1,      // 1: YSD8003A (block write), 0: YSD8003 (read only)
+    parameter        SD_WORD_PORT = 1'b1,     // the YSD8003A word port SD_DATAW (the Tang Nano 9K is built without it: its logic is 93% full without)
     parameter [7:0]  SD_SLOW_DIV = 8'd83,
     parameter [7:0]  SD_FAST_DIV = 8'd2,
     parameter [31:0] CLK_HZ      = 32'd33750000,   // the clock of the SoC (time-outs of the SD controller)
@@ -199,7 +200,7 @@ module ysd_soc #(
     reg         d_err;
     wire        sel_uart = (d_a >= 12'hC80 && d_a <= 12'hC87);
     wire        sel_tmr  = (d_a >= 12'hC90 && d_a <= 12'hC9F);
-    wire        sel_sd   = (d_a >= 12'hCA0 && d_a <= 12'hCB1);
+    wire        sel_sd   = (d_a >= 12'hCA0 && d_a <= 12'hCB1) || (d_a >= 12'hCB6 && d_a <= 12'hCB7);   // + the word port of the YSD8003A (SD_DATAW)
     wire        sel_hdmi = (d_a >= 12'hCC0 && d_a <= 12'hCC7);
     wire        sel_intc = (d_a >= 12'hCB2 && d_a <= 12'hCB5);
     wire        sel_sim  = (d_a[11:4] == 8'hF0);
@@ -226,7 +227,7 @@ module ysd_soc #(
     ysd8004 intc (.clk(clk), .rst_n(rst_n_i), .wr(d_wr && sel_intc), .a(d_a[1:0] - 2'd2),
         .wdata(d_wd), .rdata(c_rd), .src({tx_ready, sd_pulse, rx_level}), .irq1(i_irq1));
     wire [2:0] sd_dbg;
-    ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
+    ysd8003 #(.CLK_HZ(CLK_HZ), .WRITE_EN(SD_WRITE_EN), .WORD_PORT(SD_WORD_PORT), .SLOW_DIV(SD_SLOW_DIV), .FAST_DIV(SD_FAST_DIV)) sd (.clk(clk), .rst_n(rst_n_i), .rd(d_rd && sel_sd), .wr(d_wr && sel_sd),
         .a(d_a[4:0]), .wdata(d_wd), .rdata(s_rd), .ready(sd_ready), .irq_pulse(sd_pulse), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .wp(1'b0), .dbg(sd_dbg));
     wire [23:0] hd_t_rgb, hd_m_rgb;
