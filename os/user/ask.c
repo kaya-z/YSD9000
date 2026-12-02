@@ -22,7 +22,14 @@
 #include "ysdos.h"
 #include "ysd9000.h"
 
-#define FILE_NAME "/data/ask.bin"
+/* the same source is /bin/ask (the project) and /bin/seiyuu (the voice actors): the names and the words come from the macros (Makefile) */
+#ifndef ASK_FILE
+#define ASK_FILE "/data/ask.bin"
+#define ASK_LOGFILE "/data/askq.log"
+#define ASK_BANNER " ソラ  YSD9000 の説明係   NPU が質問を分類して答えます "
+#define ASK_REJECT "わかりません。ソラのことなら答えられます。"
+#endif
+#define FILE_NAME ASK_FILE
 #define MAXQ 120                            /* the bytes of a question */
 #define MAXC 60                             /* the characters of the normalised question */
 #define MAXF 1024                           /* the features of the network (the file says how many) */
@@ -310,7 +317,7 @@ static int candidates(void)                                            /* the ti
 }
 
 /* ---- the log of the questions (the card must be writable; no card, no log) */
-#define LOG_NAME "/data/askq.log"
+#define LOG_NAME ASK_LOGFILE
 static int log_ok = 1;
 static void put_num(unsigned char *d, unsigned *n, long v)
 {
@@ -377,7 +384,7 @@ int main(void)
     puts("ask: loading " FILE_NAME " ...");
     { unsigned long t0 = ysd_cycles(); int r = load(); if (r) { ps("ask: cannot read " FILE_NAME " (tools/npu_ask.py --flat --export), code "); putn((unsigned long)(-r)); ps("\r\n"); return 1; } ps("ask: loaded in "); putn((ysd_cycles() - t0) / 4000000UL); ps(" s\r\n"); }
     if (NPU_ID != 0x8007) { puts("ask: no NPU (the NPU window needs F_NPU)"); return 2; }
-    sgr("1;37;44"); ps(" ソラ  YSD9000 の説明係   NPU が質問を分類して答えます "); sgr("0"); ps("\r\n");
+    sgr("1;37;44"); ps(ASK_BANNER); sgr("0"); ps("\r\n");
     sgr("36"); ps(" 質問を入力して Enter。終了は q か Ctrl-C。"); sgr("0"); ps("\r\n\r\n");
     for (;;) {
         unsigned active;
@@ -390,8 +397,8 @@ int main(void)
         idx = classify();
         sgr("1;32"); ps("ソラ  : "); sgr("0");
         if (idx < 0) ps("NPU エラー");
-        else if ((unsigned)idx == UNK || active == 0) { ps("わかりません。ソラのことなら答えられます。"); log_question('U', idx); }
-        else if (top_sc[0] - unk_sc < DMIN) { ps("わかりません。ソラのことなら答えられます。"); log_question('U', idx); }   /* too near to "out of scope" */
+        else if ((unsigned)idx == UNK || active == 0) { ps(ASK_REJECT); log_question('U', idx); }
+        else if (top_sc[0] - unk_sc < DMIN) { ps(ASK_REJECT); log_question('U', idx); }   /* too near to "out of scope" */
         else if (best_margin < THR) {                                     /* not sure: the three nearest titles */
             ps("はっきり分かりません。もしかして:");
             if (candidates() == 0) ps(" (候補なし)");

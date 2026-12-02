@@ -196,9 +196,9 @@ $(BUILD)/pat3k.bin: $(YMKDISK)
 	@mkdir -p $(BUILD)
 	$(YMKDISK) -o $@ -p 6
 SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) $(BASICFILES) \
-          -a /bin/digits=$(BUILD)/uc/digits.yxe -a /data/digits.bin=$(BUILD)/demo/digits.bin -a /bin/lm=$(BUILD)/uc/lm.yxe -a /data/lm.bin=$(BUILD)/demo/lm.bin -a /bin/ask=$(BUILD)/uc/ask.yxe -a /data/ask.bin=$(BUILD)/demo/ask.bin -a /bin/cube=$(BUILD)/uc/cube.yxe \
+          -a /bin/digits=$(BUILD)/uc/digits.yxe -a /data/digits.bin=$(BUILD)/demo/digits.bin -a /bin/lm=$(BUILD)/uc/lm.yxe -a /data/lm.bin=$(BUILD)/demo/lm.bin -a /bin/ask=$(BUILD)/uc/ask.yxe -a /data/ask.bin=$(BUILD)/demo/ask.bin -a /bin/seiyuu=$(BUILD)/uc/seiyuu.yxe -a /data/seiyuu.bin=$(BUILD)/demo/seiyuu.bin -a /bin/cube=$(BUILD)/uc/cube.yxe \
           -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
-SDDEPS  = $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(BUILD)/demo/lm.bin $(BUILD)/uc/ask.yxe $(BUILD)/demo/ask.bin $(BUILD)/uc/cube.yxe $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+SDDEPS  = $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(BUILD)/demo/lm.bin $(BUILD)/uc/ask.yxe $(BUILD)/demo/ask.bin $(BUILD)/uc/seiyuu.yxe $(BUILD)/demo/seiyuu.bin $(BUILD)/uc/cube.yxe $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
 # the NPU digit demo (os/user/digits.c): the weights are trained on the PC (numpy; about 40 s)
 $(BUILD)/demo/digits.bin: tools/npu_digits.py
 	@mkdir -p $(BUILD)/demo
@@ -206,7 +206,14 @@ $(BUILD)/demo/digits.bin: tools/npu_digits.py
 # the question answering demo (os/user/ask.c): the classifier is trained on the PC (numpy; about 1 min) on the question and answer pairs
 $(BUILD)/demo/ask.bin: tools/npu_ask.py tools/npu_intent.py tools/npu_chat.py tools/npu_tfm_study.py tools/chat_corpus.txt tools/chat_variants.txt tools/chat_negative.txt $(wildcard tools/chat/*.txt tools/chat_extra/*.txt tools/chat_extra2/*.txt)
 	@mkdir -p $(BUILD)/demo
-	PYTHONIOENCODING=utf-8 python3 tools/npu_ask.py --flat --F 1024 --H 96 --export $@ > $(BUILD)/demo/ask.log
+	PYTHONIOENCODING=utf-8 python3 tools/npu_ask.py --flat --exclude seiyuu --F 1024 --H 96 --export $@ > $(BUILD)/demo/ask.log
+# the voice actors (/bin/seiyuu, tools/chat/seiyuu.txt): a small network, the other topics are "out of scope" examples
+$(BUILD)/demo/seiyuu.bin: tools/npu_ask.py tools/npu_intent.py tools/npu_chat.py tools/npu_tfm_study.py tools/chat_corpus.txt tools/chat_variants.txt tools/chat_negative.txt $(wildcard tools/chat/*.txt tools/chat_extra/*.txt tools/chat_extra2/*.txt)
+	@mkdir -p $(BUILD)/demo
+	PYTHONIOENCODING=utf-8 python3 tools/npu_ask.py --flat --only seiyuu --F 480 --H 48 --export $@ > $(BUILD)/demo/seiyuu.log
+$(BUILD)/uc/seiyuu.o: os/user/ask.c $(YCC) $(YAS) lib/include/*.h os/include/*.h
+	@mkdir -p $(BUILD)/uc
+	$(YCC) -c $(OPT) $(CINC) -I os/include '-DASK_FILE="/data/seiyuu.bin"' '-DASK_LOGFILE="/data/seiyuuq.log"' '-DASK_BANNER=" ソラ  声優の話題   NPU が質問を分類して答えます "' '-DASK_REJECT="わかりません。声優(雨宮天、井澤詩織、大原さやか)のことなら答えられます。"' $< -o $@
 $(BUILD)/demo/lm.bin: tools/npu_lm.py tools/lm_corpus.txt
 	@mkdir -p $(BUILD)/demo
 	python3 tools/npu_lm.py -o $@ > $(BUILD)/demo/lm.log
