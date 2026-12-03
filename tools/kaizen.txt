@@ -5,3 +5,5 @@
   Not yet done: make build/disk.img and the run on the board.
 2026-12-03 tools/chat_extra/seiyuu.txt: wordings made from templates (alias names + question stems). Held-out 45% -> 56%, out of scope refused 8/9 -> 7/9. build/disk.img rebuilt (not written to an SD card, not run on the board).
 2026-12-03 tools/chat_negative.txt: 29 out-of-scope questions added (other voice actors, anime, entertainers; none of the 9 evaluation questions of npu_intent.py). Out of scope refused 7/9 -> 8/9, held-out 56% -> 55%. disk.img rebuilt.
+2026-12-03 tools/chat/seiyuu.txt: 40 -> 109 answers (TrySail details, solo discography/live, more roles, Izawa games/radio/books/events, Ohara roles/songs). Facts only from the original text of ja.wikipedia (+ TrySail, Amamiya works page); items seen only in tool summaries are left out, except the photobook answer, which says so. chat_extra/seiyuu.txt regenerated (same line count).
+  Training (all topics, old single-network setup): 542 answers (MAXN 640), held-out 57%, out of scope refused 8/9. Not committed.
