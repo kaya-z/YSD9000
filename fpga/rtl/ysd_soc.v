@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.5.1
+// Version : 0.5.2
 // Date    : 2026-12-13
 // History :
+//   0.5.2  2026-12-13  LCD builds: the kanji of the text screen (the decoder's look-ups on SDRAM master 1, the glyph lines on master 2, kanji_ok from the loader of the top module).
 //   0.5.1  2026-12-13  LCD builds: the text screen of the panel (ysd8009_txt.v, 40 x 15 characters) follows the UART's bytes while the GPU is off; its busy flag is the UART's hold.
 //   0.5.0  2026-12-08  Parameter LCD (with HDMI = 0): the GPU picture goes to an SPI panel (ysd8009_lcd.v, docs/YSD8009.md) instead of the HDMI screen: no text screen, the GPU and its picture read are there (the panel is master s).  Pins lcd_*.
 //   0.4.0  2026-11-28  Parameter GPU: the YSD8008 GPU (ysd8008.v) at FFD40-FFD7F, with its two SDRAM masters (g_*: the engine, s_*: the picture read, in the clk_ps domain) and the picture on the HDMI screen (ysd8005 t_* / m_*).
@@ -268,10 +269,6 @@ module ysd_soc #(
     end else begin : gn                                 // no screen: it is seen as absent (no hold, no PSRAM reads, registers read 0)
         assign h_rd = 8'h00;
         assign hdmi_hold = lcd_hold;
-        assign x1_req = 1'b0;
-        assign x1_addr = 22'd0;
-        assign x2_req = 1'b0;
-        assign x2_addr = 22'd0;
         if (LCD && GPU) begin : glcd                    // the SPI panel: the GPU with the picture read of ysd8009_lcd.v (master s) in place of the scan of the HDMI screen
             wire        l_on, l_show, l_pal_we, l_ftog, l_vbl, gs_req;
             wire [7:0]  l_pal_idx;
@@ -288,14 +285,17 @@ module ysd_soc #(
             wire [7:0]  l_cy;
             wire [15:0] l_tq;
             wire        l_blink;
+            wire        l_busy;
             ysd8009_txt #(.FONT_FILE(FONT_FILE), .CHARSET(CHARSET)) txt (.clk(clk_ps), .rst(rst_ps), .clk_c(clk), .tap_stb(tx_stb), .tap_data(tx_byte), .hold(lcd_hold),
-                .blink(l_blink), .cx(l_cx), .cy(l_cy), .tq(l_tq));
+                .blink(l_blink), .kanji_ok(kanji_ok), .cx(l_cx), .cy(l_cy), .tq(l_tq), .busy(l_busy),
+                .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata));
             ysd8009_lcd #(.CLK_HZ(LCD_CLK_HZ), .SPI_HALF(LCD_SPI_HALF), .MADCTL(LCD_MADCTL), .TEXT(1)) lcd (.clk(clk_ps), .rst(rst_ps), .clk_c(clk), .on(l_on), .show(l_show),
                 .pal_we(l_pal_we), .pal_idx(l_pal_idx), .pal_rgb(l_pal_rgb), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata), .frame_tog(l_ftog), .vbl(l_vbl),
-                .txt_cx(l_cx), .txt_cy(l_cy), .txt_tq(l_tq), .txt_blink(l_blink),
+                .txt_cx(l_cx), .txt_cy(l_cy), .txt_tq(l_tq), .txt_busy(l_busy), .txt_blink(l_blink),
                 .lcd_cs(lcd_cs), .lcd_rst(lcd_rst), .lcd_dc(lcd_dc), .lcd_sck(lcd_sck), .lcd_mosi(lcd_mosi));
         end else begin : gnolcd
             assign lcd_hold = 1'b0;
+            assign x1_req = 1'b0; assign x1_addr = 22'd0; assign x2_req = 1'b0; assign x2_addr = 22'd0;
             assign p_rd = 8'h00;
             assign g_req = 1'b0; assign g_we = 1'b0; assign g_addr = 22'd0; assign g_din = 32'd0; assign g_be = 4'd0; assign s_req = 1'b0; assign s_addr = 22'd0;
             assign lcd_cs = 1'b1; assign lcd_rst = 1'b1; assign lcd_dc = 1'b0; assign lcd_sck = 1'b0; assign lcd_mosi = 1'b0;

@@ -15,7 +15,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 | NPU | YSD8007(`ysd_soc.v` の `NPU = 1`、`HDMI = 0`)。ローカルメモリは 2 ポートのブロック RAM(DPB)16 個に推論された |
 | LED | 9K と同じ割り当て(0 生存、1 SYSTEM READY(PLL ロックと SDRAM 初期化の後)、2 SD の状態、3 SD の動作、4 OS 起動、5 停止) |
 | HDMI 画面(YSD8005) | 640 × 480 の文字画面、漢字つき(第 2 段)。画面の読出し(復号器、グリフ)と漢字ローダは SDRAM を CPU と共有する(§2)。HDMI を入れない構成(第 1 段)は `HDMI=0 make fpga20-bit`(`build/fpga/tn20k_nh`) |
-| SPI 液晶(YSD8009、**HDMI と排他**) | `LCD=1 sh fpga/scripts/build20k.sh`(`build/fpga/tn20k_lcd`)で、HDMI 画面の代わりに ILI9341 の 320×240 液晶(秋月 AA317)に GPU の絵を出す(横置き、タッチなし)。HDMI の文字画面・TMDS・漢字ローダはない(UART に追従する液晶用の文字画面 40×15 がある。GPU が止まっている間に出る)。既定は HDMI。設計は `docs/YSD8009.md`、ピンは `fpga/constraints/tn20k_lcd.cst`(配置図で照合済み、2026-12-13 に実機で GPU の絵を確認。文字画面も実機で確認。向き 0x28・文字の色は問題なし)。 |
+| SPI 液晶(YSD8009、**HDMI と排他**) | `LCD=1 sh fpga/scripts/build20k.sh`(`build/fpga/tn20k_lcd`)で、HDMI 画面の代わりに ILI9341 の 320×240 液晶(秋月 AA317)に GPU の絵を出す(横置き、タッチなし)。HDMI の文字画面・TMDS はない(UART に追従する液晶用の文字画面 40×15 がある。GPU が止まっている間に出る。漢字は全角 20 字×15 行で、HDMI と同じ漢字の画像をフラッシュ 0x100000 から読む。漢字も実機で確認)。既定は HDMI。設計は `docs/YSD8009.md`、ピンは `fpga/constraints/tn20k_lcd.cst`(配置図で照合済み、2026-12-13 に実機で GPU の絵を確認。文字画面も実機で確認。向き 0x28・文字の色は問題なし)。 |
 
 トップは `fpga/rtl/tn20k_top.v`(`TN20K_HDMI` が定義されていれば画面つき。`build20k.sh` の既定)、ピン制約は `fpga/constraints/tn20k.cst`、タイミング制約は `tn20k.sdc`、ビルドは `make fpga20-bit`(`fpga/scripts/build20k.sh`)で `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs` ができる。書込みは `make fpga20-load`(§4.1)。
 

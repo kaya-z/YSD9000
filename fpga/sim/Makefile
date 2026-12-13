@@ -98,7 +98,7 @@ lcd: $(BUILD)/lcd/Vtb_lcd
 $(BUILD)/lcd/Vtb_lcd: $(RTL)/ysd8009_lcd.v tb_lcd.v
 	verilator --binary --timing -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-INITIALDLY -Wno-STMTDLY -Wno-TIMESCALEMOD \
 	  --top-module tb_lcd -Mdir $(BUILD)/lcd $(abspath $(RTL))/ysd8009_lcd.v $(CURDIR)/tb_lcd.v -o Vtb_lcd
-LCD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8008.v ysd8008_scan.v ysd8009_lcd.v ysd8009_txt.v psram_if.v ysd_sdram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/soc_lcd.v
+LCD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8005_loader.v ysd8008.v ysd8008_scan.v ysd8009_lcd.v ysd8009_txt.v psram_if.v ysd_sdram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/spiflash_model.v $(CURDIR)/soc_lcd.v
 soc_lcd: $(BUILD)/soc_lcd/Vysd_soc
 $(BUILD)/soc_lcd/Vysd_soc: $(LCD_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-TIMESCALEMOD \

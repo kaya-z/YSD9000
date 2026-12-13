@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8009_lcd.v
-// Version : 0.2.0
+// Version : 0.3.0
 // Date    : 2026-12-13
 // History :
+//   0.3.0  2026-12-13  txt_busy: the text pixel is taken when the text screen says its colour is ready (a kanji glyph may have to be read from the SDRAM first).
 //   0.1.0  2026-12-08  Initial release: the picture of the YSD8008 GPU on a 320 x 240 SPI TFT module with an ILI9341 (Akizuki AA317 = MSP2807, docs/YSD8009.md).
 //   0.2.0  2026-12-13  TEXT = 1: while the GPU is off (on = 0) the frames carry the text screen (ysd8009_txt.v) instead of black: the pixel coordinates go out (txt_cx / txt_cy), the colour comes back (txt_tq), the cursor blinks (txt_blink).
 // ============================================================
@@ -46,6 +47,7 @@ module ysd8009_lcd #(
     output reg  [8:0]  txt_cx,
     output reg  [7:0]  txt_cy,
     input  wire [15:0] txt_tq,
+    input  wire        txt_busy,                 // the colour is not ready
     output wire        txt_blink,
     // the panel
     output reg         lcd_cs,
@@ -215,8 +217,8 @@ module ysd8009_lcd #(
                 if (lk == 2'd2) st <= S_HI;
             end
             S_TXT: begin                                         // the colour of the text pixel (txt_cx / txt_cy have been steady for 6 clocks)
-                tk <= tk + 3'd1;
-                if (tk == 3'd5) st <= S_HI;
+                if (tk != 3'd5) tk <= tk + 3'd1;
+                else if (!txt_busy) st <= S_HI;
             end
             S_HI: if (!tx_busy && !s_go) begin s_byte <= on_f ? pq[15:8] : txt_mode ? txt_tq[15:8] : 8'h00; s_dc <= 1'b1; s_go <= 1'b1; st <= S_LO; end
             S_LO: if (!tx_busy && !s_go) begin

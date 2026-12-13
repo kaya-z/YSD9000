@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/tn20k_top.v
-// Version : 0.4.0
-// Date    : 2026-12-08
+// Version : 0.5.0
+// Date    : 2026-12-13
 // History :
+//   0.5.0  2026-12-13  The LCD build has the kanji too: the SPI flash pins and the loader (`TN20K_KJ = HDMI or LCD), kanji_ok to the text screen of the panel.
 //   0.4.0  2026-12-08  `TN20K_LCD (build20k.sh LCD=1; the other choice to TN20K_HDMI): the picture of the GPU on an SPI panel (ILI9341, ysd8009_lcd.v, docs/YSD8009.md) in place of the HDMI screen.  The SDRAM path (psram_if, arbiter, sdram_ctl) is the same; there is no pixel PLL, no TMDS, no kanji loader and no text screen.
 //   0.2.1  2026-11-28  The HDMI pairs are true LVDS (TLVDS_OBUF, LVDS25), the pixel clock divider has CALIB 1 and the PLL DEVICE GW2AR-18C: as in the matenro system, whose HDMI picture was seen on a monitor on this board.
 //   0.3.0  2026-11-28  `CPU_FAST (build20k.sh CPU_MHZ): 0 = the 4 MHz CPU clock of the specification (SDRAM 72 MHz, the default), 1 = 33.75 MHz (SDRAM 67.5 MHz); the parameters as in tn9k_top.v.
@@ -23,6 +24,12 @@
 `ifdef TN20K_LCD
  `define TN20K_ARB
 `endif
+`ifdef TN20K_HDMI                                    // the kanji image (SPI flash -> SDRAM) is in both builds that have a screen
+ `define TN20K_KJ
+`endif
+`ifdef TN20K_LCD
+ `define TN20K_KJ
+`endif
 `ifndef LCD_MADCTL
  `define LCD_MADCTL 8'h28
 `endif
@@ -42,7 +49,9 @@ module tn20k_top (
     output wire        tmds_clk_n,
     output wire [2:0]  tmds_d_p,
     output wire [2:0]  tmds_d_n,
-    output wire        flash_csb,            // the SPI flash of the board (MSPI pins, GPIO after the configuration): the kanji image of the HDMI screen
+`endif
+`ifdef TN20K_KJ
+    output wire        flash_csb,            // the SPI flash of the board (MSPI pins, GPIO after the configuration): the kanji image of the screen
     output wire        flash_clk,
     output wire        flash_mosi,
     input  wire        flash_miso,
@@ -170,8 +179,8 @@ module tn20k_top (
         sdram_ctl #(.OPEN(`SDRAM_OPEN), .INIT_CLKS(FAST ? 13500 : 14400)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .wide(ps_wide), .din32(ps_din32), .be(ps_be), .dout(ps_dout), .dout32(ps_dout32), .busy(ps_busy),
                        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                        .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
-`ifdef TN20K_HDMI
-        // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
+`ifdef TN20K_KJ
+        // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the screen only: the CPU cannot address it)
         reg ld_start = 1'b0, ld_started = 1'b0;
         always @(posedge clk67) begin
             ld_start <= 1'b0;
@@ -187,6 +196,10 @@ module tn20k_top (
             .clk(clk67), .rst(!rst_n67), .start(ld_start), .j_flash(`KJ_FLASH), .j_psram(`KJ_PSRAM), .j_size(KJ_SIZE_W), .j_magic(1'b1),
             .done(ld_done), .ok(kanji_ok), .fl_cs(fl_cs), .fl_clk(fl_clk), .fl_mosi(fl_mosi), .fl_miso(flash_miso),
             .wr(ld_wr), .wr_addr(ld_addr), .wr_data(ld_data), .busy(m3_req), .dbg());
+`else                                               // no screen: no kanji image
+        assign ld_wr = 1'b0; assign ld_addr = 22'd0; assign ld_data = 8'd0; assign ld_done = 1'b0; assign kanji_ok = 1'b0;
+`endif
+`ifdef TN20K_HDMI
         // YSD8005: the pixel clock (25.2 MHz) from its own PLL
         reg  [3:0] rpx = 4'hf;
         always @(posedge clk_pix or negedge hlocked) begin
@@ -198,9 +211,8 @@ module tn20k_top (
             .clkin(sys_clk), .clk_pix(clk_pix), .locked(hlocked), .rst_pix(rst_pix),
             .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r),
             .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
-`else                                               // the SPI panel: no kanji image, no pixel clock, no TMDS
-        assign ld_wr = 1'b0; assign ld_addr = 22'd0; assign ld_data = 8'd0; assign ld_done = 1'b0;
-        assign kanji_ok = 1'b0; assign clk_pix = 1'b0; assign hlocked = 1'b0; assign rst_pix = 1'b1;
+`else                                               // the SPI panel: no pixel clock, no TMDS
+        assign clk_pix = 1'b0; assign hlocked = 1'b0; assign rst_pix = 1'b1;
 `endif
 `else                                                 // stage 1: the SoC's RAM port straight on the SDRAM, no screen
         assign s_ok = 1'b0; assign s_seq = 1'b0; assign s_data = 16'd0; assign s_idle = 1'b0;

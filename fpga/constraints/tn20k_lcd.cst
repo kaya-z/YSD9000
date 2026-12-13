@@ -1,4 +1,4 @@
-// YSD9000_poc  fpga/constraints/tn20k_lcd.cst  Version 0.2.0  2026-12-08
+// YSD9000_poc  fpga/constraints/tn20k_lcd.cst  Version 0.3.0  2026-12-13  (0.3.0: the SPI flash pins of the kanji image, as in tn20k_hdmi.cst)
 // The SPI panel (ILI9341, Akizuki AA317 / MSP2807, docs/YSD8009.md) on the Tang Nano 20K: build20k.sh LCD=1 (the other choice to the HDMI pins of tn20k_hdmi.cst).
 //
 // Pins checked on 2026-12-08 against Sipeed's pin diagram of the Tang Nano 20K (wiki.sipeed.com tang_nano_20k_pinlabel.png; the schematic itself could not be fetched):
@@ -27,3 +27,12 @@ IO_LOC "lcd_sck" 74;
 IO_PORT "lcd_sck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
 IO_LOC "lcd_mosi" 75;
 IO_PORT "lcd_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+// the SPI flash of the board (the configuration pins MCS_N 60, MCLK 59, MO 61, MI 62 of the device, used as GPIO after the configuration): the kanji image of the text screen (the same pins as tn20k_hdmi.cst)
+IO_LOC "flash_csb" 60;
+IO_PORT "flash_csb" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_LOC "flash_clk" 59;
+IO_PORT "flash_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+IO_LOC "flash_mosi" 61;
+IO_PORT "flash_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+IO_LOC "flash_miso" 62;
+IO_PORT "flash_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP;

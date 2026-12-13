@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/sim/soc_sdh.v
-// Version : 0.1.0
-// Date    : 2026-12-08
+// Version : 0.2.0
+// Date    : 2026-12-13
 // History :
+//   0.2.0  2026-12-13  The kanji loader with the model of the SPI flash (as soc_sdh.v): the kanji of the text screen of the panel; the CPU waits until the image is in the SDRAM.
 //   0.1.0  2026-12-08  Initial release (from soc_sdh.v 0.2.0): the SPI panel (ysd8009_lcd.v, docs/YSD8009.md) in place of the HDMI screen; a model of the ILI9341 writes the frames as PPM files.
 //   (soc_sdh.v 0.2.0  2026-11-28  The 20K arbiter ysd_sdram_arb.v (the GPU YSD8008 and the picture read as masters), sdram_ctl 0.3.0 (wide access), ysd_soc GPU = 1.
 //   0.1.0  2026-11-28  Initial release.
@@ -46,7 +47,7 @@ module ysd_soc_ps #(
     output wire [15:0] dbg_pc,
     output wire        dbg_boundary
 );
-    wire kanji_ok = 1'b0;
+    `include "ysd8005_kanji.vh"
     wire lcd_cs, lcd_rst, lcd_dc, lcd_sck, lcd_mosi;
     wire        ram_req, ram_we, ram_byte, ram_ack;
     wire [19:0] ram_addr;
@@ -71,7 +72,9 @@ module ysd_soc_ps #(
     reg [1:0] ps_ready_s = 2'b00;
     always @(posedge clk) ps_ready_s <= {ps_ready_s[0], ps_ready67};
     // (the program of the test looks at the KANJI bit of the screen at once: the CPU waits until the loader has copied the image; the board does not wait)
-    wire sys_ready = ps_ready_s[1];
+    reg [1:0] kj_s = 2'b00;
+    always @(posedge clk) kj_s <= {kj_s[0], kanji_ok};
+    wire sys_ready = ps_ready_s[1] & kj_s[1];
     wire m0_req, m0_we, m0_byte, m0_ack;
     wire [21:0] m0_addr;
     wire [15:0] m0_wdata, m0_rdata;
@@ -79,9 +82,15 @@ module ysd_soc_ps #(
     wire [21:0] ps_addr;
     wire [15:0] ps_din, ps_dout;
     reg         m3_req = 1'b0;
-    wire        m3_ack;
+    wire        m3_ack, ld_wr, ld_done, kanji_ok;
+    wire [21:0] ld_addr;
+    wire [7:0]  ld_data;
     reg  [21:0] m3_addr = 22'd0;
     reg  [7:0]  m3_din = 8'd0;
+    always @(posedge clk_ps) begin
+        if (m3_ack) m3_req <= 1'b0;
+        if (ld_wr) begin m3_req <= 1'b1; m3_addr <= ld_addr; m3_din <= ld_data; end
+    end
     wire        s_go, s_take, s_seq, s_idle;
     wire [19:0] s_addr_w;
     wire [15:0] s_len, s_data;
@@ -121,6 +130,19 @@ module ysd_soc_ps #(
                    .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(dq_bus));
     sdram_model mdl (.clk(clk_ps), .cs_n(sd_cs_n), .ras_n(sd_ras_n), .cas_n(sd_cas_n), .we_n(sd_we_n), .dqm(sd_dqm), .a(sd_a), .ba(sd_ba),
                      .dq_i(dq_bus), .dq_o(m_o), .dq_oe(m_oe), .errors(m_err));
+    // the kanji image: SPI flash -> SDRAM, once the SDRAM is initialised
+    reg ld_start = 1'b0, ld_started = 1'b0;
+    always @(posedge clk_ps) begin
+        ld_start <= 1'b0;
+        if (!rst_ps_n) ld_started <= 1'b0;
+        else if (ps_ready67 && !ld_started) begin ld_start <= 1'b1; ld_started <= 1'b1; end
+    end
+    wire fl_cs, fl_clk, fl_mosi, fl_miso;
+    ysd8005_loader loader (
+        .clk(clk_ps), .rst(!rst_ps_n), .start(ld_start), .j_flash(`KJ_FLASH), .j_psram(`KJ_PSRAM), .j_size(`KJ_SIZE), .j_magic(1'b1),
+        .done(ld_done), .ok(kanji_ok), .fl_cs(fl_cs), .fl_clk(fl_clk), .fl_mosi(fl_mosi), .fl_miso(fl_miso),
+        .wr(ld_wr), .wr_addr(ld_addr), .wr_data(ld_data), .busy(m3_req), .dbg());
+    spiflash_model flash (.cs_n(fl_cs), .sck(fl_clk), .mosi(fl_mosi), .miso(fl_miso));
     // the panel: a model of the ILI9341 (+lcdfile=NAME: the last frame as a PPM file; every frame is counted)
     ili9341_sink #(.MADCTL(8'h28)) panel (.cs(lcd_cs), .rst(lcd_rst), .dc(lcd_dc), .sck(lcd_sck), .mosi(lcd_mosi));
 endmodule
