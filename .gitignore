@@ -7,3 +7,6 @@ TXT/
 
 # not published (internal review)
 docs/UART115200.md
+
+# per-developer improvement notes (kept at the project root, outside git)
+/kaizen.txt
