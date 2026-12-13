@@ -6,6 +6,7 @@
 //   0.1.0  2026-10-25  -S image: an SD card (the model of tb_soc.cpp).
 //   0.1.0  2026-10-20  Initial release.
 //   0.1.0  2026-11-28  -screen FILE (the model with the HDMI screen: soc_sdh, built with -DHAS_SCREEN).
+//   0.1.1  2026-12-13  -X n: run n more CPU clocks after the program has ended (the LCD model needs whole frames to show what the program sent: soc_lcd).
 //   0.1.0  2026-11-28  -R n: the ratio of clk_ps to clk (18 for the PSRAM path, 2 for the SDRAM path of the Tang Nano 20K).
 // ============================================================
 // Verilator testbench of ysd_soc_ps (the SoC with the RAM path of the board: PSRAM clock 18 x CPU clock, model of the PSRAM controller): runs a program that is in
@@ -128,12 +129,13 @@ int main(int argc, char **argv)
     unsigned bit = 60;
     bool stats = false;
     int ratio = 18;                                    // clk_ps periods per CPU clock (-R n: 2 for the SDRAM path of the Tang Nano 20K)
-    uint64_t logfrom = ~0ull, nacc = 0;
+    uint64_t logfrom = ~0ull, nacc = 0, extra = 0;
     const char *sdf = NULL, *screen_file = NULL, *tmds_file = NULL, *tmds_all = NULL; long tmds_all_n = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-c") && i + 1 < argc) maxclk = strtoull(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) bit = (unsigned)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "-M")) stats = true;
+        else if (!strcmp(argv[i], "-X") && i + 1 < argc) extra = strtoull(argv[++i], NULL, 0);     // n more CPU clocks after the end of the program
         else if (!strcmp(argv[i], "-R") && i + 1 < argc) ratio = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-tmds") && i + 1 < argc) tmds_file = argv[++i];       // with -screen: record the TMDS symbols of two frames (tests/periph/hdmi_check.py, gfx_check.py)
         else if (!strcmp(argv[i], "-tmdsall") && i + 2 < argc) { tmds_all = argv[i + 1]; tmds_all_n = atol(argv[i + 2]) * 800L * 525L; i += 2; }     // record the TMDS symbols of the first N frames from the start (tests/periph/switch_check.py)
@@ -202,6 +204,7 @@ int main(int argc, char **argv)
         }
         tx_prev = l;
     }
+    for (uint64_t i = 0; i < extra; i++) cycle();
 #ifdef HAS_SCREEN                                       // (only the model with the screen, soc_sdh: the others have no such signals)
     if (screen_file) {                                   // let the terminal finish what it has queued, then write the screen
         for (int i = 0; i < 600000; i++) cycle();

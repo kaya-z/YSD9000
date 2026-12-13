@@ -1,8 +1,10 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd8008.v
-// Version : 0.8.1
-// Date    : 2026-12-01
+// Version : 0.9.0
+// Date    : 2026-12-08
 // History :
+//   0.9.0  2026-12-08  Parameter LCD (docs/YSD8009.md): 1 = the picture goes to the SPI panel (ysd8009_lcd.v, outside this module) instead of the HDMI screen (ysd8008_scan.v is not built): the module gives
+//                      the panel its controls (lcd_on, lcd_show, the palette write) and takes frame_tog / vbl from it.  LCD = 0 (the default): unchanged.
 //   0.8.1  2026-12-01  Smaller (the logic of the module 7,415 -> 7,066): the coverage of a TRIA pixel is added up over the four sub-rows by one calculator, four times (eight 24 bit
 //                      compares and 212 registers less), the address of a row of the RAM source is 24 bits (was 32).  The same results.
 //   0.8.0  2026-11-30  LINEA (docs/YSD8008.md 1.3): a line with anti-aliased edges (Wu, 16 levels): the minor coordinate by the quotient and the remainder of TRI, the level by five compares,
@@ -25,7 +27,9 @@
 // YSD8008 GPU: registers FFD40-FFD7F (the CPU clock), the drawing engine and the picture read (the SDRAM clock, docs/YSD8008.md), the picture on the HDMI screen
 // (ysd8008_scan.v).  A command is passed to the engine with a toggle; the parameters are written while the engine is idle and are not changed while BUSY, so the engine
 // reads them a few clocks after the toggle (a multicycle path).  The result of PEEK and the end of a command come back with a toggle.
-module ysd8008 (
+module ysd8008 #(
+    parameter LCD = 1'b0                // 1: the picture is sent to the SPI panel (ysd8009_lcd.v): the picture read of ysd8008_scan.v is not built
+) (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        rd,
@@ -53,7 +57,15 @@ module ysd8008 (
     input  wire        t_de, t_hs, t_vs,
     input  wire [23:0] t_rgb,
     output wire        o_de, o_hs, o_vs,
-    output wire [23:0] o_rgb
+    output wire [23:0] o_rgb,
+    // the SPI panel (LCD = 1): the controls to ysd8009_lcd.v (CPU clock) and its frame timing
+    output wire        lcd_on,
+    output wire        lcd_show,
+    output wire        lcd_pal_we,
+    output wire [7:0]  lcd_pal_idx,
+    output wire [23:0] lcd_pal_rgb,
+    input  wire        lcd_frame_tog,
+    input  wire        lcd_vbl
 );
     localparam [7:0] C_PIXEL = 8'd1, C_LINE = 8'd2, C_FILL = 8'd3, C_CLS = 8'd4, C_PEEK = 8'd5, C_POKE = 8'd6, C_HSPAN = 8'd7, C_BLIT = 8'd8, C_BLITK = 8'd9, C_TRI = 8'd10, C_TRIA = 8'd11, C_LIST = 8'd12, C_LINEA = 8'd13;
     // ================================================================ registers (the CPU clock)
@@ -798,10 +810,22 @@ module ysd8008 (
     end
 
     // ================================================================ the picture
-    ysd8008_scan scan (
-        .clk(clk), .clk_ps(clk_ps), .rst_ps(rst_ps), .on(mode[0]), .ov(mode[1]), .show(show),
-        .pal_we(pal_we), .pal_idx(pidx), .pal_rgb({palr, palg, wdata}),
-        .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
-        .clk_pix(clk_pix), .rst_pix(rst_pix), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_rgb(t_rgb),
-        .o_de(o_de), .o_hs(o_hs), .o_vs(o_vs), .o_rgb(o_rgb), .frame_tog(frame_tog_p), .vbl(vbl_p));
+    assign lcd_on      = mode[0];
+    assign lcd_show    = show;
+    assign lcd_pal_we  = pal_we;
+    assign lcd_pal_idx = pidx;
+    assign lcd_pal_rgb = {palr, palg, wdata};
+    generate if (LCD) begin : glcd
+        assign frame_tog_p = lcd_frame_tog;
+        assign vbl_p       = lcd_vbl;
+        assign s_req = 1'b0; assign s_addr = 22'd0;                // (the panel has its own SDRAM master)
+        assign o_de = 1'b0; assign o_hs = 1'b0; assign o_vs = 1'b0; assign o_rgb = 24'd0;
+    end else begin : gscan
+        ysd8008_scan scan (
+            .clk(clk), .clk_ps(clk_ps), .rst_ps(rst_ps), .on(mode[0]), .ov(mode[1]), .show(show),
+            .pal_we(pal_we), .pal_idx(pidx), .pal_rgb({palr, palg, wdata}),
+            .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
+            .clk_pix(clk_pix), .rst_pix(rst_pix), .t_de(t_de), .t_hs(t_hs), .t_vs(t_vs), .t_rgb(t_rgb),
+            .o_de(o_de), .o_hs(o_hs), .o_vs(o_vs), .o_rgb(o_rgb), .frame_tog(frame_tog_p), .vbl(vbl_p));
+    end endgenerate
 endmodule

@@ -91,7 +91,8 @@ module ysd8005_term #(
     function [10:0] mul80;
         input [4:0] r;
         begin
-            mul80 = ({6'd0, r} << 6) + ({6'd0, r} << 4);
+            if (COLS == 80) mul80 = ({6'd0, r} << 6) + ({6'd0, r} << 4);        // (the HDMI screen: the same shift and add as always)
+            else            mul80 = {6'd0, r} * COLS;                            // (another width, the 40 column screen of the LCD: row * COLS)
         end
     endfunction
 

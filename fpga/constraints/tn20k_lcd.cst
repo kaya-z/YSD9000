@@ -1,0 +1,29 @@
+// YSD9000_poc  fpga/constraints/tn20k_lcd.cst  Version 0.2.0  2026-12-08
+// The SPI panel (ILI9341, Akizuki AA317 / MSP2807, docs/YSD8009.md) on the Tang Nano 20K: build20k.sh LCD=1 (the other choice to the HDMI pins of tn20k_hdmi.cst).
+//
+// Pins checked on 2026-12-08 against Sipeed's pin diagram of the Tang Nano 20K (wiki.sipeed.com tang_nano_20k_pinlabel.png; the schematic itself could not be fetched):
+//   71 IOT44A, 72 IOT40B (right header), 73 IOT40A, 74 IOT34B, 75 IOT34A (left header, top): all in BANK1 (VCCIO 3.3 V), plain header pins with no on-board function
+//   (not the RGB LCD connector, HDMI, SD, UART, keys or LEDs).  Note that 71 / 72 are on the opposite header to 73 / 74 / 75.  Pin 77 (LCD_CLK) is a connector pin: not used.
+// Still to be checked on the real board: the wiring itself.
+//
+//   panel pin   function                    FPGA
+//   1  VCC      3.3 V (3.3 V - 5 V)         3V3 of the board
+//   2  GND      ground                      GND
+//   3  CS       chip select, low active     lcd_cs
+//   4  RESET    reset, low active           lcd_rst
+//   5  DC/RS    low = command, high = data  lcd_dc
+//   6  SDI      MOSI                        lcd_mosi
+//   7  SCK      SPI clock (mode 0)          lcd_sck
+//   8  LED      backlight, high = on        3V3 of the board (always on; the module has no data on its backlight current: not driven from a pin)
+//   9  SDO      MISO                        not connected (no read-back)
+//   10-14       touch (T_CLK, T_CS, T_DIN, T_DO, T_IRQ): not connected (the touch is not implemented)
+IO_LOC "lcd_cs" 71;
+IO_PORT "lcd_cs" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_LOC "lcd_rst" 72;
+IO_PORT "lcd_rst" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+IO_LOC "lcd_dc" 73;
+IO_PORT "lcd_dc" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+IO_LOC "lcd_sck" 74;
+IO_PORT "lcd_sck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+IO_LOC "lcd_mosi" 75;
+IO_PORT "lcd_mosi" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;

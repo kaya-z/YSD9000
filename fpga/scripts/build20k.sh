@@ -1,9 +1,11 @@
 #!/bin/sh
 # ============================================================
 # YSD9000_poc  fpga/scripts/build20k.sh
-# Version : 0.2.0
-# Date    : 2026-11-28
+# Version : 0.4.1
+# Date    : 2026-12-13
 # History :
+#   0.4.1  2026-12-13  ysd8009_txt.v (the text screen of the LCD build) is added to the sources.
+#   0.4.0  2026-12-08  LCD=1: the SPI panel (ILI9341, docs/YSD8009.md) in place of the HDMI screen (build/fpga/tn20k_lcd; pins fpga/constraints/tn20k_lcd.cst; LCD_MADCTL=hex byte: the orientation, default 28).
 #   0.2.2  2026-11-28  The HDMI pairs are true LVDS (the TLVDS option is gone).
 #   0.3.0  2026-11-28  CPU_MHZ: 4 (default: the clock of the specification, SDRAM 72 MHz / 18) or 33 (33.75 MHz, SDRAM 67.5 MHz: build/fpga/tn20k_f...).
 #   0.2.1  2026-11-28  SDRAM_PSDA defaults to 1010 (225 degrees), the middle of the error free range measured on the board.
@@ -26,7 +28,9 @@ ROOT=$(cd "$HERE/.." && pwd)
 IDE=${1:-${GOWIN_IDE:-/usr/local/IDE}}
 SUF=; HD=1
 DB=0
+LC=0
 if [ "${HDMI:-1}" = 0 ]; then SUF=_nh; HD=0; fi
+if [ "${LCD:-0}" = 1 ]; then SUF=_lcd; HD=0; LC=1; fi        # the panel instead of the HDMI screen (exclusive)
 if [ "${DBG:-0}" = 1 ]; then SUF=${SUF}_dbg; DB=1; fi
 if [ "${SDRAM_OPEN:-1}" = 0 ]; then SUF=${SUF}_c0; fi
 FAST=0; ROMD=fpga
@@ -35,9 +39,10 @@ B=$ROOT/build/fpga/tn20k$SUF
 mkdir -p "$B"
 printf "\`define SD_WRITE_EN 1'b1\n\`define SDRAM_PSDA 4'b${SDRAM_PSDA:-1010}\n\`define SDRAM_OPEN 1'b${SDRAM_OPEN:-1}\n\`define CPU_FAST 1'b$FAST\n" > "$B/tn20k_cfg.vh"
 [ $HD = 1 ] && printf "\`define TN20K_HDMI\n" >> "$B/tn20k_cfg.vh"
+[ $LC = 1 ] && printf "\`define TN20K_LCD\n\`define LCD_MADCTL 8'h${LCD_MADCTL:-28}\n" >> "$B/tn20k_cfg.vh"
 [ $DB = 1 ] && printf "\`define TN20K_DBG\n" >> "$B/tn20k_cfg.vh"
 python3 "$HERE/scripts/hex2mem.py" "$ROOT/build/$ROMD/kernel_fpga.hex" "$B/bootrom.mem" --fold
-if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.cst" "$HERE/constraints/tn20k_hdmi.cst" > "$B/pins.cst"; else cp "$HERE/constraints/tn20k.cst" "$B/pins.cst"; fi
+if [ $HD = 1 ]; then cat "$HERE/constraints/tn20k.cst" "$HERE/constraints/tn20k_hdmi.cst" > "$B/pins.cst"; elif [ $LC = 1 ]; then cat "$HERE/constraints/tn20k.cst" "$HERE/constraints/tn20k_lcd.cst" > "$B/pins.cst"; else cp "$HERE/constraints/tn20k.cst" "$B/pins.cst"; fi
 SDC=tn20k.sdc; [ $FAST = 0 ] && SDC=tn20k_4m.sdc
 if [ $HD = 1 ]; then cat "$HERE/constraints/$SDC" "$HERE/constraints/ysd8005.sdc" > "$B/timing.sdc"; else cp "$HERE/constraints/$SDC" "$B/timing.sdc"; fi
 cp "$HERE/rtl/ysd8005_font.hex" "$B/ysd8005_font.hex"
@@ -53,6 +58,8 @@ add_file -type verilog $HERE/rtl/psram_if.v
 add_file -type verilog $HERE/rtl/ysd_sdram_arb.v
 add_file -type verilog $HERE/rtl/ysd8008.v
 add_file -type verilog $HERE/rtl/ysd8008_scan.v
+add_file -type verilog $HERE/rtl/ysd8009_lcd.v
+add_file -type verilog $HERE/rtl/ysd8009_txt.v
 add_file -type verilog $HERE/rtl/ysd8005_phy.v
 add_file -type verilog $HERE/rtl/ysd8005_loader.v
 add_file -type verilog $HERE/rtl/ysd_soc.v

@@ -1,4 +1,4 @@
-# Tang Nano 20K への移植 v0.9
+# Tang Nano 20K への移植 v0.10
 
 <!-- 状態: v0.5 実機(Tang Nano 20K)でマシン全体を確認済み: SDRAM、ブート ROM、SD、SORA、NPU(p8007 / p8007r)、HDMI 画面と漢字。未確認: NPU の DMA、SDRAM の高速化 -->
 
@@ -15,6 +15,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 | NPU | YSD8007(`ysd_soc.v` の `NPU = 1`、`HDMI = 0`)。ローカルメモリは 2 ポートのブロック RAM(DPB)16 個に推論された |
 | LED | 9K と同じ割り当て(0 生存、1 SYSTEM READY(PLL ロックと SDRAM 初期化の後)、2 SD の状態、3 SD の動作、4 OS 起動、5 停止) |
 | HDMI 画面(YSD8005) | 640 × 480 の文字画面、漢字つき(第 2 段)。画面の読出し(復号器、グリフ)と漢字ローダは SDRAM を CPU と共有する(§2)。HDMI を入れない構成(第 1 段)は `HDMI=0 make fpga20-bit`(`build/fpga/tn20k_nh`) |
+| SPI 液晶(YSD8009、**HDMI と排他**) | `LCD=1 sh fpga/scripts/build20k.sh`(`build/fpga/tn20k_lcd`)で、HDMI 画面の代わりに ILI9341 の 320×240 液晶(秋月 AA317)に GPU の絵を出す(横置き、タッチなし)。HDMI の文字画面・TMDS・漢字ローダはない(UART に追従する液晶用の文字画面 40×15 がある。GPU が止まっている間に出る)。既定は HDMI。設計は `docs/YSD8009.md`、ピンは `fpga/constraints/tn20k_lcd.cst`(配置図で照合済み、2026-12-13 に実機で GPU の絵を確認。文字画面も実機で確認。向き 0x28・文字の色は問題なし)。 |
 
 トップは `fpga/rtl/tn20k_top.v`(`TN20K_HDMI` が定義されていれば画面つき。`build20k.sh` の既定)、ピン制約は `fpga/constraints/tn20k.cst`、タイミング制約は `tn20k.sdc`、ビルドは `make fpga20-bit`(`fpga/scripts/build20k.sh`)で `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs` ができる。書込みは `make fpga20-load`(§4.1)。
 
@@ -123,3 +124,4 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 | 0.7 | 2026-11-28 | **リセットボタン**: S1(ピン 88、押すと H。matenro の実機確認と同じ)で CPU と SoC をリセット(SDRAM、コントローラ、漢字イメージは残る)。離したあと約 2 ms リセットを保つ。実機で、SORA が動いている間に S1 を押すと再起動した(`uptime` が 1987 → 1023 ティック)。S2(ピン 87)は未使用。`tn20k.cst` に `s1` を追加 |
 | 0.8 | 2026-11-28 | **CPU クロックの既定を 4 MHz に変更**(仕様のクロック。これまで 33.75 MHz にしていたのはユーザーに相談しない誤りだった): SDRAM 72 MHz(27 × 8 / 3、VCO 576 MHz)、CPU = 72 MHz / 18(9K の通常版と同じ設定)。`build20k.sh` の `CPU_MHZ=4`(既定)/ `33`(33.75 MHz、`_f`)、`tn20k_4m.sdc`。トップのパラメータは `tn9k_top.v` と同じ(UART 416、周期 40000、SD 分周 4 / 0、`CPU_MERGE`)。実機: SORA が起動し、`sieve` は 5 回で 9,794,775 クロック(4 MHz で約 2.4 秒)。**72 MHz での SDRAM クロックの位相**(ボード試験): エラーなし 135°〜337.5°(`0110`〜`1111`)、112.5° は一部エラー、90° 以下は全滅。既定の 225°(`1010`)は範囲のほぼ中央で、そのまま。ボード試験(`build20k_test.sh`)も `CPU_MHZ` を持つ(既定 72 MHz) |
 | 0.9 | 2026-11-29 | RAM を 512 KB から 704 KB に(`sdram_if.v`: アドレス 20 ビット、行 `a[17:10]`)。ブート ROM のメモリ検査は `OK 704K`(`>` が 33 個) |
+| 0.10 | 2026-12-08 | SPI 液晶出力(YSD8009、`LCD=1`)を追加: `tn20k_top.v` 0.4.0(`TN20K_LCD`)、`build20k.sh` 0.4.0、`tn20k_lcd.cst`。HDMI とは排他(既定は HDMI)。詳細は `docs/YSD8009.md` |

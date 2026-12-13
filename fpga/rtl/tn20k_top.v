@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/tn20k_top.v
-// Version : 0.2.2
-// Date    : 2026-11-28
+// Version : 0.4.0
+// Date    : 2026-12-08
 // History :
+//   0.4.0  2026-12-08  `TN20K_LCD (build20k.sh LCD=1; the other choice to TN20K_HDMI): the picture of the GPU on an SPI panel (ILI9341, ysd8009_lcd.v, docs/YSD8009.md) in place of the HDMI screen.  The SDRAM path (psram_if, arbiter, sdram_ctl) is the same; there is no pixel PLL, no TMDS, no kanji loader and no text screen.
 //   0.2.1  2026-11-28  The HDMI pairs are true LVDS (TLVDS_OBUF, LVDS25), the pixel clock divider has CALIB 1 and the PLL DEVICE GW2AR-18C: as in the matenro system, whose HDMI picture was seen on a monitor on this board.
 //   0.3.0  2026-11-28  `CPU_FAST (build20k.sh CPU_MHZ): 0 = the 4 MHz CPU clock of the specification (SDRAM 72 MHz, the default), 1 = 33.75 MHz (SDRAM 67.5 MHz); the parameters as in tn9k_top.v.
 //   0.2.2  2026-11-28  The reset key S1 (pin 88).
@@ -16,6 +17,15 @@
 // HDMI screen (YSD8005): 640 x 480 text, the kanji image is copied from the SPI flash (0x100000, as on the 9K: openFPGALoader -o 1048576) to the SDRAM at 0x200000 after the reset.
 // The key S1 (pin 88, high when pressed: matenro's board test) resets the CPU and the SoC (the SDRAM, its controller and the kanji image stay).
 `include "tn20k_cfg.vh"
+`ifdef TN20K_HDMI
+ `define TN20K_ARB
+`endif
+`ifdef TN20K_LCD
+ `define TN20K_ARB
+`endif
+`ifndef LCD_MADCTL
+ `define LCD_MADCTL 8'h28
+`endif
 `include "ysd8005_kanji.vh"
 module tn20k_top (
     input  wire        sys_clk,
@@ -37,6 +47,13 @@ module tn20k_top (
     output wire        flash_mosi,
     input  wire        flash_miso,
 `endif
+`ifdef TN20K_LCD
+    output wire        lcd_cs,               // ILI9341 SPI panel (ysd8009_lcd.v)
+    output wire        lcd_rst,
+    output wire        lcd_dc,
+    output wire        lcd_sck,
+    output wire        lcd_mosi,
+`endif
     // the SDRAM in the package (the pins are fixed by the device: no LOC)
     output wire        O_sdram_clk,
     output wire        O_sdram_cke,
@@ -53,6 +70,11 @@ module tn20k_top (
     localparam HDMI = 1;
 `else
     localparam HDMI = 0;
+`endif
+`ifdef TN20K_LCD
+    localparam LCD = 1;
+`else
+    localparam LCD = 0;
 `endif
 `ifndef CPU_FAST
  `define CPU_FAST 1'b0
@@ -106,7 +128,7 @@ module tn20k_top (
     wire        s_go, s_take, s_seq, s_idle, s_ok;                 // the stream port of the NPU's DMA_IN (psram_if STREAM; s_ok = 0 without the HDMI path)
     wire [19:0] s_addr_w;
     wire [15:0] s_len, s_data;
-`ifdef TN20K_HDMI                                    // (preprocessor, not generate: the instance names stay flat for the timing constraints: phy/pll, phy/hdiv)
+`ifdef TN20K_ARB                                     // (preprocessor, not generate: the instance names stay flat for the timing constraints: phy/pll, phy/hdiv)
         // SDRAM: master 0 the CPU (psram_if), master 1 the decoder of the HDMI screen, master 2 its glyph engine, master 3 the kanji loader (ysd_psram_arb.v)
         wire        m0_req, m0_we, m0_byte, m0_ack, ps_rd, ps_wr, ps_bw, ps_busy;
         wire [21:0] m0_addr, ps_addr;
@@ -148,6 +170,7 @@ module tn20k_top (
         sdram_ctl #(.OPEN(`SDRAM_OPEN), .INIT_CLKS(FAST ? 13500 : 14400)) ctl (.clk(clk67), .rst_n(rst_n67), .rd(ps_rd), .wr(ps_wr), .addr(ps_addr), .din(ps_din), .bw(ps_bw), .wide(ps_wide), .din32(ps_din32), .be(ps_be), .dout(ps_dout), .dout32(ps_dout32), .busy(ps_busy),
                        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n), .sd_dqm(sd_dqm), .sd_a(sd_a), .sd_ba(sd_ba),
                        .dq_o(dq_o), .dq_oe(dq_oe), .dq_i(IO_sdram_dq));
+`ifdef TN20K_HDMI
         // the kanji image is copied from the SPI flash to the SDRAM once the SDRAM is initialised (it is read by the HDMI screen only: the CPU cannot address it)
         reg ld_start = 1'b0, ld_started = 1'b0;
         always @(posedge clk67) begin
@@ -175,6 +198,10 @@ module tn20k_top (
             .clkin(sys_clk), .clk_pix(clk_pix), .locked(hlocked), .rst_pix(rst_pix),
             .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r),
             .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n), .tmds_d_p(tmds_d_p), .tmds_d_n(tmds_d_n));
+`else                                               // the SPI panel: no kanji image, no pixel clock, no TMDS
+        assign ld_wr = 1'b0; assign ld_addr = 22'd0; assign ld_data = 8'd0; assign ld_done = 1'b0;
+        assign kanji_ok = 1'b0; assign clk_pix = 1'b0; assign hlocked = 1'b0; assign rst_pix = 1'b1;
+`endif
 `else                                                 // stage 1: the SoC's RAM port straight on the SDRAM, no screen
         assign s_ok = 1'b0; assign s_seq = 1'b0; assign s_data = 16'd0; assign s_idle = 1'b0;
         wire rdy;
@@ -197,6 +224,7 @@ module tn20k_top (
     assign O_sdram_addr  = sd_a;
     assign O_sdram_ba    = sd_ba;
 
+    wire       l_cs, l_rst, l_dc, l_sck, l_mosi;
     wire       halted, done;
     wire [7:0] exit_code;
     wire [4:0] dbg;
@@ -205,7 +233,7 @@ module tn20k_top (
     wire [15:0] dbg_pc;
     wire        dbg_bd;
     ysd_soc #(.ROM_FILE("bootrom.mem"), .BAUD_RST(FAST ? 16'd3515 : 16'd416), .PERIOD_RST(FAST ? 32'd337500 : 32'd40000), .FONT_FILE("ysd8005_font.hex"), .SD_WRITE_EN(`SD_WRITE_EN),
-                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .GPU(1'b1), .NPU(1'b1)) soc (
+                .SD_SLOW_DIV(FAST ? 8'd41 : 8'd4), .SD_FAST_DIV(FAST ? 8'd1 : 8'd0), .CLK_HZ(CPU_HZ), .CPU_MERGE(!FAST), .RAM_POST(1'b0), .CPU_PREFETCH(1'b1), .HDMI(HDMI), .LCD(LCD), .LCD_CLK_HZ(FAST ? 32'd67_500_000 : 32'd72_000_000), .LCD_SPI_HALF(3), .LCD_MADCTL(`LCD_MADCTL), .GPU(1'b1), .NPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_go(s_go), .ram_s_addr(s_addr_w), .ram_s_len(s_len), .ram_s_take(s_take), .ram_s_ok(s_ok), .ram_s_seq(s_seq), .ram_s_data(s_data), .ram_s_idle(s_idle), .uart_txd(soc_txd), .uart_rxd(uart_rx), .sd_cs(sd_cs), .sd_clk(sd_clk),
         .sd_mosi(sd_mosi), .sd_miso(sd_miso), .clk_pix(clk_pix), .rst_pix(rst_pix), .pix_locked(hlocked),
@@ -213,7 +241,11 @@ module tn20k_top (
         .x1_req(x1_req), .x1_addr(x1_addr), .x1_ack(x1_ack), .x1_rdata(x1_rdata), .x2_req(x2_req), .x2_addr(x2_addr), .x2_ack(x2_ack), .x2_rdata(x2_rdata),
         .g_req(g_req), .g_we(g_we), .g_addr(g_addr), .g_din(g_din), .g_be(g_be), .g_ack(g_ack), .g_rdata(g_rdata), .s_req(s_req), .s_addr(s_addr), .s_ack(s_ack), .s_rdata(s_rdata),
         .tmds_b(tmds_b), .tmds_g(tmds_g), .tmds_r(tmds_r), .halted(halted), .done(done), .exit_code(exit_code), .dbg_state(dbg), .os_run(os_run),
-        .dbg_pc(dbg_pc), .dbg_boundary(dbg_bd));
+        .dbg_pc(dbg_pc), .dbg_boundary(dbg_bd),
+        .lcd_cs(l_cs), .lcd_rst(l_rst), .lcd_dc(l_dc), .lcd_sck(l_sck), .lcd_mosi(l_mosi));
+`ifdef TN20K_LCD
+    assign lcd_cs = l_cs;  assign lcd_rst = l_rst;  assign lcd_dc = l_dc;  assign lcd_sck = l_sck;  assign lcd_mosi = l_mosi;
+`endif
 `ifdef TN20K_DBG                                       // a debug build: the UART line shows the PC and the state of the CPU (ysd_dbgtx.v) instead of the console
     ysd_dbgtx #(.DIV(FAST ? 3516 : 417), .TICK(FAST ? 8437500 : 1000000)) dbgtx (.clk(clk), .v(dbg_pc), .f({halted, done, os_run, dbg[4:0], sys_ready, 3'd0, sdr_ready_s[1], dbg_bd}), .tx(uart_tx));
 `else

@@ -3,6 +3,7 @@
 # Version : 0.1.0
 # Date    : 2026-10-12
 # History :
+#   0.2.0  2026-12-08  lcd (unit test of ysd8009_lcd.v), soc_lcd (the SoC with the SPI panel).
 #   0.1.0  2026-10-25  soc_psf (the folded boot ROM of the board).
 #   0.1.0  2026-10-12  Initial release.
 #   0.1.0  2026-10-24  soc_nh, soc_baud_nh: the same models without the HDMI screen (ysd_soc.v HDMI = 0).
@@ -90,6 +91,19 @@ $(BUILD)/soc_sdh/Vysd_soc: $(SDH_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -CFLAGS -DHAS_SCREEN -Mdir $(BUILD)/soc_sdh $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+
+# the SPI panel (ILI9341, docs/YSD8009.md): `make -C fpga/sim lcd` = the unit test of ysd8009_lcd.v (build/fpga/lcd/Vtb_lcd prints tb_lcd PASS);
+# soc_lcd = the SoC with the panel in place of the HDMI screen (the 20K RAM path without the kanji loader; the model of the panel writes the frames: +lcdfile=NAME.ppm)
+lcd: $(BUILD)/lcd/Vtb_lcd
+$(BUILD)/lcd/Vtb_lcd: $(RTL)/ysd8009_lcd.v tb_lcd.v
+	verilator --binary --timing -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-INITIALDLY -Wno-STMTDLY -Wno-TIMESCALEMOD \
+	  --top-module tb_lcd -Mdir $(BUILD)/lcd $(abspath $(RTL))/ysd8009_lcd.v $(CURDIR)/tb_lcd.v -o Vtb_lcd
+LCD_SRC = $(addprefix $(abspath $(RTL))/,ysd_soc.v ysd9000_cpu.v ysd8001.v ysd8002.v ysd8004.v ysd8007.v ysd8003.v ysd8003_spi.v ysd8005.v ysd8005_term.v ysd8005_video.v ysd8005_tmds.v ysd8005_decode.v ysd8005_glyph.v ysd8005_xfer.v ysd8008.v ysd8008_scan.v ysd8009_lcd.v ysd8009_txt.v psram_if.v ysd_sdram_arb.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/soc_lcd.v
+soc_lcd: $(BUILD)/soc_lcd/Vysd_soc
+$(BUILD)/soc_lcd/Vysd_soc: $(LCD_SRC) tb_ps.cpp
+	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT -Wno-TIMESCALEMOD \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -Mdir $(BUILD)/soc_lcd $(LCD_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
 
 # the board test of the Tang Nano 20K (tn20k_memtest.v: LEDs, UART, SDRAM) on the SDRAM model: build/fpga/memtest/Vmemtest_sim [-F] (-F: a wrong DQ line)
 MT_SRC = $(addprefix $(abspath $(RTL))/,tn20k_memtest.v sdram_ctl.v) $(CURDIR)/sdram_model.v $(CURDIR)/memtest_sim.v
