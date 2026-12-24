@@ -331,6 +331,12 @@ check('000000011111111111111111122222233347E7AB322222111100000000000000000000000
 o = s.cmd('dhry 100', 300)
 check('Dhrystone checks OK' in o and 'WRONG' not in o, 'dhry: the final values of Dhrystone 2.1 are right', o[-600:])
 
+# ---- osbench, the benchmark that SORA has too: every test gives the right result
+o = s.cmd('osbench', 300)
+check('osbench: OK' in o and 'ERROR' not in o and 'n/a' not in o and 'proc.run' in o, 'osbench: all tests ran with the right results', o[-900:])
+o = s.cmd('ps')
+check(len(re.findall(r'^ *\d+ (?:ready|receive|running|send|sleep)', o, re.M)) == 8 and 'OSBENCH.TMP' not in s.cmd('ls /'), 'osbench: no server and no file is left', o)
+
 # ---- shutdown
 s.send('shutdown\r')
 rc = s.close()

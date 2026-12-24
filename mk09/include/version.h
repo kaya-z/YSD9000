@@ -61,11 +61,12 @@
  *                    The kernel is unchanged (1.8).
  *   1.23 2026-12-24  faster messages (docs/MK09_PERF.md): SYS_REPLYRECV (15: reply and wait for the next request in one call; FS, DISK and TTY use it), one pass over
  *                    the tasks in the scheduler, the switch of the address space looks only at the pages in use.  Kernel 1.9.
+ *   1.24 2026-12-24  osbench (with osbsrv and osbnop): the benchmark that SORA and MK09 share (../bench/osb*, docs/OSBENCH.md).  The kernel is unchanged (1.9).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.23"           /* the system version */
+#define MK09_VERSION    "1.24"           /* the system version */
 #define MK09_KERNEL_VERSION "1.9"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 

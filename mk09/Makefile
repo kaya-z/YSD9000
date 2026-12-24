@@ -91,13 +91,16 @@ $(B)/boot.img: $(foreach m,$(SYSMODS),$(B)/$(m).bin) $(B)/memmap.gen.mk tools/mk
 	$(PYTHON) tools/mkimage.py -o $@ --map $(B)/memmap.gen.mk $(foreach m,$(SYSMODS),$(B)/$(m).bin)
 
 # ---- programs (MX executables): apps/NAME.c -> build/NAME.mx ----
-APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry more time grep life kill mem jwp basic sfptest
+APPS      := sh ls cat echo stty cp mv rm mkdir date df ps hd wc spin stk fstest faults ipcbench dhry osbench osbsrv osbnop more time grep life kill mem jwp basic sfptest
 STACK_sh  := 640
 STACK_jwp := 1200
 STACK_basic := 2000
 OBJS_basic := $(B)/sfpa.o
 OBJS_sfptest := $(B)/sfpa.o
 $(B)/dhry.o: $(TOP)/bench/dhrystone.c
+$(B)/osbench.o: $(TOP)/bench/osbench.c $(TOP)/bench/osbhal.h
+$(B)/osbsrv.o: $(TOP)/bench/osbsrv.c $(TOP)/bench/osbhal.h
+$(B)/osbnop.o: $(TOP)/bench/osbnop.c $(TOP)/bench/osbhal.h
 
 # ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
 # tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);
