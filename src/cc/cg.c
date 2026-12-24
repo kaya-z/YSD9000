@@ -1,10 +1,11 @@
 /* ============================================================
  * YSD9000_poc  src/cc/cg.c
- * Version : 0.1.0
- * Date    : 2026-10-03
+ * Version : 0.1.1
+ * Date    : 2026-12-24
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-20  String literals of 3 characters or more start on an even address (word-wise strcpy / strcmp, lib/strasm.s).
+ *   0.1.1  2026-12-24  -O2: no outgoing argument area for inlined calls; MUL/DIV compute in the destination register.
  * ============================================================ */
 /* ysd-cc: register allocation (linear scan over liveness-derived intervals) and YSD9000 code generation.
  *
@@ -325,6 +326,22 @@ static void gen_muldiv(ir_t *i)
     case IR_MUL: mn = "mul"; break; case IR_DIV: mn = "div"; break; case IR_UDIV: mn = "divu"; break;
     case IR_MOD: mn = "mod"; break; default: mn = "modu"; break;
     }
+    /* -O2: rd may be any register, so compute in the destination itself unless it holds only the second operand */
+    if (opt_level >= 2 && !vspilled(i->dst)) {
+        int d = vr(i->dst), x = i->a, y = i->b;
+        bool y_is_d = !i->bimm && !vspilled(y) && vr(y) == d;
+        if (y_is_d && i->op == IR_MUL) { x = i->b; y = i->a; y_is_d = !vspilled(y) && vr(y) == d; }
+        bool x_is_d = !vspilled(x) && vr(x) == d;
+        if (x_is_d || !y_is_d) {
+            if (!x_is_d) fprintf(O, "\tmov %s,%s\n", rname(d), srcs(x, false, 0));
+            int r = 1;
+            if (i->bimm) fprintf(O, "\tmov r1,#%d\n", i->k);
+            else if (vspilled(y)) fprintf(O, "\tmov r1,%s\n", vmem(y));
+            else r = vr(y);
+            fprintf(O, "\t%s %s,%s\n", mn, rname(d), rname(r));
+            return;
+        }
+    }
     /* b must be a register; compute in r0 always (a in r0, b in a register other than r0) */
     char *A = srcs(i->a, false, 0);
     fprintf(O, "\tmov r0,%s\n", A);
@@ -596,6 +613,11 @@ void cg_function(ir_func_t *f, FILE *out)
         off = (off + al - 1) / al * al;
         sl->off = off;
         off += sl->size;
+    }
+    /* the outgoing argument area: only the calls that are still there need it (inlining removes calls, but not their share of maxout) */
+    if (opt_level >= 2) {
+        f->maxout = 0;
+        for (ir_t *i = f->head; i; i = i->next) if (i->op == IR_CALL && i->nargs * 2 > f->maxout) f->maxout = i->nargs * 2;
     }
     frame_size = f->maxout + ((off + 1) & ~1);
     if (frame_size & 1) frame_size++;
