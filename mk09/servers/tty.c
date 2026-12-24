@@ -2,8 +2,8 @@
 /*
  * tty.c - the console server (TASK 1)
  *
- * Owns the ACIA.  Reads are served from a ring buffer that is filled by polling the ACIA at
- * every timer tick (the ACIA has no interrupt) and whenever a request arrives.
+ * Owns the ACIA.  The receiver interrupt queues the characters in the kernel and wakes this
+ * server (NFY_RX); it takes them into its ring buffer then and whenever a request arrives.
  *
  *   cooked mode (default)  a line editor: echo, BS/DEL erase one character (multi-byte
  *                          characters of UTF-8 / EUC-JP / Shift_JIS as a whole, with the right
@@ -339,7 +339,7 @@ int main(void)
     msg_t m;
     taskinfo_t ti;
 
-    mk_hook(NFY_TICK);
+    /* no mk_hook: the receiver interrupt (NFY_RX) wakes this server; a polling tick cost about 10% of the CPU (1.21) */
     for (;;) {
         if (mk_recv(TID_ANY, &m)) continue;
         if (m.src == TID_HW) {

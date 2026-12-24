@@ -9,7 +9,8 @@
  *   the KERNEL version (MK09_KERNEL_VERSION): raised only when the kernel changes (kernel/, arch/ysd9000, bsp/ysd9000/bsp.c, include/sysnum.h: tasks,
  *       messages, interrupts, the system calls).  A change of the kernel raises both versions.
  * The kernel version of every system version (made when the versions were split, 1.16): 1.0 for 1.0, 1.1 for 1.1, 1.2 for 1.2, 1.3 for 1.3,
- * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock), 1.7 for 1.19 (the storage interrupt: asynchronous disk).
+ * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock), 1.7 for 1.19 (the storage interrupt: asynchronous disk),
+ * 1.8 for 1.21 (the idle task no longer counts as another READY task in the tick fast path).
  * Between these the kernel did not change.
  *
  * The history of the system version:
@@ -54,12 +55,14 @@
  *                    server), ipc_recv / notify know TID_HW as the source to wait for.  Kernel 1.7.
  *   1.20 2026-11-29  the RAM of the machine is 704KB (YSD9000 ISA 0.3.1): the frame pool for programs is 80 frames of 4KB (was 32; frames 20-6F), the RAM block store
  *                    (64 frames) is at 70-AF (was 40-7F).  memmap.mk only; the kernel is unchanged (1.7).
+ *   1.21 2026-12-24  less time in the timer tick: k_schedule does not count the idle task as READY (the fast path was left on every 2nd tick), and the
+ *                    console server no longer hooks the tick to poll the UART (the receiver interrupt wakes it).  Kernel 1.8.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.20"           /* the system version */
-#define MK09_KERNEL_VERSION "1.7"        /* the kernel version */
+#define MK09_VERSION    "1.21"           /* the system version */
+#define MK09_KERNEL_VERSION "1.8"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

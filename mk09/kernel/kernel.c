@@ -357,7 +357,7 @@ u16 k_schedule(void)
     fp_ok = 0;
     if (FASTTICK && c->state == TS_READY && !sleep_any && !resched) {
         fp_hook = hook_task != 0;
-        for (i = 0; i < NTASK; i++)
+        for (i = 1; i < NTASK; i++)                  /* (not the idle task: it is always READY) */
             if (i != cur && tasks[i].state == TS_READY) { alone = 0; break; }
         fp_alone = alone;
         if (cur == 0) { fp_lo = 0; fp_hi = 0xFFFF; }          /* (check_stack does not look at the idle task) */
