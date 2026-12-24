@@ -16,6 +16,8 @@
 \   0.1.0  2026-10-26  SORA has its own version (.sora-ver, 0.2.0), not the version of the project (version.fs).
 \   0.1.0  2026-10-26  Banner lines of at most 80 columns (the HDMI screen wrapped them); "SORA: system halted" at shutdown.
 \   0.1.0  2026-12-02  The banner: the fourth row of the A of the logo is one column to the right (it was shifted left by one).
+\   0.1.0  2026-12-25  The system calls through one table (they were compared one after the other); SYS_GETTID in assembler.
+\   0.1.0  2026-12-25  SORA 0.3.0.
 \ ============================================================
 \ ===========================================================================
 \  SORA: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -68,60 +70,50 @@ include version.fs                 \ generated from src/common/version.h: : .ver
 
 : sys-shutdown ( -- )   me TCB_FLAGS + @ F_SPAWN and 0= if E_PERM ret! exit then  me 1 reg@ bye ;
 
-: dbg-hex ( n -- )  ['] ksim-emit 'emit @ >r 'emit ! h2. r> 'emit ! ;
-: syscall-forth ( -- )
-    [ DEBUG ] [IF]
-      ['] ksim-emit 'emit @ >r 'emit !  ." [" me tid . me 0 reg@ . me 1 reg@ . me 2 reg@ . me 3 reg@ . me 4 reg@ . me 5 reg@ . ." ]" r> 'emit !
-    [THEN]
-    me 0 reg@ case
-        SYS_EXIT       of sys-exit      endof
-        SYS_SLEEP      of sys-sleep     endof
-        SYS_TICKS      of sys-ticks     endof
-        SYS_SPAWN      of sys-spawn     endof
-        SYS_IRQ_ATTACH of sys-irq-attach endof
-        SYS_IRQ_DONE   of sys-irq-done  endof
-        SYS_SBRK       of sys-sbrk      endof
-        SYS_SETSVC     of sys-setsvc    endof
-        SYS_GETSVC     of sys-getsvc    endof
-        SYS_GETTID     of me tid ret!   endof
-        SYS_DEBUG      of sys-debug     endof
-        SYS_KILL       of sys-kill      endof
-        SYS_PS         of sys-ps        endof
-        SYS_EXEC       of sys-exec      endof
-        SYS_PUTDATA    of sys-putdata   endof
-        SYS_GETDATA    of sys-getdata   endof
-        SYS_SETPM      of sys-setpm     endof
-        SYS_REAP       of sys-reap      endof
-        SYS_SETPAGER   of sys-setpager  endof
-        SYS_NEXTFAULT  of sys-nextfault endof
-        SYS_MAPNEW     of sys-mapnew    endof
-        SYS_RESUME     of sys-resume    endof
-        SYS_MEMINFO    of sys-meminfo   endof
-        SYS_FRAMEALLOC of sys-framealloc endof
-        SYS_FRAMEFREE  of sys-framefree endof
-        SYS_FINDVA     of sys-findva    endof
-        SYS_MAPFRAME   of sys-mapframe  endof
-        SYS_ROMREAD    of sys-romread   endof
-        SYS_SHUTDOWN   of sys-shutdown  endof
-        E_INVAL ret!
-    endcase ;
+: sys-inval ( -- )  E_INVAL ret! ;
 
-\ The message calls and SYS_YIELD (numbers 0..5) are handled in assembler (ipc.fs), the others here.
-CODE syscall  ( -- )
-        mov   r1,[v_cur_tcb]
-        mov   r0,[r1+k_tcb_ctx]         ; the system call number
-        cmp   r0,#6
-        jhs   1f
-        shl   r0,#1
-        mov   r0,[r0+y_ipctab]
-        jmp   r0
-1:      st    ip,-[rp]                  ; the others: call the Forth word, back to our caller
-        mov   ip,#y_slow
-        next
-END-CODE
+\ The system calls: a table of code addresses, indexed by the number (the TRAP #0 stub in hal.fs jumps through it).  0..5 (the message calls and SYS_YIELD)
+\ are in ipc.fs, SYS_GETDATA / PUTDATA in loader.fs; most of the others are Forth words.  At the entry r1 = the calling task; every entry ends with NEXT.
 ASM:
+y_gettid:
+        mov   r0,r1                     ; r1 = the calling task
+        sub   r0,#v_tcbs
+        shr   r0,#7
+        st    r0,[r1+k_tcb_ctx]
+        next
         .align 2
-y_slow: .word {syscall-forth}, {exit}
+y_systab:
+        .word y_send, y_recv, y_call, y_reply, y_replyrecv, y_yield
+        .word {sys-exit}           ; 6
+        .word {sys-sleep}          ; 7
+        .word {sys-ticks}          ; 8
+        .word {sys-spawn}          ; 9
+        .word {sys-irq-attach}     ; 10
+        .word {sys-irq-done}       ; 11
+        .word {sys-sbrk}           ; 12
+        .word {sys-setsvc}         ; 13
+        .word {sys-getsvc}         ; 14
+        .word y_gettid             ; 15
+        .word {sys-debug}          ; 16
+        .word {sys-kill}           ; 17
+        .word {sys-ps}             ; 18
+        .word {sys-inval}          ; 19
+        .word {sys-shutdown}       ; 20
+        .word {sys-exec}           ; 21
+        .word y_putdata            ; 22
+        .word y_getdata            ; 23
+        .word {sys-setpm}          ; 24
+        .word {sys-reap}           ; 25
+        .word {sys-setpager}       ; 26
+        .word {sys-nextfault}      ; 27
+        .word {sys-mapnew}         ; 28
+        .word {sys-resume}         ; 29
+        .word {sys-meminfo}        ; 30
+        .word {sys-framealloc}     ; 31
+        .word {sys-framefree}      ; 32
+        .word {sys-findva}         ; 33
+        .word {sys-mapframe}       ; 34
+        .word {sys-romread}        ; 35
 ;ASM
 
 \ A not-present page in a task's lazy heap goes to the pager (memory server); any other fault kills the task.
@@ -134,10 +126,9 @@ y_slow: .word {syscall-forth}, {exit}
 \ within the 4167 clocks of a character even while a long kernel event is in progress.  It never touches kernel data
 \ except rx_flag; the flag is turned into the notification here, with interrupts off, after the event's work.
 : rx-check ( -- )  rx_flag @ if  0 rx_flag !  irq-dev  then ;
-: kernel-event ( -- )
+: kernel-event ( -- )                     \ interrupts and faults (the system calls: xs_trap0 in hal.fs)
     hal-kenter
     k_cause @ case
-        X_TRAP0 of syscall    endof
         X_IRQ0  of irq-timer  endof
         X_IRQ1  of  [ DEBUG ] [IF] ['] ksim-emit 'emit @ >r 'emit ! ." <I" irq1_owner @ ?dup if state@ . then ." >" r> 'emit ! [THEN]  irq-dev    endof
         user-fault
@@ -153,7 +144,7 @@ y_slow: .word {syscall-forth}, {exit}
     idle-addr 0 r@ init-frame
     r@ enq  r> drop ;
 
-: .sora-ver ( -- )  ." 0.2.0" ;          \ the version of SORA (docs/OS.md); the sources carry the version of the project (version.fs)
+: .sora-ver ( -- )  ." 0.3.0" ;          \ the version of SORA (docs/OS.md); the sources carry the version of the project (version.fs)
 : banner ( -- )
     cr
     ."    ____    ___   ____      _    " cr

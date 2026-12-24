@@ -7,6 +7,7 @@
 \   0.1.0  2026-10-03  IRQ1 fast path (UART receive ring), kernel runs with IRQ1 open (hal-kenter/kleave).
 \   0.1.0  2026-10-25  y_resume entry for the scheduler.
 \   0.1.0  2026-10-26  IRQ0 fast path (the timer tick counted in the stub).
+\   0.1.0  2026-12-25  TRAP #0 goes to the code of the system call without the Forth kernel event.
 \ ============================================================
 \ ===========================================================================
 \  HAL for YSD9000_poc: everything machine dependent in the microkernel.
@@ -62,7 +63,6 @@ ASM:
         xstub xs_div0, 6
         xstub xs_bus, 7
         xstub xs_brk, 8
-        xstub xs_trap0, 16
         xstub xs_irq0_full, 32
         xstub xs_irq1_full, 33
 
@@ -167,6 +167,43 @@ t_last: mov   r0,[v_ready_mask]         ; used up: a task of the same class or a
 t_slow: popm  #7
         bra   xs_irq0_full
         xstub xs_bad, 63
+
+; ---- TRAP #0: a system call, the most frequent way into the kernel.  From the stub to its code without the Forth kernel event: the kernel
+; stacks, the interrupt mask (as hal-kenter), the table of the calls (kernel.fs).  The code of the call ends with NEXT, which goes to y_kdone:
+; the end of a kernel event (as hal-kleave, rx-check, schedule).
+        .align 2
+xs_trap0:
+        pushm #0x7FFF
+        mov   r0,[sp+32]                ; saved PSW
+        and   r0,#0x100
+        jeq   y_trapk                   ; a TRAP inside the kernel: fatal
+        mfsr  r0,usp
+        mov   r1,[v_cur_tcb]
+        st    r0,[r1+k_tcb_usp]
+        mov   sp,#__stack_top
+        mov   rp,#__rstack_top
+        clr   tos
+        mov   r0,[v_um_mask]
+        and   r0,#2
+        mtsr  irqmask,r0
+        ei
+        mov   ip,#y_sysend
+        mov   r0,[r1+k_tcb_ctx]         ; the number
+        cmp   r0,#k_nsyscalls
+        jhs   {sys-inval}
+        shl   r0,#1
+        jmp   [r0+y_systab]             ; (r1 = the calling task)
+y_trapk:mov   r0,#k_x_trap0
+        bra   kentry
+y_kdone:di
+        mov   r0,[v_rx_flag]
+        tst   r0,r0
+        jeq   {schedule}
+        mov   ip,#y_rxend               ; a character came while the kernel was running
+        next
+        .align 2
+y_sysend: .word y_kdone
+y_rxend: .word {rx-check}, {schedule}
 
         .align 2
 kentry:                                 ; r0 = cause, frame (r0..r14, pc, psw) is at sp

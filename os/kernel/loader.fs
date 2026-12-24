@@ -9,6 +9,7 @@
 \   0.1.0  2026-10-04  HEAPLO at spawn/exec; prefault in GETDATA/PUTDATA.
 \   0.1.0  2026-10-03  SYS_EXEC, cross-address-space copy (SYS_GETDATA/PUTDATA).
 \   0.1.0  2026-10-03  Program archive location from prog_ppn.
+\   0.1.0  2026-12-25  SYS_GETDATA / SYS_PUTDATA in assembler (the usual case; the Forth words do the rest).
 \ ============================================================
 \ ===========================================================================
 \  SORA program loader: ROM file system (physical 0xB0000) -> new task
@@ -165,6 +166,140 @@ VARIABLE ur-t  VARIABLE ur-need  VARIABLE ur-ok
     r@ me 2 reg@  me 4 reg@  PE_RW  urange-ok?  and 0= if r> drop E_INVAL ret! exit then
     me me 3 reg@  r> me 2 reg@  me 4 reg@  xcopy
     me 4 reg@ ret! ;
+
+\ SYS_GETDATA / SYS_PUTDATA in assembler, for the usual case: the peer waits for our reply, both addresses are even, and every page of the two ranges is
+\ there with the bits it needs.  Anything else (an error, odd addresses, no bytes, a page of a lazy heap without its frame) goes to the Forth words above,
+\ which decide everything again from the start: nothing is changed before the last check here.
+ASM:
+        .text
+        .macro  xpeer                   ; r1 = the calling task; r2 := the TCB of its peer; to the Forth word (r8) when that does not wait for our reply
+        mov   r2,[r1+k_tcb_ctx+2]
+        mov   r0,r2
+        dec   r0
+        cmp   r0,#k_ntasks-1
+        jhs   y_xslow
+        shl   r2,#7
+        add   r2,#v_tcbs
+        mov   r0,[r2+k_tcb_state]
+        cmp   r0,#k_s_reply
+        jne   y_xslow
+        mov   r0,r1
+        sub   r0,#v_tcbs
+        shr   r0,#7
+        cmp   r0,[r2+k_tcb_peer]
+        jne   y_xslow
+        .endm
+        .macro  xpages tcb, addr, need  ; every page of the r3 bytes at \addr is mapped with the bits \need?   clobbers r0, r2, r9
+        mov   r9,r3
+        dec   r9
+        add   r9,\addr
+        cmp   r9,\addr
+        jlo   y_xslow                   ; wrapped around 64 KB
+        shr   r9,#12
+        shl   r9,#1
+        add   r9,\tcb                   ; the entry of the last page (+ TCB_UMAP)
+        mov   r2,\addr
+        shr   r2,#12
+        shl   r2,#1
+        add   r2,\tcb
+1:      mov   r0,[r2+k_tcb_umap]
+        and   r0,#\need
+        cmp   r0,#\need
+        jne   y_xslow
+        add   r2,#2
+        cmp   r2,r9
+        jls   1b
+        .endm
+        .align 2
+y_getdata:                              ; r1 = the calling task (as every entry of the table)
+        mov   r8,#{sys-getdata}
+        xpeer
+        mov   r4,r2                     ; from: the peer, its address in r2
+        mov   r5,[r1+k_tcb_ctx+4]
+        mov   r6,r1                     ; to: us, our address in r3
+        mov   r7,[r1+k_tcb_ctx+6]
+        bra   y_xgo
+y_putdata:
+        mov   r8,#{sys-putdata}
+        xpeer
+        mov   r4,r1
+        mov   r5,[r1+k_tcb_ctx+6]
+        mov   r6,r2
+        mov   r7,[r1+k_tcb_ctx+4]
+y_xgo:  mov   r3,[r1+k_tcb_ctx+8]       ; r3 = bytes, r4 / r5 = source task and address, r6 / r7 = destination
+        tst   r3,r3
+        jeq   y_xslow
+        mov   r0,r5
+        or    r0,r7
+        tst   r0,#1
+        jne   y_xslow
+        xpages r4, r5, k_pe_v
+        xpages r6, r7, k_pe_rw
+2:      mov   r0,r5                     ; the source page into window A, the destination page into window B
+        shr   r0,#12
+        shl   r0,#1
+        add   r0,r4
+        mov   r0,[r0+k_tcb_umap]
+        and   r0,#0xFF
+        or    r0,#k_pe_v
+        mov   r2,#16+k_win_a
+        mapw  r2,r0
+        mov   r0,r7
+        shr   r0,#12
+        shl   r0,#1
+        add   r0,r6
+        mov   r0,[r0+k_tcb_umap]
+        and   r0,#0xFF
+        or    r0,#k_pe_rw
+        mov   r2,#16+k_win_b
+        mapw  r2,r0
+        mov   r0,r5                     ; the offsets in the two pages, and the bytes to the nearer end
+        and   r0,#0x0FFF
+        mov   r1,r7
+        and   r1,#0x0FFF
+        mov   r9,#0x1000
+        cmp   r0,r1
+        jlo   3f
+        sub   r9,r0
+        bra   4f
+3:      sub   r9,r1
+4:      cmp   r9,r3
+        jls   5f
+        mov   r9,r3
+5:      add   r0,#k_wa_addr
+        add   r1,#k_wb_addr
+        sub   r3,r9
+        add   r5,r9
+        add   r7,r9
+        mov   r2,r9                     ; 16 bytes per turn, then the words and the byte that are left
+        shr   r2,#4
+        jeq   7f
+6:      .rept 8
+        mov   r8,[r0]+
+        st    r8,[r1]+
+        .endr
+        dec   r2
+        jne   6b
+7:      mov   r2,r9
+        shr   r2,#1
+        and   r2,#7
+        jeq   9f
+8:      mov   r8,[r0]+
+        st    r8,[r1]+
+        dec   r2
+        jne   8b
+9:      tst   r9,#1                     ; (only the last piece can be odd)
+        jeq   y_xnext
+        ldb   r8,[r0]
+        stb   r8,[r1]
+y_xnext:tst   r3,r3
+        jne   2b
+        mov   r1,[v_cur_tcb]
+        mov   r0,[r1+k_tcb_ctx+8]       ; the result: the bytes
+        st    r0,[r1+k_tcb_ctx]
+        next
+y_xslow:jmp   r8
+;ASM
 
 VARIABLE ex-buf  VARIABLE ex-len  VARIABLE ex-tag
 : hdr-u@ ( off -- w )  ex-buf @ + ldu@ ;          \ the caller's user map is the one loaded while its system call runs

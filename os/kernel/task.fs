@@ -8,6 +8,7 @@
 \   0.1.0  2026-10-04  svc_table for 8 services, new-tcb hands out slots round-robin.
 \   0.1.0  2026-10-03  tcbs for 16 tasks.
 \   0.1.0  2026-10-25  Ready queues and the scheduler (enq, schedule) in assembler.
+\   0.1.0  2026-12-25  schedule: the loop over the 16 page map entries unrolled.
 \ ============================================================
 \ ===========================================================================
 \  SORA tasks: TCB table, ready queues, scheduler
@@ -158,11 +159,11 @@ CODE schedule
         st    r0,[r1+k_tcb_slice]
         lea   r4,[r1+k_tcb_umap]        ; its page map into the hardware
         clr   r2
-7:      mov   r0,[r4]+
+        .rept 16
+        mov   r0,[r4]+
         mapw  r2,r0
         inc   r2
-        cmp   r2,#16
-        jne   7b
+        .endr
         mov   r0,r1
         bra   y_resume
 END-CODE

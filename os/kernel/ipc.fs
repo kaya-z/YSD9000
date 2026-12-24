@@ -236,9 +236,6 @@ y_yield:clr   r0                        ; SYS_YIELD: r0 = 0, to the end of the q
         mov   r5,r1
         call  y_enq
         next
-        .align 2
-y_ipctab:
-        .word y_send, y_recv, y_call, y_reply, y_replyrecv, y_yield
 ;ASM
 
 \ ---- interrupt notification --------------------------------------------------------

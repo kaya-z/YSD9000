@@ -357,6 +357,9 @@ echo "$out" | grep -q "fswtest: PASS ([0-9]* checks" && ok "yfs: fswtest (create
 printf 'run osbench\r' > $B/osb_in.txt
 out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -i $B/osb_in.txt -R 12000000 -c 400000000 -S build/disk.img build/os/kernel.hex 2>&1 | tr -d "\r")
 echo "$out" | grep -q "^osbench: OK" && echo "$out" | grep -q "^proc.run" && ! echo "$out" | grep -qE "ERROR|n/a" && ok "osbench on SORA: all tests ran with the right results" || bad "osbench on SORA" "$out"
+printf 'run xcptest\r' > $B/xcp_in.txt
+out=$(bin/ysd-sim -q -F -P 20000 -sd 8003a -i $B/xcp_in.txt -R 12000000 -c 900000000 -S build/disk.img build/os/kernel.hex 2>&1 | tr -d "\r")
+echo "$out" | grep -q "xcptest: PASS" && ok "SORA: xcptest (GETDATA / PUTDATA: lengths, odd addresses, page borders, errors, untouched heap pages)" || bad "xcptest" "$out"
 python3 tests/yfs_check.py $B/yw.img --expect '/keep=kept\n' --expect '/keepdir/a=A' >$B/ycheck.txt 2>&1 && ok "yfs: the image written by fswtest is consistent (bitmap = extents) and has the files that were left" || bad "yfs_check after fswtest" "$(cat $B/ycheck.txt)"
 cp build/data.img $B/yw2.img
 out=$(wr -R 900000 -L 0xB0000:build/rom.bin -sd 8003a -sdw -S $B/yw2.img)
