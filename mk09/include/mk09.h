@@ -105,6 +105,7 @@ u8  mk_self(void);                          /* own task id                    */
 #define GR_WRITE    0x02    /* the server may write the granted area */
 
 /* privileged calls (tasks started with the PRIV flag: PM, TTY) */
+u8  mk_replyrecv(u8 tid, const msg_t *r, msg_t *m);  /* mk_reply(tid, r) and mk_recv(TID_ANY, m) in one call (the status is the one of the receive) */
 u8  mk_hook(u16 bits);                      /* get NFY_TICK etc. every tick   */
 /* create a task (state NEW) with memory region [lo, hi), first stack pointer 'top', entry
  * point and one argument (passed in X); returns the new task id in *tid */

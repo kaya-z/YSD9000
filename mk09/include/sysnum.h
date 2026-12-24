@@ -16,6 +16,7 @@
 #define SYS_EXIT        12
 #define SYS_SELF        13
 #define SYS_TINFO       14
+#define SYS_REPLYRECV   15      /* reply (B = client, X = message), then receive from anybody (Y = buffer); below 16: the servers that are not privileged use it */
 #define SYS_HOOK        16
 #define SYS_TCREATE     17
 #define SYS_TSTART      18

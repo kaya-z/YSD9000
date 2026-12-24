@@ -99,7 +99,7 @@ s = Sim()
 boot = s.expect('type help', 60) and s.expect(PROMPT, 20)
 
 # ---- boot, the shell and the programs
-check(s.buf.find('MK09: kernel 1.8  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
+check(s.buf.find('MK09: kernel 1.9  TTY DISK FS PM MM started') >= 0 and 'FAT16 mounted' in s.buf, 'the system boots from the SD image: kernel, TTY DISK FS PM start, FAT16 is mounted', s.buf[:400])
 o = s.cmd('ls /')
 check(re.search(r'BIN/\s+DEV/\s+DOC/\s+ETC/\s+INC/\s+LIB/', o) is not None, 'ls / shows the directories of the volume', o)
 o = s.cmd('ls /bin')

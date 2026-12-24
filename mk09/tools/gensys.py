@@ -21,6 +21,7 @@ stubs = {
     'mk_recv':   ('SYS_RECV',  args(1, 2), '        ret\n'),
     'mk_call':   ('SYS_CALL',  args(1, 2), '        ret\n'),
     'mk_reply':  ('SYS_REPLY', args(1, 2), '        ret\n'),
+    'mk_replyrecv': ('SYS_REPLYRECV', args(1, 2, 3), '        ret\n'),
     'mk_notify': ('SYS_NOTIFY', args(1, 2), '        ret\n'),
     'mk_tinfo':  ('SYS_TINFO', args(1, 2), '        ret\n'),
     'mk_tkill':  ('SYS_TKILL', args(1, 2), '        ret\n'),

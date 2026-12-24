@@ -12,6 +12,7 @@ u16 kstack[256];                  /* (word aligned: the stack pointer starts at 
 static u8 space[NTASK][16];             /* the frame of every page of a task (0 = none) */
 static u8 owned[NTASK][16];             /* the frame came from the pool: give it back at the end */
 static u8 io_ok[NTASK];                 /* the I/O page is mapped for this task */
+static u8 top[NTASK];                   /* the highest page of a task (settop) */
 static u8 pool[POOL_N];                 /* 1 = frame in use */
 static u8 bounce[512];                  /* between two tasks */
 
@@ -37,6 +38,13 @@ static void kcopy(u8 *d, const u8 *s, u16 n)
     } else {
         while (n--) *d++ = *s++;
     }
+}
+
+static void settop(u8 tid)
+{
+    u8 p = 14;
+    while (p && !space[tid][p]) p--;
+    top[tid] = p;
 }
 
 static u8 pool_alloc(void)
@@ -106,9 +114,8 @@ static void msgcopy(u8 tid, u16 uaddr, u16 *k, u8 to_user)
     if ((uaddr & 1) || (uaddr & 0xFFF) > 4096 - MSG_SIZE || !fr) { ucopy(tid, uaddr, (u8 *)k, MSG_SIZE, to_user); return; }
     {
         u16 *u = (u16 *)(WIN + (uaddr & 0xFFF)), *d = to_user ? u : k, *sr = to_user ? k : u;
-        u8 n;
         win(fr);
-        for (n = 0; n < MSG_SIZE / 2; n++) d[n] = sr[n];
+        d[0] = sr[0]; d[1] = sr[1]; d[2] = sr[2]; d[3] = sr[3]; d[4] = sr[4];        /* MSG_SIZE = 10 */
     }
 }
 void arch_msg_from_user(u8 tid, void *kdst, u16 uaddr) { msgcopy(tid, uaddr, (u16 *)kdst, 0); }
@@ -151,6 +158,7 @@ u8 arch_space_new(u8 tid, u16 lo, u16 hi, const u8 *fr)
         space[tid][p] = f;
         owned[tid][p] = 1;
     }
+    settop(tid);
     io_ok[tid] = 0;
     return 0;
 }
@@ -183,6 +191,7 @@ void arch_space_boot(u8 tid, u8 io)
             owned[tid][p] = 1;
         }
     }
+    settop(tid);
     io_ok[tid] = io;
 }
 
@@ -191,26 +200,34 @@ void arch_space_idle(void)
     u8 fr = pool_alloc();
     u16 n = (u16)(idle_code_end - idle_code);
     space[0][IDLE_BASE >> 12] = fr;
+    settop(0);
     win(fr);
     kcopy(WIN, idle_code, n);
 }
 
-static u16 cur_e[16];                   /* the entries of the user map as they are loaded now */
-static u8 cur_ok;
+static u8 cur_f[16];                    /* the frames of the user map as they are loaded now */
+static u8 cur_io, cur_top, cur_ok;      /* the I/O page is loaded; the highest page that is loaded; 0: the map is not known yet */
 
-/* load the user map of a task: only the entries that differ from the ones that are loaded (the pages above the programs are 0 in both) */
+/* load the user map of a task: only the entries that differ, up to the highest page of the old and the new task (above it both are 0) */
 void arch_space_switch(u8 tid)
 {
-    u8 p;
-    u16 e;
+    u8 n = top[tid], f;
     const u8 *s = space[tid];
-    if (!cur_ok) { for (p = 0; p < 16; p++) cur_e[p] = 0xFFFF; cur_ok = 1; }
-    for (p = 0; p < 15; p++) {
-        e = s[p] ? (PE_RWX | s[p]) : 0;
-        if (e != cur_e[p]) { cur_e[p] = e; arch_mapw(p, e); }
+    u8 *c = cur_f;
+    u16 p;
+    if (!cur_ok) {                              /* the first time: the map may hold anything (a reset does not clear it) */
+        for (p = 0; p < 16; p++) arch_mapw(p, 0);
+        cur_ok = 1;
     }
-    e = io_ok[tid] ? (PE_RW | IO_FRAME) : 0;
-    if (e != cur_e[15]) { cur_e[15] = e; arch_mapw(15, e); }
+    if (cur_top > n) n = cur_top;
+    cur_top = top[tid];
+    for (p = 0; p <= n; p++) {
+        f = *s++;
+        if (f != *c) { *c = f; arch_mapw(p, f ? (PE_RWX | f) : 0); }
+        c++;
+    }
+    f = io_ok[tid];
+    if (f != cur_io) { cur_io = f; arch_mapw(15, f ? (PE_RW | IO_FRAME) : 0); }
 }
 
 u8 arch_io(u8 tid)

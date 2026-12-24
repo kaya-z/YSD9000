@@ -123,6 +123,7 @@ static u8 sd_write(u16 lo, u16 hi, const u8 *p)
 int main(void)
 {
     msg_t m, r;
+    u8 to = 0, st2;                     /* the client that r is for */
     u8 st;
     u16 e, i;
 
@@ -130,7 +131,9 @@ int main(void)
     hw_write = SD_ID & 1;
     SD_IRQCTRL = 1;                     /* IRQ_EN: an interrupt at the end of every command (sd_wait) */
     for (;;) {
-        if (mk_recv(TID_ANY, &m)) continue;
+        st2 = to ? mk_replyrecv(to, &r, &m) : mk_recv(TID_ANY, &m);
+        to = 0;
+        if (st2) continue;
         if (m.src == TID_HW) continue;
         r.op = E_NOSYS;
         r.a = r.b = r.c = r.d = 0;
@@ -159,7 +162,7 @@ int main(void)
             r.a = 1;
             break;
         }
-        mk_reply(m.src, &r);
+        to = m.src;                             /* the reply r goes out with the next receive */
     }
     return 0;
 }

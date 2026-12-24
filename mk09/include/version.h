@@ -10,7 +10,7 @@
  *       messages, interrupts, the system calls).  A change of the kernel raises both versions.
  * The kernel version of every system version (made when the versions were split, 1.16): 1.0 for 1.0, 1.1 for 1.1, 1.2 for 1.2, 1.3 for 1.3,
  * 1.4 for 1.4 (timer fast path), 1.5 for 1.14 (one-pass pick, send hint, message copy), 1.6 for 1.17 (the 32 bit uptime and the clock), 1.7 for 1.19 (the storage interrupt: asynchronous disk),
- * 1.8 for 1.21 (the idle task no longer counts as another READY task in the tick fast path).
+ * 1.8 for 1.21 (the idle task no longer counts as another READY task in the tick fast path), 1.9 for 1.23 (SYS_REPLYRECV, faster switches).
  * Between these the kernel did not change.
  *
  * The history of the system version:
@@ -59,12 +59,14 @@
  *                    console server no longer hooks the tick to poll the UART (the receiver interrupt wakes it).  Kernel 1.8.
  *   1.22 2026-12-24  dhry 2.0: the benchmark is ../bench/dhrystone.c, the same source as the dhry of SORA (2000 runs without an argument; `-t seconds` is gone).
  *                    The kernel is unchanged (1.8).
+ *   1.23 2026-12-24  faster messages (docs/MK09_PERF.md): SYS_REPLYRECV (15: reply and wait for the next request in one call; FS, DISK and TTY use it), one pass over
+ *                    the tasks in the scheduler, the switch of the address space looks only at the pages in use.  Kernel 1.9.
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.22"           /* the system version */
-#define MK09_KERNEL_VERSION "1.8"        /* the kernel version */
+#define MK09_VERSION    "1.23"           /* the system version */
+#define MK09_KERNEL_VERSION "1.9"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
 #endif

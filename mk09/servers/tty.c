@@ -55,13 +55,16 @@ static void outc(u8 c)
     out(c);
 }
 
+static msg_t rp;                    /* the reply that goes out with the next receive (main) ... */
+static u8 rp_tid;                   /* ... to this client (0 = none) */
+
 static void reply(u8 tid, u8 st, u16 a)
 {
-    msg_t r;
-    r.op = st;
-    r.a = a;
-    r.b = r.c = r.d = 0;
-    mk_reply(tid, &r);
+    if (rp_tid) mk_reply(rp_tid, &rp);  /* (a second reply in one round) */
+    rp_tid = tid;
+    rp.op = st;
+    rp.a = a;
+    rp.b = rp.c = rp.d = 0;
 }
 
 static u8 qcount(void)
@@ -338,10 +341,13 @@ int main(void)
 {
     msg_t m;
     taskinfo_t ti;
+    u8 st;
 
     /* no mk_hook: the receiver interrupt (NFY_RX) wakes this server; a polling tick cost about 10% of the CPU (1.21) */
     for (;;) {
-        if (mk_recv(TID_ANY, &m)) continue;
+        st = rp_tid ? mk_replyrecv(rp_tid, &rp, &m) : mk_recv(TID_ANY, &m);
+        rp_tid = 0;
+        if (st) continue;
         if (m.src == TID_HW) {
             pump();
             try_reader();

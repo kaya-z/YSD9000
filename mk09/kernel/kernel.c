@@ -71,6 +71,8 @@ u16 tickhi;                     /* the high word of the tick count: ticks and ti
 u8  fp_ok, fp_alone, fp_hook, fp_hcnt;   /* fp_hook: a task wants the tick; fp_hcnt: ticks until it gets it (every HOOKDIV-th tick takes the full path) */
 u16 fp_lo, fp_hi;               /* the stack pointer must be in fp_lo .. fp_hi */
 u16 *fp_cpu;                    /* &tasks[cur].cpu */
+static u8 fp_for = 0xFF;        /* the task that fp_lo, fp_hi and fp_cpu are for */
+static u8 others;               /* pick: a task besides the chosen one and the idle task is READY (a task that becomes READY later sets resched) */
 static u8 sleep_any;            /* a task may be asleep (set by SYS_SLEEP, cleared by the tick when it finds none) */
 static u8  hook_task;           /* receives hook_bits at every tick (0 = nobody) */
 static u16 hook_bits;
@@ -291,6 +293,7 @@ static u8 task_create(tcreate_t *p, u16 *tid)
     n->cpu = 0;
     n->lo = p->lo;
     n->hi = p->hi;
+    if (i == fp_for) fp_for = 0xFF;             /* the slot has a new region */
     n->sp = arch_frame_init(i, p->top, p->entry, p->arg);
     *tid = i;
     return E_OK;
@@ -318,17 +321,19 @@ static u8 rrlast[8];            /* the task that ran last, for each priority (ro
  * and nothing more urgent waits (as in MK09 1.1 of sim09) */
 static u8 pick(void)
 {
-    u8 best = NTASK, bp = 255, bd = 255, i, p, d;
+    u8 best = NTASK, bp = 255, bd = 255, i, p, d, n = 0;
     task_t *t = tasks;
 
     for (i = 0; i < NTASK; i++, t++) {          /* one pass: a task is better than the best so far if its priority is better, or the same and it comes sooner after the one that ran last */
         if (t->state != TS_READY) continue;
+        if (i) n++;
         p = t->prio;
         if (p > bp) continue;
         d = (u8)(i - rrlast[p & 7] - 1);
         if (i <= rrlast[p & 7]) d += NTASK;
         if (p < bp || d < bd) { best = i; bp = p; bd = d; }
     }
+    others = n > 1;                             /* (one of them runs; the idle task is chosen only when n is 0) */
     if (best == NTASK) return cur;              /* (cannot happen: the idle task is always READY) */
     t = &tasks[cur];
     if (t->state == TS_READY && slice && t->prio <= bp) return cur;
@@ -351,18 +356,18 @@ static u16 sched_core(void)
 
 u16 k_schedule(void)
 {
-    u16 r = sched_core();
-    task_t *c = &tasks[cur];
-    u8 i, alone = 1;
+    u16 r = sched_core();                       /* (after it the running task is READY and resched is 0) */
     fp_ok = 0;
-    if (FASTTICK && c->state == TS_READY && !sleep_any && !resched) {
+    if (FASTTICK && !sleep_any) {
+        if (cur != fp_for) {                    /* these change only with the task */
+            task_t *c = &tasks[cur];
+            fp_for = cur;
+            if (cur == 0) { fp_lo = 0; fp_hi = 0xFFFF; }          /* (check_stack does not look at the idle task) */
+            else { fp_lo = c->lo + STACKGUARD; fp_hi = c->hi - UFRAME_SIZE; }
+            fp_cpu = &c->cpu;
+        }
         fp_hook = hook_task != 0;
-        for (i = 1; i < NTASK; i++)                  /* (not the idle task: it is always READY) */
-            if (i != cur && tasks[i].state == TS_READY) { alone = 0; break; }
-        fp_alone = alone;
-        if (cur == 0) { fp_lo = 0; fp_hi = 0xFFFF; }          /* (check_stack does not look at the idle task) */
-        else { fp_lo = c->lo + STACKGUARD; fp_hi = c->hi - UFRAME_SIZE; }
-        fp_cpu = &c->cpu;
+        fp_alone = !others;
         fp_ok = 1;
     }
     return r;
@@ -560,6 +565,10 @@ void k_swi(struct frame *f)
     case SYS_CALLG:   r = ipc_send(me, SC_B(f), SC_X(f), M_CALL, (u8)SC_Y(f)); break;
     case SYS_REPLY:   r = ipc_send(me, SC_B(f), SC_X(f), M_REPLY, 0); break;
     case SYS_RECV:    r = ipc_recv(me, SC_B(f), SC_X(f)); break;
+    case SYS_REPLYRECV:                         /* (as after SYS_REPLY, a client that is gone does not matter) */
+        ipc_send(me, SC_B(f), SC_X(f), M_REPLY, 0);
+        r = ipc_recv(me, TID_ANY, SC_Y(f));
+        break;
     case SYS_NOTIFY:  r = notify(SC_B(f), SC_X(f)); break;
     case SYS_COPYFROM: r = grant_copy(me, SC_B(f), SC_X(f), SC_Y(f), SC_U(f), 0); break;
     case SYS_COPYTO:  r = grant_copy(me, SC_B(f), SC_X(f), SC_Y(f), SC_U(f), 1); break;

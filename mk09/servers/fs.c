@@ -62,12 +62,15 @@ static u8 get_path(msg_t *m)
 int main(void)
 {
     msg_t m, r;
+    u8 to = 0, st2;                     /* the client that r is for */
     u16 got, date, freec, clusters, shi, slo;
     u8 st, h, attr, spc;
 
     st = fs_mount();
     for (;;) {
-        if (mk_recv(TID_ANY, &m)) continue;
+        st2 = to ? mk_replyrecv(to, &r, &m) : mk_recv(TID_ANY, &m);
+        to = 0;
+        if (st2) continue;
         if (m.src == TID_HW) continue;
         r.a = r.b = r.c = r.d = 0;
         r.op = E_NOSYS;
@@ -177,7 +180,7 @@ int main(void)
             r.op = E_OK;
             break;
         }
-        mk_reply(m.src, &r);
+        to = m.src;                             /* the reply r goes out with the next receive */
     }
     return 0;
 }
