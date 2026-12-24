@@ -97,6 +97,7 @@ STACK_jwp := 1200
 STACK_basic := 2000
 OBJS_basic := $(B)/sfpa.o
 OBJS_sfptest := $(B)/sfpa.o
+$(B)/dhry.o: $(TOP)/bench/dhrystone.c
 
 # ---- the development tools: the assembler, the linker and the archiver (the programs of mk09/dev: as9.c, ld9.c, ar9.c; they read the same files as the cross
 # tools of ../src, but keep nearly nothing in memory).  dev/hosted_*.c: the C library functions that they need and that MK09 does not have (libhosted.a);

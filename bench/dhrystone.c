@@ -1,9 +1,10 @@
 /* ============================================================
  * YSD9000_poc  bench/dhrystone.c
  * Version : 0.1.0
- * Date    : 2026-10-03
+ * Date    : 2026-12-24
  * History :
  *   0.1.0  2026-10-03  Initial release.
+ *   0.2.0  2026-12-24  Also the body of dhry of MK09 (mk09/apps/dhry.c includes this file with DHRY_MK09); the code of the other builds is unchanged.
  * ============================================================ */
 /*
  *  Dhrystone Benchmark, Version 2.1 (C) -- ANSI-C function prototypes version.
@@ -15,10 +16,15 @@
  *  Build:  make build/dhrystone.hex           (RUNS=... via -DRUNS=n)
  *  Run  :  bin/ysd-sim build/dhrystone.hex
  */
+#ifndef DHRY_MK09                   /* (mk09/apps/dhry.c brings its own) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef OS_USER
+#endif
+#ifdef DHRY_MK09
+#define OS_NAME "MK09"
+#elif defined(OS_USER)
+#define OS_NAME "SORA"
 #include "ysdos.h"                  /* running under SORA in user mode: time with the CPU clock counter */
 #else
 #include "ysd9000.h"                /* bare metal: time with the YSD8002 SW_START/SW_STOP registers */
@@ -101,7 +107,7 @@ int main(void)
 
     printf("\n");
 #ifdef OS_USER
-    printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, SORA user mode\n");
+    printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, " OS_NAME " user mode\n");
 #else
     printf("Dhrystone Benchmark, Version 2.1 (Language: C)  -- YSD9000_poc, bare metal\n");
 #endif

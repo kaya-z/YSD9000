@@ -57,11 +57,13 @@
  *                    (64 frames) is at 70-AF (was 40-7F).  memmap.mk only; the kernel is unchanged (1.7).
  *   1.21 2026-12-24  less time in the timer tick: k_schedule does not count the idle task as READY (the fast path was left on every 2nd tick), and the
  *                    console server no longer hooks the tick to poll the UART (the receiver interrupt wakes it).  Kernel 1.8.
+ *   1.22 2026-12-24  dhry 2.0: the benchmark is ../bench/dhrystone.c, the same source as the dhry of SORA (2000 runs without an argument; `-t seconds` is gone).
+ *                    The kernel is unchanged (1.8).
  */
 #ifndef MK_VERSION_H
 #define MK_VERSION_H
 
-#define MK09_VERSION    "1.21"           /* the system version */
+#define MK09_VERSION    "1.22"           /* the system version */
 #define MK09_KERNEL_VERSION "1.8"        /* the kernel version */
 #define MX_VERSION      1           /* version of the MX executable format */
 
