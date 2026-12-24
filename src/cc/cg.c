@@ -1,11 +1,11 @@
 /* ============================================================
  * YSD9000_poc  src/cc/cg.c
- * Version : 0.1.1
+ * Version : 0.1.0
  * Date    : 2026-12-24
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-20  String literals of 3 characters or more start on an even address (word-wise strcpy / strcmp, lib/strasm.s).
- *   0.1.1  2026-12-24  -O2: no outgoing argument area for inlined calls; MUL/DIV compute in the destination register.
+ *   0.1.0  2026-12-24  -O2: no outgoing argument area for inlined calls; MUL/DIV compute in the destination register.
  * ============================================================ */
 /* ysd-cc: register allocation (linear scan over liveness-derived intervals) and YSD9000 code generation.
  *
