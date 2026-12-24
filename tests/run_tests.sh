@@ -16,6 +16,7 @@
 #   0.1.0  2026-10-04  (mmtest covers sbrk shrink and heap trimming).
 #   0.1.0  2026-10-04  /rom tests.
 #   0.1.0  2026-10-04  UART FIFO tests; legacy tests use -fifo none.
+#   0.1.0  2026-12-24  FPGA tests: make kanji.hex and p8005k.mem before the SDRAM screen tests use them.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -336,7 +337,7 @@ PY
 out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn9k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
 echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
 out=$(bin/ysd-sim -B 59 build/mem/d100.hex 2>&1 | grep "^Measured")
-echo "$out" | grep -q "^Measured: 250523 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 250523 clocks; 252316 before the allocator of ysd-cc spilled by cost; 267416 before TSTZ)" || bad "memory timing: ISA model" "$out"
+echo "$out" | grep -q "^Measured: 248423 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 248423 clocks; 250523 before -O2 MUL in the destination register; 252316 before the allocator of ysd-cc spilled by cost; 267416 before TSTZ)" || bad "memory timing: ISA model" "$out"
 printf 'rom.read = 3\nbogus.key = 1\n' > build/mem/bad.tim
 bin/ysd-sim -q -mem build/mem/bad.tim build/mem/mtime.hex >build/mem/bad.out 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "unknown parameter 'bogus.key'" build/mem/bad.out && ok "ysd-sim -mem: an unknown parameter is refused" || bad "memory timing: bad file" "rc=$rc $(cat build/mem/bad.out)"
@@ -614,6 +615,9 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
         echo "$r" | grep -q "traces identical" && ok "fpga: RTL = simulator, instruction trace of $t ($(echo "$r" | sed 's/.*(\([0-9]*\) instr.*/\1/') instructions)" || bad "fpga: trace $t" "$r"
     done
     mkdir -p build/periph
+    # the kanji image for the model of the SPI flash (fpga/sim/spiflash_model.v: one hex byte per line), and the kanji test program for the SDRAM screen tests
+    python3 -c "open('build/fpga/kanji.hex','w').write(''.join('%02x\\n' % b for b in open('fpga/data/kanji.bin','rb').read()))"
+    python3 fpga/scripts/hex2mem.py build/p8005k.hex build/periph/p8005k.mem
     for t in p8001 p8002 p8003 p8004 p8007 p8007r p8007d p8007s p8007i p8008 p8008b p8008c p8008d p8008e p8008f p8008l p8008w p8008n p8008r p8008v p8f00; do python3 fpga/scripts/hex2mem.py build/$t.hex build/periph/$t.mem; done
     rv() { _t=$1; shift; timeout 300 build/fpga/soc_full/Vysd_soc +rom=build/periph/$_t.mem "$@" 2>&1; }
     out=$(rv p8001 -R 2000 -i build/sd/in20.txt); echo "$out" | grep -q "p8001: PASS" && ok "conformance YSD8001 (RTL): same program as the simulator" || bad "p8001 (RTL)" "$out"
@@ -676,7 +680,6 @@ if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpg
     out=$(rv p8f00); echo "$out" | grep -q "p8f00: PASS" && ok "conformance YSD8F00 RESET (RTL)" || bad "p8f00 (RTL)" "$out"
     make build/p8005.hex >/dev/null 2>&1; python3 fpga/scripts/hex2mem.py build/p8005.hex build/periph/p8005.mem
     out=$(rv p8005 -screen build/p8005.rtl.scr -tmds build/p8005.tmds); cmp -s build/p8005.sim.scr build/p8005.rtl.scr && ok "YSD8005 (RTL): the screen (characters, attributes, cursor) is the same as the simulator's" || bad "p8005 (RTL) screen" "$out"
-    python3 fpga/scripts/hex2mem.py build/p8005k.hex build/periph/p8005k.mem
     out=$(rv p8005k -K fpga/data/kanji.bin -screen build/p8005k.rtl.scr -tmds build/p8005k.tmds); cmp -s build/p8005k.sim.scr build/p8005k.rtl.scr && ok "YSD8005 (RTL): the screen with kanji (decoder, wide characters) is the same as the simulator's" || bad "p8005k (RTL) screen" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005k.rtl.scr build/p8005k.tmds fpga/rtl/ysd8005_font.hex fpga/data/kanji.bin 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols show the kanji glyphs of the image (glyph engine, line buffer) in the right cells" || bad "hdmi_check kanji" "$out"
     out=$(python3 tests/periph/hdmi_check.py build/p8005.rtl.scr build/p8005.tmds fpga/rtl/ysd8005_font.hex 2>&1); echo "$out" | grep -q "hdmi_check: PASS" && ok "YSD8005 (RTL): the TMDS symbols decode to the 640x480 picture of the screen, syncs and DC balance right" || bad "hdmi_check" "$out"
