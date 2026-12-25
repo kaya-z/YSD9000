@@ -6,6 +6,7 @@
 # History :
 #   0.1.0  2026-10-17  Initial release.
 #   0.1.0  2026-10-19  The kanji parts of the YSD8005 (decoder, glyph engine, look-up transfer), the kanji loader and the PSRAM arbiter.
+#   0.1.0  2026-12-25  Modules inside a generate block (gh.hdmi) are found again.
 # ============================================================
 """lutreport.py [BUILD_DIR]: the resource table of the FPGA design, per module, from the Gowin synthesis report
 (build/fpga/tn9k/impl/gwsynthesis/ysd9000_tn9k_syn_rsc.xml) and the totals of the place & route report (…/pnr/ysd9000_tn9k.rpt.txt).
@@ -29,7 +30,7 @@ def fig(node, own):
 
 def find(node, name):
     for sub in node.iter('SubModule'):
-        if sub.get('name') == name: return sub
+        if sub.get('name') == name or sub.get('name', '').endswith('.' + name): return sub      # (a generate block gives gh.hdmi)
     return None
 
 soc = find(rsc, 'soc')

@@ -103,39 +103,42 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 - 検証: Verilator で TMDS の出力を DVI のモニタと同じように復号し、画面の内容とフォントから作った 640 × 480 の画像と一致することを確認した(`tests/periph/hdmi_check.py`)。ボード上の目視は、モニタをつないだ状態で確認すること。
 
 ## 資源(LUT 数など)
-`make fpga-bit` で Gowin の合成と配置配線を通した結果(2026-10-19、YSD8003A と YSD8005(漢字つき)を入れた通常のビットストリーム、`SD_WRITE_EN=1`。読出し専用の `fpga-bit-ro` は SD の部分が少し小さい)。モジュールごとの数は合成(配置配線の前)のレポート `ysd9000_tn9k_syn_rsc.xml` から `fpga/scripts/lutreport.py` が作る(ALU は加算器などを表す Gowin の部品で、LUT と別に数える。LUT + ALU がロジックの使用量)。
+`main` `0bc468c` のソースを Gowin V1.9.11.03 Education で合成、配置配線した結果(2026-12-25、Tang Nano 9K、通常のビットストリーム、CPU 4 MHz、`SD_WRITE_EN=1`)。モジュールごとの数は合成(配置配線の前)のレポート `ysd9000_tn9k_syn_rsc.xml` から `fpga/scripts/lutreport.py` が作る(ALU は加算器などを表す Gowin の部品で、LUT と別に数える。LUT + ALU がロジックの使用量)。
 | 部分 | LUT | ALU | LUT+ALU | FF | BSRAM | SSRAM | DSP |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| CPU YSD9000 (`ysd9000_cpu.v`) | 3270 | 149 | 3419 | 607 | 0 | 24 | 1 |
-| YSD8001 UART (`ysd8001.v`) | 168 | 20 | 188 | 150 | 0 | 4 | - |
-| YSD8002 timer (`ysd8002.v`) | 79 | 96 | 175 | 181 | 0 | 0 | - |
-| YSD8003A SD controller (`ysd8003.v`, `ysd8003_spi.v`) | 640 | 0 | 640 | 284 | 1 | 0 | - |
-| YSD8004 interrupt controller (`ysd8004.v`) | 10 | 0 | 10 | 11 | 0 | 0 | - |
-| YSD8005 HDMI text display (`ysd8005*.v`) | 1484 | 274 | 1758 | 711 | 13 | 4 | - |
-|   terminal (`ysd8005_term.v`) | 863 | 155 | 1018 | 271 | 2 | 0 | - |
-|   display timing (`ysd8005_video.v`) | 113 | 42 | 155 | 128 | 0 | 4 | - |
+| CPU YSD9000 (`ysd9000_cpu.v`) | 3723 | 166 | 3889 | 642 | 0 | 24 | 1 |
+| YSD8001 UART (`ysd8001.v`) | 173 | 20 | 193 | 150 | 0 | 4 | - |
+| YSD8002 timer (`ysd8002.v`) | 76 | 96 | 172 | 181 | 0 | 0 | - |
+| YSD8003A SD controller (`ysd8003.v`, `ysd8003_spi.v`) | 812 | 32 | 844 | 336 | 1 | 0 | - |
+| YSD8004 interrupt controller (`ysd8004.v`) | 8 | 0 | 8 | 11 | 0 | 0 | - |
+| YSD8005 HDMI text display (`ysd8005*.v`) | 1538 | 273 | 1811 | 711 | 13 | 4 | - |
+|   terminal (`ysd8005_term.v`) | 899 | 155 | 1054 | 271 | 2 | 0 | - |
+|   display timing (`ysd8005_video.v`) | 116 | 42 | 158 | 128 | 0 | 4 | - |
 |   TMDS encoders x3 (`ysd8005_tmds.v`) | 105 | 39 | 144 | 33 | 0 | 0 | - |
-|   character decoder (`ysd8005_decode.v`) | 330 | 31 | 361 | 128 | 0 | 0 | - |
-|   glyph engine (`ysd8005_glyph.v`) | 49 | 7 | 56 | 71 | 0 | 0 | - |
+|   character decoder (`ysd8005_decode.v`) | 342 | 30 | 372 | 128 | 0 | 0 | - |
+|   glyph engine (`ysd8005_glyph.v`) | 50 | 7 | 57 | 71 | 0 | 0 | - |
 |   look-up transfer (`ysd8005_xfer.v`) | 3 | 0 | 3 | 42 | 0 | 0 | - |
-|   of YSD8005 itself: CDC, registers, VRAM (3 copies), line buffer, font ROM | 21 | 0 | 21 | 38 | 11 | 0 | - |
-| SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM) | 292 | 31 | 323 | 184 | 12 | 0 | - |
-| PSRAM interface (`psram_if.v`) | 8 | 0 | 8 | 61 | 0 | 0 | - |
-| PSRAM arbiter (`ysd_psram_arb.v`) | 84 | 0 | 84 | 97 | 0 | 0 | - |
-| kanji loader (`ysd8005_loader.v`: SPI flash -> PSRAM) | 188 | 0 | 188 | 128 | 0 | 0 | - |
+|   of YSD8005 itself: CDC, registers, VRAM (3 copies), line buffer, font ROM | 23 | 0 | 23 | 38 | 11 | 0 | - |
+| SoC glue (`ysd_soc.v`: bus, address decode, boot ROM / boot RAM) | 305 | 31 | 336 | 183 | 12 | 0 | - |
+| PSRAM interface (`psram_if.v`) | 96 | 19 | 115 | 119 | 0 | 0 | - |
+| PSRAM arbiter (`ysd_psram_arb.v`) | 84 | 0 | 84 | 98 | 0 | 0 | - |
+| kanji loader (`ysd8005_loader.v`: SPI flash -> PSRAM) | 185 | 0 | 185 | 129 | 0 | 0 | - |
 | PSRAM controller (`psram_controller.v`) | 77 | 14 | 91 | 112 | 0 | 0 | - |
 | top (`tn9k_top.v`: reset, LEDs, clock domains) | 20 | 36 | 56 | 84 | 0 | 0 | - |
-| **合成の合計(配置配線の前)** | 6320 | 620 | 6940 | 2610 | 26 | 32 | 1 |
+| **合成の合計(配置配線の前)** | 7097 | 687 | 7784 | 2756 | 26 | 32 | 1 |
 
 配置配線の後(`ysd9000_tn9k.rpt.txt`、Resource Usage Summary):
-* Logic: 7775/8640(90%)
-* LUT / ALU / ROM16: 7480(6729 LUT, 751 ALU, 0 ROM16)
+* Logic: 8063/8640(94%)
+* LUT / ALU / ROM16: 7871(7084 LUT, 787 ALU, 0 ROM16)
 * SSRAM(RAM16): 32
-* レジスタ(FF): 2688/6480
-* CLS(スライス): 4120/4320(96%)
+* レジスタ(FF): 2756/6771(41%)
+* CLS(スライス): 4169/4320(97%)
 * BSRAM: 26/26(100%)
 * DSP: 0.5/10
-* Fmax(4 MHz 版): CPU 側 23.5 MHz(制約 4 MHz)、PSRAM 側 72.4 MHz(制約 72 MHz。余裕は 0.5%)、画素クロック 49.9 MHz(制約 25.2 MHz)。33.75 MHz 版(論理 87%、CLS 93%): CPU 側 33.76 MHz(制約 33.75 MHz。余裕は 0.04% しかない)、PSRAM 側 68.2 MHz(制約 67.5 MHz)、画素クロック 43.7 MHz。配置は `place_option 1`(`fpga/scripts/build.sh`。既定の 0 では 4 MHz 版の PSRAM 側が 68 MHz で制約を割った)。CPU の状態の併合と 1 ワードの先読み(`docs/PIPELINE.md` の A・B、CPU 0.3.0)で、論理が 7213 → 7683 LUT、4 MHz 版の CPU 側の Fmax が 35.1 MHz から下がった(33.75 MHz 版は命令の取り出しの併合と先読みを外してある)。資源の数値は 4 MHz 版のもの(33.75 MHz 版も論理は同じ)。漢字を入れる前(2026-10-17)は PSRAM 側が 93 MHz だった。
+* Fmax: CPU 側 24.2 MHz(制約 4 MHz)、PSRAM 側 72.66 MHz(制約 72 MHz。余裕は 0.9%)、画素クロック 39.9 MHz(制約 25.2 MHz)。違反(TNS)なし。
+* 2026-10-19 の値(論理 90%、CLS 96%)から、論理が 288 増えた。主に CPU、SD(YSD8003A)、PSRAM 接続(DMA の連続転送)。
+* CPU 33.75 MHz の構成は、今回は合成していない。以前の値(論理 87%、CPU 側の余裕 0.04%)は古い。
+* 配置は `place_option 1`(`fpga/scripts/build.sh`)。
 * BSRAM が 26/26: ブート ROM 4、ブート RAM 8、SD のセクタバッファ 1、YSD8005 のフォント ROM 2・VRAM 2 面 6・端末の入力キュー 2。うち漢字(v0.2)で 3 つ増えた(漢字用の VRAM 3 面目 2、ラインバッファ 1。YSD8005 は計 13)。ブート ROM を 32 KB のままにする(16 個)と YSD8005 が入らない(HDMI を入れる前は ROM 16 + 8 + 1 で 25/26 だった)。
 
 ### メモリ検査(ブート ROM 1.1.0)
@@ -206,3 +209,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.8 | 2026-10-24 | `ysd_soc.v` のパラメータ `HDMI`(0: 画面を作らない)。Verilator のモデル `soc_nh` `soc_baud_nh`(約 2.2 倍速い)。FPGA の合成は変わらない |
 | 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(SORA が起動直後に panic した。SORA だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |
 | 0.3.0 | 2026-11-29 | RAM を 704 KB(00000-AFFFF)に拡張(`psram_if.v` と `ysd_soc.v` の RAM アドレスを 20 ビットに。プログラム ROM の窓は B0000-EFFFF)。ブート ROM のメモリ検査は `OK 704K` |
+| 0.4.0 | 2026-12-25 | 資源と Fmax を現在のソースの値に(論理 94%、CLS 97%、BSRAM 26/26、PSRAM 側 72.66 MHz)。`lutreport.py` が `gh.hdmi` を見つけられなかったのを直した |
