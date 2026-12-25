@@ -4,6 +4,7 @@
 \ Date    : 2026-10-03
 \ History :
 \   0.1.0  2026-10-03  Initial release.
+\   0.1.0  2026-12-25  The combined words of the optimiser of ysd-forth.
 \ ============================================================
 \ ===========================================================================
 \  YSD9000_poc Forth primitives  (machine dependent: written in assembly with CODE)
@@ -481,3 +482,82 @@ CODE (of)       cmp tos,[sp]            \ ( x y -- x | )  equal: drop both, fall
                 mov ip,[ip]
                 next
 END-CODE
+
+\ ---- combined words ------------------------------------------------------------
+\ ysd-forth (-O1, -O2) puts these in the place of frequent sequences; a program does not use them by name.  No headers: they are not in the dictionary.
+noheaders
+CODE (~+)       add tos,[ip]+           \ n +
+                next
+END-CODE
+CODE (~and)     and tos,[ip]+           \ n and
+                next
+END-CODE
+CODE (~or)      or tos,[ip]+            \ n or
+                next
+END-CODE
+CODE (~=)       cmp tos,[ip]+           \ n =
+                seteq tos
+                neg tos
+                next
+END-CODE
+CODE (~v@)      st tos,-[sp]            \ addr @
+                mov tos,[ip]+
+                mov tos,[tos]
+                next
+END-CODE
+CODE (~v!)      mov r0,[ip]+            \ addr !
+                st tos,[r0]
+                mov tos,[sp]+
+                next
+END-CODE
+CODE (~+@)      add tos,[ip]+           \ n + @
+                mov tos,[tos]
+                next
+END-CODE
+CODE (~+c@)     add tos,[ip]+           \ n + c@
+                ldb tos,[tos]
+                next
+END-CODE
+CODE (~+!)      add tos,[ip]+           \ n + !
+                mov r0,[sp]+
+                st r0,[tos]
+                mov tos,[sp]+
+                next
+END-CODE
+CODE (~2*+)     shl tos,#1              \ 2* +
+                add tos,[sp]+
+                next
+END-CODE
+CODE (~0=if)    tst tos,tos             \ 0= if
+                mov tos,[sp]+
+                jeq 1f
+                mov ip,[ip]
+                next
+1:              add ip,#2
+                next
+END-CODE
+CODE (~=if)     cmp tos,[sp]+           \ = if
+                mov tos,[sp]+
+                jeq 1f
+                mov ip,[ip]
+                next
+1:              add ip,#2
+                next
+END-CODE
+CODE (~n=if)    cmp tos,[ip]+           \ n = if
+                mov tos,[sp]+
+                jeq 1f
+                mov ip,[ip]
+                next
+1:              add ip,#2
+                next
+END-CODE
+CODE (~andif)   and tos,[ip]+           \ n and if
+                mov tos,[sp]+
+                jne 1f
+                mov ip,[ip]
+                next
+1:              add ip,#2
+                next
+END-CODE
+headers

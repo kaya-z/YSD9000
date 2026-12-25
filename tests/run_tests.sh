@@ -121,6 +121,20 @@ depth=0 "
 [ "$out" = "$exp" ] && ok "forth: core words, loops, um/mod" || bad "forth hello" "$out"
 make -s build/f_leave.hex >/dev/null 2>&1
 out=$($SIM build/f_leave.hex 2>&1); [ "$(echo "$out" | head -1)" = "hel" ] && ok "forth: leave" || bad "forth leave" "$out"
+mkdir -p build/fopt; ref=; why=
+for o in 0 1 2; do
+    bin/ysd-forth -O$o -I forth -o build/fopt/opt$o.s tests/forth/opt.fs && bin/ysd-as -I forth -o build/fopt/opt$o.o build/fopt/opt$o.s \
+        && make -s build/forth/boot_bare.o build/forth/docol.o && bin/ysd-ld -T os/ld/bare.ld -o build/fopt/opt$o build/forth/boot_bare.o build/forth/docol.o build/fopt/opt$o.o || why="$why build-O$o"
+    out=$($SIM build/fopt/opt$o.hex 2>&1); [ $o = 0 ] && ref=$out
+    [ "$out" = "$ref" ] || why="$why O$o-differs"
+done
+echo "$ref" | grep -q '^depth=0' || why="$why depth"
+[ "$(echo "$ref" | head -1)" = "1007 993 993 3 3 60000 -19 -6 " ] || why="$why O0-values"
+for w in $(sed -n 's/^CODE \((~[^ ]*\) .*/\1/p' forth/prims.fs | sed 's/(/_lp/;s/~/_7e/;s/)/_rp/;s/+/_pl/g;s/@/_at/;s/!/_st/;s/=/_eq/;s/\*/_ml/'); do
+    grep -q "\.word w_$w," build/fopt/opt1.s || grep -q "\.word w_$w\$" build/fopt/opt1.s || why="$why unused:$w"; done
+grep -q '_7e' build/fopt/opt0.s && grep '\.word w_.*_7e' build/fopt/opt0.s | grep -q . && why="$why O0-combines"
+[ -z "$why" ] && ok "forth: the optimiser (-O0, -O1, -O2 give the same results; every combined word is used)" || bad "forth optimiser:$why" "$ref
+$out"
 
 echo "== SORA microkernel (Forth) + user mode C/Forth programs"
 make -s build/os/kernel.hex build/rom.bin >/dev/null 2>build/make.err || { bad "OS build" "$(cat build/make.err)"; }

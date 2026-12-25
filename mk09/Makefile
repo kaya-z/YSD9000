@@ -25,7 +25,8 @@ vpath %.c kernel arch/ysd9000 bsp/ysd9000 servers lib apps apps/jwp apps/basic
 vpath %.s arch/ysd9000 lib
 
 -include $(B)/memmap.gen.mk
-HDRS := $(wildcard include/*.h arch/ysd9000/*.h bsp/ysd9000/*.h) $(B)/memmap.h $(B)/memmap.inc $(B)/sysnum.inc
+# (the compiler and the assembler too: everything is built again when they change)
+HDRS := $(wildcard include/*.h arch/ysd9000/*.h bsp/ysd9000/*.h) $(B)/memmap.h $(B)/memmap.inc $(B)/sysnum.inc $(YCC) $(YAS)
 
 all: $(B)/boot.img $(B)/mk09.img
 
@@ -154,7 +155,7 @@ $(B)/libhosted.a: $(B)/hosted_io.o $(B)/hosted_fmt.o $(B)/hosted_misc.o
 define DEVTOOL
 $(B)/hio_$(1).o: dev/hosted_io.c dev/include/stdio.h $(HDRS) Makefile
 	$(YCC) -c $(OPT) -DHEAPSZ=$$(DEVHEAP_$(1)) $$(if $$(DEVFB_$(1)),-DFBUFSZ=$$(DEVFB_$(1))) $$(if $$(DEVNF_$(1)),-DNFILES=$$(DEVNF_$(1))) -Iinclude -Idev/include -I$(TOP)/lib/include $$< -o $$@
-$(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h dev/irtree.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h
+$(B)/dev_$(1).o: $(or $(DEVSRC_$(1)),dev/$(1)9.c) dev/a9lib.h dev/irtree.h $(wildcard $(TOP)/src/common/*.h) dev/include/stdio.h $(YCC)
 	$(YCC) -c $(or $(DEVOPT_$(1)),$(OPT)) -Dmain=mk_main $$(if $$(DEVFB_$(1)),-DFBUFSZ=$$(DEVFB_$(1))) $(DEVINC) $(DEVINC_$(1)) $$< -o $$@
 $(B)/$(1).mx: $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(B)/mod.ld tools/mkmx.py
 	$(YLD) -T $(B)/mod.ld -f bin -o $(B)/$(1) -m $(B)/$(1).map $(B)/crt0app.o $(B)/dev_$(1).o $(B)/hio_$(1).o $(DEV_LIB) $(B)/libmk.a $(LIBC) $(RT)

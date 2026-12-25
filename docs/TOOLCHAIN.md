@@ -75,12 +75,17 @@
 C コンパイラ側で OS 記述に必要な機能: `interrupt` / `naked` / `section` 属性、ファイルスコープ・インライン asm、`volatile`、関数ポインタ定数テーブルの静的初期化、フリースタンディング(標準ヘッダ不要)。
 
 ## ysd-forth — Forth コンパイラ(Force コンパイラ)
-`ysd-forth [-c] [-nohead] [-I dir] [-o out] file.fs…` — Forth ソースを **DTC アセンブリ**へ翻訳(`-c` で .o まで)。
+`ysd-forth [-c] [-O0|-O1|-O2] [-nohead] [-I dir] [-o out] file.fs…` — Forth ソースを **DTC アセンブリ**へ翻訳(`-c` で .o まで)。
 - コロン定義はスレッデッドコード(`call __docol` + ワード列)、`NEXT = jmp [ip]+`(7 クロック)。
 - `CODE name … END-CODE` / `ASM: … ;ASM` でアセンブラを直接記述。`{word}` はそのワードのラベルに展開。
 - `CONSTANT` は `.equ k_<name>` も出力 → asm からも参照可能。`[IF] [ELSE] [THEN]`、`[ DEBUG ]`、`IMMEDIATE`、`DO/LOOP/+LOOP/LEAVE/UNLOOP`、`BEGIN/WHILE(複数)/REPEAT/UNTIL/AGAIN`、`CASE/OF`、文字列 `."`(`(.")` / `(s")` プリミティブ)、`VARIABLE`、`CREATE`。
 - ヘッダ生成(`[link][flags|len][name]`)で常駐の外部インタプリタ(`forth/outer.fs`)が実行時にワードを検索/コンパイル可能(SORA のシェルが使用)。`-nohead` で省サイズ。
 - レジスタ: データスタック=sp(r15)、rp=r14、ip=r13、w=r12、tos=r11。
+- **最適化**(ソースは普通の Forth のまま。定義の本体を `;` まで溜めて、書き出す前に直す):
+  - `-O0`: ソースの 1 語が 1 セル。
+  - `-O1`: 定数の畳み込み(`5 3 +`、`x 0 +` など)と、よく続く語の列を **1 語の複合語**に置き換える: `n +`、`n and`、`n or`、`n =`、`変数 @`、`変数 !`、`n + @`、`n + c@`、`n + !`、`2* +`、`0= if`、`= if`、`n = if`、`n and if`。複合語は `forth/prims.fs` の `(~…)` という名前の CODE 語で、その語があるときだけ使う。辞書には載らない。分岐の飛び先をまたぐ置き換えはしない。
+  - `-O2`(既定): さらに、短いコロン定義(最適化後に 3 セル以下、分岐・リターンスタック・文字列なし)の呼び出しを本体に展開する。
+  - 新しい複合語を足すときは、`prims.fs` に CODE 語、`forth.c` の `reduce()` に規則、`tests/forth/opt.fs` に使用例を加える(回帰試験は、3 段階の出力が同じことと、全部の複合語が使われたことを確かめる)。
 
 ## その他
 - `ysd-mkfuzixbin` — FUZIX 実行形式のヘッダ付け(`docs/FUZIX.md`)。
@@ -110,3 +115,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.3.7 | 2026-10-21 | `fpga/timing/tn9k.tim` 0.3.0(CPU の状態を併合した RTL に合わせた) |
 | 0.3.8 | 2026-10-22 | `ysd-sim -mem` の見積りは、先読みのある RTL に対して 5% 以内(`study/prefetch.tim`)。先読みなしの RTL(`soc_ps0`)とは `tn9k.tim` で完全に一致 |
 | 0.3.9 | 2026-10-27 | `ysd-cc` のレジスタ割り当て(`src/cc/cg.c`): 足りないとき追い出すのを「寿命が最も長い区間」から「使用回数(ループの深さで 4 倍ずつ重み付け)が最も少ない区間」に。ループ全体で使う変数(インタプリタの `pc` `sp` など)がレジスタに残る。Dhrystone 903 → 908(DMIPS×1000)、MK09 の BASIC は約 1.9 KB 小さくマンデルブローは約 14% 速い |
+| 0.4.0 | 2026-12-25 | `ysd-forth` の最適化(`-O0` `-O1` `-O2`): 定数の畳み込み、複合語、短い語の展開。SORA 0.2.0 のカーネルにかけると `sys.self` が 20%、ファイル操作が 13〜15%、`proc.run` が 14% 速く、1.6 KB 小さい(シミュレータ) |

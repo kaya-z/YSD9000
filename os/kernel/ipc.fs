@@ -8,6 +8,7 @@
 \   0.1.0  2026-10-04  TAG_EXIT notification (take-irq bit 1).
 \   0.1.0  2026-10-03  irq-dev no longer masks the line.
 \   0.1.0  2026-10-25  The message calls and irq-dev in assembler.
+\   0.1.0  2026-12-25  The entries of the calls have Forth names (sys-send ...) for the table in kernel.fs.
 \ ============================================================
 \ ===========================================================================
 \  SORA IPC: synchronous rendezvous messages (tag + 3 words in r2..r5), call/reply, IRQ notification
@@ -19,6 +20,7 @@ $F100 CONSTANT TAG_EXIT                  \ notification to the process server: a
 
 \ The message calls are in assembler.  Conventions inside this block: r1 = the calling task (cur_tcb); r0, r2..r9 are free;
 \ y_enq (task.fs) takes r5.  Every entry ends with NEXT (it is called from the CODE word `syscall`).
+EXTERN sys-send  EXTERN sys-recv  EXTERN sys-call  EXTERN sys-reply  EXTERN sys-replyrecv  EXTERN sys-yield
 ASM:
         .text
         .macro  copymsg from, to        ; the message: r2..r5 of the task `from` to the task `to`
@@ -95,7 +97,7 @@ y_blocksend:
 2:      st    r1,[r3+k_tcb_sendqt]
         ret
 
-y_send: peer_check
+{sys-send}:  peer_check
         alive_check
         mytid
         call  y_rready
@@ -111,7 +113,7 @@ y_sblock:
         call  y_blocksend
         next
 
-y_call: peer_check
+{sys-call}:  peer_check
         alive_check
         mytid
         call  y_rready
@@ -146,16 +148,16 @@ y_replyc:
         clr   r0
         st    r0,[r1+k_tcb_ctx]
         ret
-y_reply:call  y_replyc
+{sys-reply}: call  y_replyc
         next
-y_replyrecv:
+{sys-replyrecv}: 
         mov   r0,[r1+k_tcb_ctx+2]
         cmp   r0,#-1
         jeq   1f
         call  y_replyc
 1:      mov   r2,#-1                    ; receive from anybody
         bra   y_recv1
-y_recv: mov   r2,[r1+k_tcb_ctx+2]       ; the wanted sender
+{sys-recv}:  mov   r2,[r1+k_tcb_ctx+2]       ; the wanted sender
 y_recv1:                                ; r1 = us, r2 = the wanted tid / -1 (any) / 0 (interrupts only)
         cmp   r2,#-1
         jeq   1f
@@ -231,7 +233,7 @@ y_r10:     mov   r4,r3
         st    r0,[r1+k_tcb_state]
         next
 
-y_yield:clr   r0                        ; SYS_YIELD: r0 = 0, to the end of the queue
+{sys-yield}: clr   r0                        ; SYS_YIELD: r0 = 0, to the end of the queue
         st    r0,[r1+k_tcb_ctx]
         mov   r5,r1
         call  y_enq

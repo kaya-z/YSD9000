@@ -18,6 +18,7 @@
 \   0.1.0  2026-12-02  The banner: the fourth row of the A of the logo is one column to the right (it was shifted left by one).
 \   0.1.0  2026-12-25  The system calls through one table (they were compared one after the other); SYS_GETTID in assembler.
 \   0.1.0  2026-12-25  SORA 0.3.0.
+\   0.1.0  2026-12-25  SORA 0.3.1: the table of the system calls is a Forth table (CREATE systab), SYS_GETTID is Forth again.
 \ ============================================================
 \ ===========================================================================
 \  SORA: kernel main.  Image = HAL (asm) + portable Forth kernel.
@@ -72,49 +73,20 @@ include version.fs                 \ generated from src/common/version.h: : .ver
 
 : sys-inval ( -- )  E_INVAL ret! ;
 
-\ The system calls: a table of code addresses, indexed by the number (the TRAP #0 stub in hal.fs jumps through it).  0..5 (the message calls and SYS_YIELD)
-\ are in ipc.fs, SYS_GETDATA / PUTDATA in loader.fs; most of the others are Forth words.  At the entry r1 = the calling task; every entry ends with NEXT.
-ASM:
-y_gettid:
-        mov   r0,r1                     ; r1 = the calling task
-        sub   r0,#v_tcbs
-        shr   r0,#7
-        st    r0,[r1+k_tcb_ctx]
-        next
-        .align 2
-y_systab:
-        .word y_send, y_recv, y_call, y_reply, y_replyrecv, y_yield
-        .word {sys-exit}           ; 6
-        .word {sys-sleep}          ; 7
-        .word {sys-ticks}          ; 8
-        .word {sys-spawn}          ; 9
-        .word {sys-irq-attach}     ; 10
-        .word {sys-irq-done}       ; 11
-        .word {sys-sbrk}           ; 12
-        .word {sys-setsvc}         ; 13
-        .word {sys-getsvc}         ; 14
-        .word y_gettid             ; 15
-        .word {sys-debug}          ; 16
-        .word {sys-kill}           ; 17
-        .word {sys-ps}             ; 18
-        .word {sys-inval}          ; 19
-        .word {sys-shutdown}       ; 20
-        .word {sys-exec}           ; 21
-        .word y_putdata            ; 22
-        .word y_getdata            ; 23
-        .word {sys-setpm}          ; 24
-        .word {sys-reap}           ; 25
-        .word {sys-setpager}       ; 26
-        .word {sys-nextfault}      ; 27
-        .word {sys-mapnew}         ; 28
-        .word {sys-resume}         ; 29
-        .word {sys-meminfo}        ; 30
-        .word {sys-framealloc}     ; 31
-        .word {sys-framefree}      ; 32
-        .word {sys-findva}         ; 33
-        .word {sys-mapframe}       ; 34
-        .word {sys-romread}        ; 35
-;ASM
+: sys-gettid ( -- )  me tid ret! ;
+
+\ The system calls: a table of execution tokens, indexed by the number (the TRAP #0 stub in hal.fs jumps through it).  The first six (messages and
+\ SYS_YIELD) are in assembler (ipc.fs).
+CREATE systab
+    ' sys-send ,         ' sys-recv ,         ' sys-call ,         ' sys-reply ,            \ 0..3
+    ' sys-replyrecv ,    ' sys-yield ,        ' sys-exit ,         ' sys-sleep ,            \ 4..7
+    ' sys-ticks ,        ' sys-spawn ,        ' sys-irq-attach ,   ' sys-irq-done ,         \ 8..11
+    ' sys-sbrk ,         ' sys-setsvc ,       ' sys-getsvc ,       ' sys-gettid ,           \ 12..15
+    ' sys-debug ,        ' sys-kill ,         ' sys-ps ,           ' sys-inval ,            \ 16..19
+    ' sys-shutdown ,     ' sys-exec ,         ' sys-putdata ,      ' sys-getdata ,          \ 20..23
+    ' sys-setpm ,        ' sys-reap ,         ' sys-setpager ,     ' sys-nextfault ,        \ 24..27
+    ' sys-mapnew ,       ' sys-resume ,       ' sys-meminfo ,      ' sys-framealloc ,       \ 28..31
+    ' sys-framefree ,    ' sys-findva ,       ' sys-mapframe ,     ' sys-romread ,          \ 32..35
 
 \ A not-present page in a task's lazy heap goes to the pager (memory server); any other fault kills the task.
 : user-fault ( -- )
@@ -144,7 +116,7 @@ y_systab:
     idle-addr 0 r@ init-frame
     r@ enq  r> drop ;
 
-: .sora-ver ( -- )  ." 0.3.0" ;          \ the version of SORA (docs/OS.md); the sources carry the version of the project (version.fs)
+: .sora-ver ( -- )  ." 0.3.1" ;          \ the version of SORA (docs/OS.md); the sources carry the version of the project (version.fs)
 : banner ( -- )
     cr
     ."    ____    ___   ____      _    " cr

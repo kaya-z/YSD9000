@@ -8,6 +8,7 @@
 \   0.1.0  2026-10-25  y_resume entry for the scheduler.
 \   0.1.0  2026-10-26  IRQ0 fast path (the timer tick counted in the stub).
 \   0.1.0  2026-12-25  TRAP #0 goes to the code of the system call without the Forth kernel event.
+\   0.1.0  2026-12-25  wmove and wfill: 8 words per turn.  TRAP #0 jumps through the Forth table systab.
 \ ============================================================
 \ ===========================================================================
 \  HAL for YSD9000_poc: everything machine dependent in the microkernel.
@@ -192,7 +193,7 @@ xs_trap0:
         cmp   r0,#k_nsyscalls
         jhs   {sys-inval}
         shl   r0,#1
-        jmp   [r0+y_systab]             ; (r1 = the calling task)
+        jmp   [r0+k_systab]             ; (r1 = the calling task)
 y_trapk:mov   r0,#k_x_trap0
         bra   kentry
 y_kdone:di
@@ -333,26 +334,43 @@ CODE kemit        mov r0,tos              \ kernel console: polled YSD8001, LF -
                   stb r0,[0xFC80]
                   next
 END-CODE
-CODE wmove        mov r1,[sp]+            \ ( src dst nwords -- )  word copy
-                  mov r2,[sp]+
-                  tst tos,tos
-                  jeq 2f
-1:                mov r0,[r2]+
-                  st r0,[r1]+
-                  dec tos
-                  jne 1b
-2:                mov tos,[sp]+
-                  next
+CODE wmove        mov r1,[sp]+            \ ( src dst nwords -- )  word copy, 8 words per turn
+                mov r2,[sp]+
+                mov r3,tos
+                shr r3,#3
+                jeq 2f
+1:              .rept 8
+                mov r0,[r2]+
+                st r0,[r1]+
+                .endr
+                dec r3
+                jne 1b
+2:              and tos,#7
+                jeq 4f
+3:              mov r0,[r2]+
+                st r0,[r1]+
+                dec tos
+                jne 3b
+4:              mov tos,[sp]+
+                next
 END-CODE
-CODE wfill        mov r1,[sp]+            \ ( addr nwords val -- )
-                  mov r2,[sp]+
-                  tst r1,r1
-                  jeq 2f
-1:                st tos,[r2]+
-                  dec r1
-                  jne 1b
-2:                mov tos,[sp]+
-                  next
+CODE wfill        mov r1,[sp]+            \ ( addr nwords val -- )  8 words per turn
+                mov r2,[sp]+
+                mov r3,r1
+                shr r3,#3
+                jeq 2f
+1:              .rept 8
+                st tos,[r2]+
+                .endr
+                dec r3
+                jne 1b
+2:              and r1,#7
+                jeq 4f
+3:              st tos,[r2]+
+                dec r1
+                jne 3b
+4:              mov tos,[sp]+
+                next
 END-CODE
 CODE ldu@         ldu r0,[tos]           \ ( uaddr -- v )  read through the user map
                   mov tos,r0

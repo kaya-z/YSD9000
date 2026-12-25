@@ -72,8 +72,6 @@ VARIABLE exq_n  VARIABLE exq_h            \ queued records / index of the oldest
 
 : sys-exit ( -- )   me me 1 reg@ kill-task ;
 
-: sys-yield ( -- )  0 ret!  me enq ;
-
 : sys-sleep ( -- )
     me 1 reg@ ?dup 0= if 0 ret! me enq exit then
     ticks @ + me TCB_WAKE + !
