@@ -3,6 +3,7 @@
 # Version : 0.1.0
 # Date    : 2026-10-12
 # History :
+#   0.2.1  2026-12-25  soc_sdh4, soc_sdh40 (the Tang Nano 20K at 4 MHz, with and without the prefetch).
 #   0.2.0  2026-12-08  lcd (unit test of ysd8009_lcd.v), soc_lcd (the SoC with the SPI panel).
 #   0.1.0  2026-10-25  soc_psf (the folded boot ROM of the board).
 #   0.1.0  2026-10-12  Initial release.
@@ -91,6 +92,18 @@ $(BUILD)/soc_sdh/Vysd_soc: $(SDH_SRC) tb_ps.cpp
 	verilator --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
 	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 \
 	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -CFLAGS -DHAS_SCREEN -Mdir $(BUILD)/soc_sdh $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+
+# the Tang Nano 20K as the board runs it at 4 MHz (soc_sdh with the CPU of the 4 MHz build; `tb_ps -R 18`): soc_sdh4; soc_sdh40 = the same without the prefetch
+# (the numbers that fpga/timing/tn20k.tim describes, docs/MEMTIMING.md)
+SDH4_FLAGS = --cc --exe --build -O2 --public-flat-rw -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY -Wno-UNOPTFLAT \
+	  -I$(abspath $(RTL)) --top-module ysd_soc_ps --prefix Vysd_soc -GBAUD_RST=16\'d59 -GPERIOD_RST=32\'d40000 -GSD_SLOW_DIV=8\'d4 -GSD_FAST_DIV=8\'d0 -GCLK_HZ=32\'d4000000 -GROM_FOLD=1\'b0 -GCPU_MERGE=1\'b1 \
+	  -GROM_FILE=\"build/fpga/bootrom_sim.mem\" -GFONT_FILE=\"fpga/rtl/ysd8005_font.hex\" -CFLAGS -DHAS_SCREEN
+soc_sdh4: $(BUILD)/soc_sdh4/Vysd_soc
+soc_sdh40: $(BUILD)/soc_sdh40/Vysd_soc
+$(BUILD)/soc_sdh4/Vysd_soc: $(SDH_SRC) tb_ps.cpp
+	verilator $(SDH4_FLAGS) -GCPU_PREFETCH=1\'b1 -Mdir $(BUILD)/soc_sdh4 $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
+$(BUILD)/soc_sdh40/Vysd_soc: $(SDH_SRC) tb_ps.cpp
+	verilator $(SDH4_FLAGS) -GCPU_PREFETCH=1\'b0 -Mdir $(BUILD)/soc_sdh40 $(SDH_SRC) $(CURDIR)/tb_ps.cpp -o Vysd_soc
 
 # the SPI panel (ILI9341, docs/YSD8009.md): `make -C fpga/sim lcd` = the unit test of ysd8009_lcd.v (build/fpga/lcd/Vtb_lcd prints tb_lcd PASS);
 # soc_lcd = the SoC with the panel in place of the HDMI screen (the 20K RAM path without the kanji loader; the model of the panel writes the frames: +lcdfile=NAME.ppm)

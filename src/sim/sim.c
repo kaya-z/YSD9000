@@ -12,6 +12,7 @@
  *   0.1.0  2026-10-19  YSD8005 kanji: character decoder (UTF-8, EUC-JP, Shift_JIS, raw), wide characters (-kanji FILE).
  *   0.1.0  2026-10-24  TSTZ (UNARY 11; its E is e.cmp: it writes no register).
  *   0.1.0  2026-10-22  -mem: e.memop (extra clocks for an instruction that reads a memory operand).
+ *   0.1.0  2026-12-25  -mem: prefetch = 2, the prefetch of the RTL (what it hides depends on the kind of the instruction); sdram = 1, open rows and refresh of the SDRAM; sd.read, the access time of the card (Tang Nano 20K: fpga/timing/tn20k.tim).
  *   0.1.0  2026-11-28  YSD8007 NPU model (FFD00..FFD2B, docs/YSD8007.md 0.2): GEMV / ARGMAX / RELU on a 32 KB local memory; rows padded to 8 bytes, the clock counts of the RTL.
  * ============================================================ */
 /* ysd-sim : YSD9000_poc cycle-counting instruction-set simulator.
@@ -387,6 +388,18 @@ static void hd_dump(void)
 /* YSD8004 INTC */
 static struct { uint8_t stat, mask; } intc = { 0, 0x04 };
 
+enum { MT_ROM, MT_BRAM, MT_IO, MT_RAM };               /* the boot ROM (and the program ROM), the boot RAM, the I/O page, the RAM */
+enum { MK_READ, MK_WRITE, MK_WRITE8 };                 /* a read (also a fetch and a byte read), a word write, a byte write */
+static struct {
+    int on;
+    char name[80];
+    int bus[4][3];
+    int prefetch;                                       /* 1: a fetch overlaps the other clocks E of the instruction before it (an estimate of a prefetch queue) */
+    int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc, e_memop;
+    int sdram;                                          /* 1: the open rows and the refresh of the SDRAM of the Tang Nano 20K (sdram_extra) */
+    int sd_read;                                        /* the clocks a card needs before it sends the data of a block (added to every block read) */
+} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1, 0, 0, 0 };
+
 /* YSD8003 storage controller (SD card, SPI mode) -- behaviour of ref/ysd8003_storage_design_v0_3.md (RTL v0.7):
  * 8-bit MMIO at FFCA0..FFCB1, automatic card initialisation after reset (EXEC during it is pended),
  * single-block read (CMD17) for every EXEC (WRITE_SETUP is NOT implemented in the RTL, design doc D-1),
@@ -439,7 +452,7 @@ static void sd_start_exec(void)
     if (!ok) sd.errcode = (disk_img && sd.init_ok) ? SE_RANGE : SE_INIT;
     else if (sd.op_write && opt_sd_ro) { ok = 0; sd.errcode = SE_WPROT; }
     sd.exec_err = !ok; sd.in_flight = 1;
-    sd.exec_end = cycles + (ok ? (sd.op_write ? SD_WRITE_CLK + SD_PROG_CLK : SD_READ_CLK) : SD_ERR_CLK);
+    sd.exec_end = cycles + (ok ? (sd.op_write ? SD_WRITE_CLK + SD_PROG_CLK : SD_READ_CLK + mt.sd_read) : SD_ERR_CLK);
     if (ok && sd.op_write && (int64_t)sd.lba == sd_bad_lba) {         /* injected card fault */
         sd.exec_err = 1; sd.errcode = sd_bad_code;
         sd.exec_end = cycles + SD_WRITE_CLK + (sd_bad_code == SE_WBUSY ? SD_WR_TMO_CLK : 0);    /* a card that stays busy runs into the 250 ms timeout */
@@ -1291,15 +1304,6 @@ static void io_write8(uint32_t pa, uint8_t v)
 /* The clocks of a bus cycle and the non-memory clocks E of an instruction.  Without -mem they are the estimate of docs/ISA.md section 9 (a bus cycle is 2 clocks
  * wherever it goes, E = 1 / 3 / 9 / 18 ...).  With -mem FILE (docs/MEMTIMING.md) every bus cycle costs the clocks of its region and kind, and E is per class: the
  * simulation is then at the level of the memory cycles of an implementation (e.g. the Tang Nano 9K: fpga/timing/tn9k.tim). */
-enum { MT_ROM, MT_BRAM, MT_IO, MT_RAM };               /* the boot ROM (and the program ROM), the boot RAM, the I/O page, the RAM */
-enum { MK_READ, MK_WRITE, MK_WRITE8 };                 /* a read (also a fetch and a byte read), a word write, a byte write */
-static struct {
-    int on;
-    char name[80];
-    int bus[4][3];
-    int prefetch;                                       /* 1: a fetch overlaps the other clocks E of the instruction before it (an estimate of a prefetch queue) */
-    int e_alu, e_bcc_t, e_bcc_n, e_jmp, e_jmp_n, e_call, e_ret, e_mul, e_div, e_push, e_push_n, e_pop, e_pop_n, e_trap, e_update, e_wait, e_cmp, e_lea, e_xchg, e_scc, e_memop;
-} mt = { 0, "", { {2,2,2}, {2,2,2}, {2,2,2}, {2,2,2} }, 0, 1, 3, 1, 3, 1, 3, 3, 9, 18, 1, 1, 1, 1, 20, 0, 1, 1, 1, 1, 1, 0 };
 static inline int mt_class(uint32_t pa)
 {
     if (pa < RAM_SIZE) return MT_RAM;
@@ -1310,12 +1314,55 @@ static inline int mt_class(uint32_t pa)
 static int atrace_sw;                                   /* -atracesw: only between the YSD8002 SW_START and SW_STOP strobes (the measured loop of Dhrystone) */
 static FILE *atrace;                                    /* -atrace FILE: every bus cycle (physical address, kind) for cache studies (docs/CACHE.md) */
 static int pf_slack;                                    /* clocks of the last instruction in which the bus was idle: a prefetch can use them */
+/* prefetch = 2: the clocks of the next fetch that the CPU of the RTL hides (measured, docs/MEMTIMING.md): at most 2, after an instruction that leaves the bus free at its end */
+static int pf_of(int op, int b, int x)
+{
+    switch (op) {
+    case OP_CMP: case OP_TST: return (x == M_REG || x == M_IMM4 || x == M_IMM16) ? 1 : 2;
+    case OP_MOV: case OP_ADD: case OP_ADC: case OP_SUB: case OP_SBC: case OP_AND: case OP_OR: case OP_XOR:
+    case OP_SHL: case OP_SHR: case OP_SAR: case OP_LDB: case OP_LDBS: return 2;
+    case OP_UNARY: return b == U_TSTZ ? 1 : 2;
+    case OP_ST: case OP_STB: return (x == M_POSTINC || x == M_PREDEC) ? 1 : 0;
+    default: return 0;                                  /* multiply, divide, branches, lea, scc, xchg, pushm, popm, system */
+    }
+}
+/* sdram = 1: the open rows and the refresh of fpga/rtl/sdram_ctl.v behind psram_if and the arbiter (SDRAM clock = 18 x the CPU clock).  Returns the CPU clocks that an access
+ * takes more than one that finds its row open.  Times in SDRAM clocks: the request reaches the controller SD_REQ clocks after the CPU's bus request, and an access with an open
+ * row is back at psram_if at SD_HIT; the CPU's clock samples it at 18, so SD_SLACK clocks more cost nothing. */
+#define SD_RATIO 18
+#define SD_REQ   7
+#define SD_HIT   14
+#define SD_REF   440
+#define SD_SLACK (SD_RATIO - 1 - SD_HIT)
+static int sdram_extra(uint32_t pa)
+{
+    static int row[4] = { -1, -1, -1, -1 };             /* the open row of every bank */
+    static uint64_t due = SD_REF, idle;                 /* the next refresh; the controller is free from here on */
+    uint64_t t0 = cycles * SD_RATIO + SD_REQ, t = t0;
+    int late, rw = (int)(pa >> 12), b = (int)((pa >> 10 ^ pa >> 12 ^ pa >> 14 ^ pa >> 16 ^ pa >> 18) & 3);
+    if (due + 2 * SD_REF < t0) { due += (t0 - due) / SD_REF * SD_REF - SD_REF; row[0] = row[1] = row[2] = row[3] = -1; }      /* (a long time without an access) */
+    while (due < t0) {
+        uint64_t s = due + 1 > idle ? due + 1 : idle;
+        int open = row[0] >= 0 || row[1] >= 0 || row[2] >= 0 || row[3] >= 0;
+        if (s > t0) break;                              /* (the access goes first) */
+        idle = s + (open ? 12 : 8);                     /* PRECHARGE ALL, REFRESH */
+        row[0] = row[1] = row[2] = row[3] = -1;
+        due += SD_REF;
+    }
+    if (idle > t) t = idle;
+    if (row[b] != rw) t += row[b] >= 0 ? 6 : 2;         /* (PRECHARGE,) ACTIVATE */
+    row[b] = rw;
+    idle = t + 5;
+    late = (int)(t - t0) - SD_SLACK;
+    return late > 0 ? (late + SD_RATIO - 1) / SD_RATIO : 0;
+}
 static inline int bus_clk(uint32_t pa, int kind, int fetch)
 {
     if (atrace && (!atrace_sw || tmr.sw_busy)) { uint32_t rec = (pa << 3) | (uint32_t)(fetch ? 3 : kind); fwrite(&rec, 4, 1, atrace); }
     if (!mt.on) return 2;
     {
         int c = mt.bus[mt_class(pa)][kind];
+        if (mt.sdram && mt_class(pa) == MT_RAM) c += sdram_extra(pa);
         if (fetch && mt.prefetch && pf_slack > 0) { int h = c < pf_slack ? c : pf_slack; c -= h; pf_slack -= h; }
         return c;
     }
@@ -1331,7 +1378,7 @@ static void mt_load(const char *path)
         { "e.alu", &mt.e_alu }, { "e.bcc_taken", &mt.e_bcc_t }, { "e.bcc_nottaken", &mt.e_bcc_n }, { "e.jmp_taken", &mt.e_jmp }, { "e.jmp_nottaken", &mt.e_jmp_n },
         { "e.call", &mt.e_call }, { "e.ret", &mt.e_ret }, { "e.mul", &mt.e_mul }, { "e.div", &mt.e_div }, { "e.pushm", &mt.e_push }, { "e.pushm_each", &mt.e_push_n }, { "e.popm", &mt.e_pop }, { "e.popm_each", &mt.e_pop_n },
         { "e.cmp", &mt.e_cmp }, { "e.lea", &mt.e_lea }, { "e.xchg", &mt.e_xchg }, { "e.scc", &mt.e_scc },
-        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.memop", &mt.e_memop }, { "e.wait", &mt.e_wait }, { "prefetch", &mt.prefetch },
+        { "e.trap", &mt.e_trap }, { "e.update", &mt.e_update }, { "e.memop", &mt.e_memop }, { "e.wait", &mt.e_wait }, { "prefetch", &mt.prefetch }, { "sdram", &mt.sdram }, { "sd.read", &mt.sd_read },
     };
     FILE *f = fopen(path, "r");
     char line[256];
@@ -1355,7 +1402,7 @@ static void mt_load(const char *path)
             if (!strcmp(key, keys[k].key)) {
                 char *end;
                 long v = strtol(val, &end, 0);
-                if (*end || v < 0 || v > 1000) { fprintf(stderr, "%s:%d: bad value '%s' for %s\n", path, ln, val, key); exit(2); }
+                if (*end || v < 0 || v > (keys[k].p == &mt.sd_read ? 100000 : 1000)) { fprintf(stderr, "%s:%d: bad value '%s' for %s\n", path, ln, val, key); exit(2); }
                 *keys[k].p = (int)v;
                 break;
             }
@@ -1615,7 +1662,7 @@ static void step(void)
 
     if (I_ISBCC(w)) {
         if (cond_true(I_BCOND(w))) { pc = pcn + 2 * I_BDISP(w); E = mt.e_bcc_t; } else { pc = pcn; E = mt.e_bcc_n; }
-        cycles += E; pf_slack = (pc == pcn) ? E : 0;                      /* (a taken branch empties the prefetch) */
+        cycles += E; pf_slack = (mt.prefetch != 2 && pc == pcn) ? E : 0;  /* (a taken branch empties the prefetch) */
         return;
     }
     int op = I_OP5(w), a = I_A(w), b = I_B(w), x = I_X(w);
@@ -1848,7 +1895,7 @@ static void step(void)
         illegal();
     }
     pc = pcn;
-    cycles += E; pf_slack = E;
+    cycles += E; pf_slack = mt.prefetch == 2 ? pf_of(op, b, x) : E;
 }
 
 static void sys_ctl(int a, uint16_t pcn)
@@ -1886,7 +1933,7 @@ static void sys_ctl(int a, uint16_t pcn)
     default: illegal();
     }
     pc = pcn;
-    cycles += E; pf_slack = E;
+    cycles += E; pf_slack = mt.prefetch == 2 ? 0 : E;
 }
 
 /* ----------------------------------------------------------- symbols/profile */

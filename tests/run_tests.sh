@@ -350,6 +350,17 @@ sys.exit(1 if bad or len(m) != len(r) or i == m else 0)                         
 PY
 out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn9k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
 echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl.expected) clocks" && ok "ysd-sim -mem: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl.expected))" || bad "memory timing: Dhrystone" "$out"
+bin/ysd-sim -q -mem fpga/timing/tn20k.tim build/mem/mtime.hex > build/mem/mtime.tn20k.txt 2>&1
+python3 - build/mem/mtime.tn20k.txt tests/mem/mtime_rtl20k.expected <<'PY' && ok "ysd-sim -mem fpga/timing/tn20k.tim: the micro benchmark is within 1% of the RTL with the SDRAM path of the Tang Nano 20K (with the prefetch)" || bad "memory timing 20K: micro benchmark" "$(paste build/mem/mtime.tn20k.txt tests/mem/mtime_rtl20k.expected | head -50)"
+import re, sys
+def rd(f):
+    return {int(m.group(1)): int(m.group(2), 16) for m in (re.match(r'(\d+) ([0-9A-F]{4})', l) for l in open(f)) if m}
+m, r = rd(sys.argv[1]), rd(sys.argv[2])
+bad = [t for t in r if t not in m or abs(((m[t] - r[t] + 32768) % 65536) - 32768) > max(2, r[t] // 100)]       # (SDRAM: the phase of the refresh)
+sys.exit(1 if bad or len(r) != 40 or len(m) != len(r) else 0)
+PY
+out=$(bin/ysd-sim -B 59 -mem fpga/timing/tn20k.tim build/mem/d100.hex 2>&1 | grep "^Measured")
+echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl20k.expected) clocks" && ok "ysd-sim -mem tn20k.tim: 100 runs of Dhrystone take the clocks the RTL takes ($(cat tests/mem/dhry100_rtl20k.expected))" || bad "memory timing 20K: Dhrystone" "$out"
 out=$(bin/ysd-sim -B 59 build/mem/d100.hex 2>&1 | grep "^Measured")
 echo "$out" | grep -q "^Measured: 248423 clocks" && ok "ysd-sim without -mem: the ISA model as before (Dhrystone 100 runs: 248423 clocks; 250523 before -O2 MUL in the destination register; 252316 before the allocator of ysd-cc spilled by cost; 267416 before TSTZ)" || bad "memory timing: ISA model" "$out"
 printf 'rom.read = 3\nbogus.key = 1\n' > build/mem/bad.tim
@@ -621,7 +632,7 @@ else
     bad "mk09: build" "$(tail -5 build/mk09.make.log)"
 fi
 echo "== FPGA: the CPU RTL (fpga/rtl) against the C simulator, and the whole SoC booting the OS (Verilator)"
-if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 soc_sd soc_sdf soc_sdh memtest >>build/fpga.make.log 2>&1; then
+if command -v verilator >/dev/null 2>&1 && make build/fpga/bootrom.mem build/fpga/bootrom_sim.mem >build/fpga.make.log 2>&1 && make -C fpga/sim all soc soc_nh soc_full soc_baud soc_baud_nh soc_ps soc_ps0 soc_sdh4 soc_sd soc_sdf soc_sdh memtest >>build/fpga.make.log 2>&1; then
     for t in isa_test:674 t_arith t_asm t_ctrl t_inline t_long t_misc t_ptr t_regs t_static t_str t_struct t_vararg; do
         n=${t#*:}; [ "$n" = "$t" ] && n=300000; t=${t%%:*}
         make -s build/$t.hex >/dev/null 2>&1             # (a program that is new is not built by anything else)
@@ -746,6 +757,8 @@ PY
         cmp -s build/mem/mtime.rtl_pf.txt tests/mem/mtime_rtl_pf.expected && ok "fpga: soc_ps (the CPU with its prefetch): the micro benchmark gives the numbers in tests/mem/mtime_rtl_pf.expected" || bad "fpga: soc_ps micro benchmark (prefetch)" "$(diff build/mem/mtime.rtl_pf.txt tests/mem/mtime_rtl_pf.expected | head)"
         out=$(timeout 900 build/fpga/soc_ps/Vysd_soc +rom=build/mem/d100.mem -c 5000000 2>/dev/null | grep "^Measured")
         echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl_pf.expected) clocks" && ok "fpga: soc_ps: 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl_pf.expected) clocks with the prefetch" || bad "fpga: soc_ps Dhrystone (prefetch)" "$out"
+        out=$(timeout 900 build/fpga/soc_sdh4/Vysd_soc +rom=build/mem/d100.mem -R 18 -c 5000000 2>/dev/null | grep "^Measured")
+        echo "$out" | grep -q "^Measured: $(cat tests/mem/dhry100_rtl20k.expected) clocks" && ok "fpga: soc_sdh4 (the Tang Nano 20K at 4 MHz): 100 runs of Dhrystone take $(cat tests/mem/dhry100_rtl20k.expected) clocks" || bad "fpga: soc_sdh4 Dhrystone" "$out"
         est=$(bin/ysd-sim -B 59 -mem fpga/timing/study/prefetch.tim build/mem/d100.hex 2>&1 | sed -n 's/^Measured: \([0-9]*\) clocks.*/\1/p')
         python3 -c "import sys; e=int(sys.argv[1] or 0); r=int(open('tests/mem/dhry100_rtl_pf.expected').read()); sys.exit(0 if e and abs(e-r) <= r*0.05 else 1)" "$est" && ok "ysd-sim -mem study/prefetch.tim: Dhrystone $est clocks, within 5% of the RTL with the prefetch" || bad "prefetch estimate" "estimate $est, RTL $(cat tests/mem/dhry100_rtl_pf.expected)"
         # SORA writes to the card (YFS version 2: sdrv BLK_WRITE, fs server) through the RTL of the YSD8003A (CMD24); the image is checked on the host

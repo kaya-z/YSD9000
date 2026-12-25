@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/sim/soc_sdh.v
-// Version : 0.2.0
-// Date    : 2026-11-28
+// Version : 0.2.1
+// Date    : 2026-12-25
 // History :
+//   0.2.1  2026-12-25  Parameter CPU_MERGE.
 //   0.2.0  2026-11-28  The 20K arbiter ysd_sdram_arb.v (the GPU YSD8008 and the picture read as masters), sdram_ctl 0.3.0 (wide access), ysd_soc GPU = 1.
 //   0.1.0  2026-11-28  Initial release.
 // ============================================================
@@ -20,6 +21,7 @@ module ysd_soc_ps #(
     parameter [7:0] SD_FAST_DIV = 8'd1,
     parameter [31:0] CLK_HZ = 32'd33750000,
     parameter CPU_PREFETCH = 1'b0,
+    parameter CPU_MERGE = 1'b0,          // 1: the CPU of the 4 MHz build (soc_sdh4)
     parameter RAM_SEQ = 1'b0
 ) (
     input  wire        clk,
@@ -92,7 +94,7 @@ module ysd_soc_ps #(
     wire [19:0] s_addr_w;
     wire [15:0] s_len, s_data;
     ysd_soc #(.ROM_FILE(ROM_FILE), .BAUD_RST(BAUD_RST), .PERIOD_RST(PERIOD_RST), .FONT_FILE(FONT_FILE), .ROM_FOLD(ROM_FOLD), .SD_WRITE_EN(SD_WRITE_EN),
-              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(1'b0), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
+              .SD_SLOW_DIV(SD_SLOW_DIV), .SD_FAST_DIV(SD_FAST_DIV), .CLK_HZ(CLK_HZ), .CPU_MERGE(CPU_MERGE), .CPU_PREFETCH(CPU_PREFETCH), .RAM_POST(1'b0),
               .HDMI(1'b1), .NPU(1'b1), .GPU(1'b1)) soc (
         .clk(clk), .rst_n(rst_n & sys_ready), .ram_req(ram_req), .ram_we(ram_we), .ram_byte(ram_byte), .ram_addr(ram_addr), .ram_wdata(ram_wdata),
         .ram_ack(ram_ack), .ram_rdata(ram_rdata), .ram_s_go(s_go), .ram_s_addr(s_addr_w), .ram_s_len(s_len), .ram_s_take(s_take), .ram_s_ok(1'b1), .ram_s_seq(s_seq), .ram_s_data(s_data), .ram_s_idle(s_idle), .uart_txd(uart_txd), .uart_rxd(uart_rxd), .sd_cs(sd_cs), .sd_clk(sd_clk), .sd_mosi(sd_mosi),

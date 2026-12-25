@@ -1,0 +1,59 @@
+# ============================================================
+# YSD9000_poc  fpga/timing/tn20k.tim
+# Version : 0.1.0
+# Date    : 2026-12-25
+# History :
+#   0.1.0  2026-12-25  Initial release (the values of tn9k.tim 0.3.0 with the RAM read of the SDRAM, and the prefetch of the CPU).
+# ============================================================
+# Memory-cycle parameters of the Tang Nano 20K build (CPU 4 MHz, SDRAM 72 MHz; `LCD=0 build20k.sh`) for `ysd-sim -mem fpga/timing/tn20k.tim` (docs/MEMTIMING.md).
+# Measured on the RTL with the board's SDRAM path (fpga/sim, soc_sdh40 = without the prefetch); the board's CPU prefetches one word: prefetch = 2.
+name = Tang Nano 20K, CPU 4 MHz, SDRAM 72 MHz (YSD9000_poc RTL, with the prefetch)
+
+# The clocks of one bus cycle (a fetch, a data read or a write) as the CPU sees it: the access time of the memory (bus request to acknowledge: ROM and boot RAM 3,
+# I/O 3, RAM 4 for a read (SDRAM) and 4 for a write; the bus FSM acknowledges in the clock in which the data is there) plus the CPU's own sequencing: 2 clocks for a read, 0 for a write.  A byte read costs the same as a word read.
+rom.read    = 4
+rom.write   = 4
+rom.write8  = 4
+bram.read   = 4
+bram.write  = 2
+bram.write8 = 2
+io.read     = 6
+io.write    = 4
+io.write8   = 4
+ram.read    = 6
+ram.write   = 4
+ram.write8  = 4
+
+# The other clocks of an instruction, E (the ISA model: 1 for most, 3 for a taken branch, 9 for a multiply, 18 for a divide).
+e.alu            = 2
+e.bcc_taken      = 0
+e.bcc_nottaken   = 0
+e.jmp_taken      = 2
+e.jmp_nottaken   = 1
+e.call           = 4
+e.ret            = 3
+e.mul            = 4
+e.div            = 21
+e.update         = 1
+e.memop          = 1
+e.cmp            = 1
+e.lea            = 2
+e.scc            = 2
+e.xchg           = 4
+# PUSHM / POPM step through all 15 register slots (POPM twice); the register itself is one more bus cycle
+e.pushm          = 18
+e.pushm_each     = 2
+e.popm           = 31
+e.popm_each      = 4
+# not measured: the model's own values
+e.trap           = 20
+e.wait           = 1
+
+# the prefetch of the CPU as the RTL does it (compared with soc_sdh4)
+prefetch = 2
+
+# the open rows and the refresh of the SDRAM (one clock more for an access that has to close another row or meets a refresh)
+sdram = 1
+
+# the access time of the SD card: clocks from the command to the data of a block (fitted to osbench fs.read512 / fs.read4k of the board: it is a value of that card)
+sd.read = 3100
