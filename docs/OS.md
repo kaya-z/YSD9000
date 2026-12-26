@@ -1,4 +1,4 @@
-# SORA — YSD9000 マイクロカーネル (v0.16.0)
+# SORA — YSD9000 マイクロカーネル (v0.18.0)
 
 名称「**SORA — Stack-Oriented Resource Arbiter**  
 A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
@@ -14,7 +14,7 @@ A microkernel written in direct-threaded Forth, for YSD9000-POC.」
 ```
 os/hal/     hal.fs boot.s          ベクタ表、トラップ/IRQ エントリ、コンテキスト保存/復帰、MMU 操作
 os/kernel/  defs mem pager task ipc syscall loader kernel
-os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほかの試験(C)/ デモ digits lm(NPU)cube(GPU)/ jwp basic(SD カード)
+os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほかの試験(C)/ デモ digits lm(NPU)cube(GPU)/ jwp basic(SD カード)/ hip(Pascal。`os/user/*.pas`、`docs/PASCAL.md` 8 節)
 ```
 - **メモリ**: 論理 64KB は 4KB×16 ページ。カーネルは KMAP、タスクごとに UMAP(TCB 内 16 エントリ)。
   ユーザ配置: text 0x1000(ROM を XIP、X のみ)、data/bss は私有 RAM ページ(4KB 境界)、stack ページ D/E(USP=0xF000)、page F は I/O(F_IO 権限のドライバのみ)。
@@ -273,3 +273,4 @@ OS 上の Dhrystone は 1,589 D/s(0.90 DMIPS)、ベアメタルは 1,597 D/s(202
 | 0.15.0 | 2026-12-02 | **改版**: 「名称」の節を追加(正式名と由来)。起動表示の例を現在のもの(新しいロゴ、SORA 0.2.0、`process server`、704 KB)に。ROMFS の位置(B0000)、sdrv / fs の書込み、DOS モードの RAM 配置(カーネル 00-05、アーカイブ 30-6F)、制限、性能、権限フラグ(F_MEM / F_NPU / F_GPU と `sd_policy`)を現状に合わせた。ロゴの `A` の 4 行目が 1 桁ずれていたのを直した(`kernel.fs`) |
 | 0.16.0 | 2026-12-25 | **SORA 0.3.0**: システムコールの表引き、`TRAP #0` の直接の経路、`GETDATA` / `PUTDATA` のアセンブラ化、ページ表の書き込みのループを開く(「性能」の節)。試験 `xcptest` / `xcpsrv`。`make build/disk.img` だけで作ると古い `kernel.map` の入口番地を使うことがあった Makefile の依存を直した |
 | 0.17.0 | 2026-12-25 | **SORA 0.3.1**: システムコールの表、`GETTID`、`GETDATA` / `PUTDATA` を Forth に戻した(「性能」の節)。`ysd-forth` の最適化を使う |
+| 0.18.0 | 2026-12-26 | **Pascal のプログラム**を PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`、`build/pas/*.yxe`、`docs/PASCAL.md` 8 節)。コンパイラと実行時ルーチンは MK09 のもの(`mk09/dev`、`mk09/lib`)。SORA の版は 0.3.1 のまま(カーネルは変えていない)。見出しの版が 0.16.0 のままだったのを直した |

@@ -66,7 +66,7 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [MK09 の Pascal 使い方](docs/PASCAL.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [YSD8005(HDMI テキストディスプレイ)](docs/YSD8005.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [MK09 と SORA の Pascal 使い方](docs/PASCAL.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [YSD8005(HDMI テキストディスプレイ)](docs/YSD8005.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
 
 ## 変更履歴
 
@@ -146,3 +146,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.28 | 2026-11-29 | MK09 の版を 1.20 に: RAM 704 KB に合わせ、プログラム用のフレームを 32 → 80 に(`mk09/memmap.mk`。`docs/MK09.md` 0.33.0) |
 | 0.5.29 | 2026-11-29 | 本家 MK09 2.x の移植の見積りを文書に(`docs/MK09_V2_PORT.md` 0.1.0: 差分の大きさ、機能ごとの作業と規模、先に決めること。移植は未決定。`docs/MK09_UPSTREAM.md` 0.5.0) |
 | 0.5.30 | 2026-12-02 | YSD8003A に**ワードポート `SD_DATAW`**(FCB6 / FCB7。16 ビットの 1 回のアクセスでセクタバッファの 2 バイト、`SD_ID` bit2)。ブートローダと SORA の `sdrv` が使う。シミュレータで 1 セクタ 31,188 → 19,166 クロック、起動 17.3 M → 13.1 M クロック(`docs/YSD8003A.md` 0.8、`ysd8003.v` 0.3.0)。Tang Nano 9K は論理 93% なのでワードポートなし(`WORD_PORT = 0`)、20K はあり。シミュレータの `-nowp` は 9K 相当 |
+| 0.5.31 | 2026-12-26 | SORA で Pascal のプログラムを動かす: PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`。`docs/PASCAL.md` 0.2.0) |

@@ -1,6 +1,9 @@
-# MK09 の Pascal 使い方(YSD9000_poc)
+# MK09 と SORA の Pascal 使い方(YSD9000_poc)
 
-MK09(`docs/MK09.md`)の上で、Pascal のプログラムを書いて、コンパイルして、動かす手引き。**版 1.9**。MK09 のシステムの中だけで完結する(PC は要らない)。
+文書の版 0.2.0。Pascal のプログラムを書いて、コンパイルして、動かす手引き。
+
+- **MK09**(`docs/MK09.md`、1.9 以降): MK09 の上でコンパイルする。システムの中だけで完結する(PC は要らない)。1〜7 節。
+- **SORA**(`docs/OS.md`): PC でコンパイルして、SD カードに入れて動かす。**8 節**。言語は MK09 と同じ(5 節)。SORA の上で動くコンパイラはない。
 
 ## 1. 最短の手順(3 ステップ)
 
@@ -174,7 +177,61 @@ python3 mk09/tests/mk09_test.py          # MK09 の上で cc -o /hip /dev/hip.pa
 - 入れ子の手続きを持つ手続きは、変数をすべてメモリに置く(レジスタに載らない)ので少し遅い。入れ子 1 段ごとに `pas1` のスタックを約 0.7 KB 使うので、5 段を超える入れ子は避ける。
 - 型の検査は粗い。整数同士・文字・真偽値・同じ列挙型・ポインタは区別するが、レコードや配列の代入は大きさと要素の型だけを見る。
 
+## 8. SORA で動かす(PC でコンパイルする)
+
+### 8.1 手順
+見本は `os/user/hip.pas`。`os/user/` に置いた `.pas` は、すべて SD カードイメージの `/bin` に入る(Makefile を直さなくてよい)。
+
+1. `os/user/名前.pas` を書く。
+2. PC で `make build/disk.img` を実行し、イメージをカードに書く。シミュレータで試すなら `make run-dos`。
+3. SORA のシェルで `run 名前`。
+
+```
+sora> run hip
+Pascal on SORA
+   2   3   5   7  11  13  17  19  23  29
+10 primes up to 30
+fib(15) = 610
+ ok
+```
+
+コンパイルだけなら `make build/pas/名前.yxe`。エラーは 4.1 節と同じ形で PC の画面に出て、`make` が止まる。`digits` `lm` `ask` `seiyuu` `cube` という名前は使わない(同じ名前のデモがあり、pm が特別な権限を与える)。
+
+### 8.2 中で何が起きているか
+```
+x.pas ─pas1→ .ir ─inl→ .iro ─cg→ .s ─ysd-as→ .o ─ysd-ld→ build/pas/x.yxe
+                                                  ↑ pas_main.o libpas.a libos.a libc.a
+```
+| 部品 | 元 | 役割 |
+|---|---|---|
+| `build/pas/host/` の `pas1` `inl` `cg` | `mk09/dev/`(MK09 と同じソース) | `gcc` で PC 用に作ったコンパイラ |
+| `libpas.a` | `mk09/lib/mk_pasrt.c` `mk_pasnew.c`(MK09 と同じソース) | 実行時ルーチン(`new` を使わないプログラムには、8 KB の領域は付かない) |
+| `pas_main.o` | `os/user/pas_main.c`(SORA だけ) | `main` から Pascal の本体 `mk_main` を呼ぶ。行入力 |
+
+コンパイラ、実行時ルーチン、カーネルのソースは変えていない。
+
+### 8.3 キーボードの入力
+SORA のコンソールは押したキーをそのまま渡す(エコーなし、Enter は CR)。実行時ルーチンは LF で終わる行を待つので、間に `pas_main.c` の行入力を置いた。`mk_pasrt.c` を `-Dgetchar=pas_getchar` でコンパイルしてつなぐ。
+
+| キー | 働き |
+|---|---|
+| Enter(CR、LF、CR LF) | 行の終わり |
+| BS、DEL | 1 文字消す |
+| ^D(行の先頭) | 入力の終わり(`eof` が真になる) |
+| ^C | プログラムを終える(終了コード 130)。**入力を待っているときだけ効く** |
+
+1 行は 80 文字まで。1 バイト文字だけを想定している(漢字は BS で正しく消えない)。
+
+### 8.4 制限
+- `real` `set` `string` `file` はない(5 節)。
+- スタックは 8 KB(`ysd-ld` の既定。2 ページ)。
+- ファイルの読み書きはできない(キーボードと画面だけ)。
+
+### 8.5 試験
+`tests/run_tests.sh` の「Pascal programs on SORA」の節が、`hip` と `tests/pas` の `t_basic` `t_nest` `t_proc` `t_read` を SORA の上で走らせ、`tests/pas/*.out` と比べる。`t_*` は `build/disk.img` には入れず、試験用の `build/pas/disk.img`(`make build/pas/disk.img`)の `/bin` に入れる。
+
 ## 変更履歴
 | 版 | 日付 | 内容 |
 |---|---|---|
 | 0.1.0 | 2026-10-26 | 初版(最短の手順、ソースの作り方、オプション、エラーの読み方、言語の早見表)。MK09 1.9 |
+| 0.2.0 | 2026-12-26 | SORA で動かす手順(8 節): PC でコンパイルして SD カードから `run`。`build/pas`、`os/user/pas_main.c`(行入力)、見本 `os/user/hip.pas`。冒頭に MK09 と SORA の違い |

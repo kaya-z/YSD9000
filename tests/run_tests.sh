@@ -17,6 +17,7 @@
 #   0.1.0  2026-10-04  /rom tests.
 #   0.1.0  2026-10-04  UART FIFO tests; legacy tests use -fifo none.
 #   0.1.0  2026-12-24  FPGA tests: make kanji.hex and p8005k.mem before the SDRAM screen tests use them.
+#   0.1.0  2026-12-26  Pascal programs on SORA.
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -600,6 +601,25 @@ B=build/reboot; mkdir -p $B
 { printf 'reboot\n'; yes '' | head -n 1500; printf 'ps\nshutdown\n'; } > $B/ymk.txt
 out=$(bin/ysd-sim -q -P 40000 -S build/disk.img -i $B/ymk.txt -R 35000000 -c 900000000 build/os/kernel.hex 2>&1 | tr -d "\r")
 [ "$(echo "$out" | grep -c "SORA microkernel")" = "2" ] && [ "$(echo "$out" | grep -c "boot ROM")" = "2" ] && ok "sora: the reboot command resets the system, the loader and the kernel start again" || bad "sora: reboot" "$(echo "$out" | tail -6)"
+echo "== Pascal programs on SORA, compiled on the PC (docs/PASCAL.md section 8: mk09/dev/pas1, inl, cg built for the PC; build/pas)"
+B=build/pas; mkdir -p $B          # (run_par.sh: after the section that makes the card images in build/sd/)
+make -s $B/disk.img >/dev/null 2>$B/make.err || bad "pascal: build" "$(cat $B/make.err)"
+grep -q "a program in Pascal for SORA" os/user/hip.pas && LC_ALL=C grep -aq "Pascal on SORA" build/disk.img && ok "pascal: the sample /bin/hip is on the SD card image" || bad "pascal: hip on build/disk.img"
+# the keys of a terminal: Enter is CR
+{ printf 'run hip\nrun t_basic\nrun t_nest\nrun t_proc\nrun t_read\n'; cat tests/pas/t_read.in; printf 'run t_read\n1X\b2 3\nab\n4\n5\n6\n7\nrun t_read\n1 2\n\003run t_read\n\004ps\nshutdown\n'; } | tr '\n' '\r' > $B/in.txt
+bin/ysd-sim -q -F -R 12000000 -P 20000 -sd 8003a -S $B/disk.img -i $B/in.txt -c 4000000000 build/os/kernel.hex 2>&1 | tr -d '\r\000' > $B/out.txt
+pasrun() { awk -v p="$1" -v k="$2" '/^sora> /{ on = ($0 == "sora> run " p && ++n == k); next } on && $0 != " ok"' $B/out.txt; }      # the output of the k-th "run <program>"
+pasrun hip 1 > $B/hip.got
+printf 'Pascal on SORA\n   2   3   5   7  11  13  17  19  23  29\n10 primes up to 30\nfib(15) = 610\n' | cmp -s - $B/hip.got && ok "sora: hip, the sample in Pascal, runs from the card" || bad "sora: hip" "$(cat $B/hip.got)"
+for t in t_basic t_nest t_proc; do
+    pasrun $t 1 > $B/$t.got; cmp -s tests/pas/$t.out $B/$t.got && ok "sora: Pascal $t writes tests/pas/$t.out" || bad "sora: Pascal $t" "$(diff tests/pas/$t.out $B/$t.got)"
+done
+# t_read: the lines typed are echoed: take them out in their order (each one must be there), the rest is the output
+pasrun t_read 1 | awk 'NR == FNR { q[++n] = $0; next } h < n && $0 == q[h + 1] { h++; next } { print } END { if (h != n) print "no echo of: " q[h + 1] }' tests/pas/t_read.in - > $B/t_read.got
+cmp -s tests/pas/t_read.out $B/t_read.got && ok "sora: Pascal t_read (input with Enter = CR, echo) writes tests/pas/t_read.out" || bad "sora: Pascal t_read" "$(diff tests/pas/t_read.out $B/t_read.got)"
+pasrun t_read 2 | grep -q '^15$' && [ "$(pasrun t_read 3 | tail -1)" != "sum 0" ] && pasrun t_read 3 | grep -q '^3$' && [ "$(pasrun t_read 4 | tail -1)" = "sum 0" ] && [ "$(grep -c ' t_read$' $B/out.txt)" = 4 ] && grep -q "SORA: system halted" $B/out.txt && ok "sora: Pascal line input: backspace, ^C ends the program, ^D is the end of the input" || bad "sora: Pascal line input" "$(tail -40 $B/out.txt)"
+make -s $B/t_err1.yxe >$B/err1.txt 2>&1; [ $? -ne 0 ] && grep -q "j is not declared" $B/err1.txt && [ ! -e $B/t_err1.yxe ] && ok "pascal: a program with errors stops make, the messages name them" || bad "pascal: t_err1" "$(cat $B/err1.txt)"
+
 echo "== NPU digit demo (os/user/digits.c: the NPU window F_NPU, weights /data/digits.bin from tools/npu_digits.py)"
 B=build/digits; mkdir -p $B
 printf 'run /bin/digits\nn\n\nq\nshutdown\n' > $B/in.txt
