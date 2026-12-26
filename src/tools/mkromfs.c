@@ -5,6 +5,7 @@
  * History :
  *   0.1.0  2026-10-03  Initial release.
  *   0.1.0  2026-10-03  -b PPN (physical frame of the archive; DOS-mode archives).
+ *   0.1.0  2026-12-26  an archive that does not fit is an error (program ROM up to 0xEFFFF; RAM archives up to 0xAFFFF).
  * ============================================================ */
 /* ysd-mkromfs : pack YXE user executables into the program ROM image (physical 0xB0000).
  *   usage: ysd-mkromfs [-b PPN] -o rom.bin name=prog.yxe ...      (-b: physical frame of the archive; default 0xB0 = program ROM)
@@ -14,6 +15,8 @@
 #include "../common/util.h"
 
 #define PAGE 4096
+#define ROM_BASE 0xB0000u                                       /* program ROM; RAM is below it */
+#define ROM_END  0xF0000u                                       /* the boot ROM starts here */
 static unsigned rom_page0 = 0xB0;                               /* physical frame the archive will occupy (-b) */
 
 static void p16(uint8_t *p, unsigned v) { p[0] = v & 0xFF; p[1] = v >> 8; }
@@ -61,6 +64,9 @@ int main(int argc, char **argv)
         p16(e + 8, ppn); p16(e + 10, (unsigned)(rom.len - start));
         fprintf(stderr, "romfs: %-8s ppn=0x%02X text=%u data=%u memsz=%u entry=%04X\n", imgs[i].name, ppn, t_size, d_filesz, g16(h + 12), g16(h + 2));
     }
+    unsigned base = rom_page0 * PAGE, limit = base < ROM_BASE ? ROM_BASE : ROM_END;
+    if (rom_page0 >= ROM_END / PAGE || rom.len > limit - base)
+        die("archive too large: %lu bytes at 0x%X, only %u bytes up to 0x%X", (unsigned long)rom.len, base, base < limit ? limit - base : 0, limit - 1);
     FILE *f = fopen(out, "wb");
     if (!f) die("cannot write %s", out);
     fwrite(rom.p, 1, rom.len, f);
