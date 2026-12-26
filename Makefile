@@ -12,6 +12,7 @@
 #   0.1.0  2026-10-04  shmtest, shmchild, shmro.
 #   0.1.0  2026-10-04  memtrim.
 #   0.1.0  2026-10-09  include fuzix/fuzix.mk (FUZIX port).
+#   0.1.0  2026-12-26  Pascal programs for SORA, compiled on the PC (build/pas).
 # ============================================================
 # YSD9000_poc toolchain / libraries / OS
 CC      ?= gcc
@@ -191,14 +192,48 @@ $(BUILD)/uc/basic.yxe: $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o libs os/ld/user.ld
 	$(YLD) -T os/ld/user.ld -f yxe -s 0x1000 -o $@ -m $(BUILD)/uc/basic.map $(BUILD)/lib/crt0_os.o $(BUILD)/uc/basic.o $(BUILD)/uc/sfpa.o $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
 BASICFILES = -a /bin/basic=$(BUILD)/uc/basic.yxe -d /bas $(foreach f,$(notdir $(wildcard mk09/disk/bas/*.bas)),-a /bas/$(f)=mk09/disk/bas/$(f))
 BASICDEPS  = $(BUILD)/uc/basic.yxe $(wildcard mk09/disk/bas/*.bas)
+# Pascal, compiled on the PC (docs/PASCAL.md section 8): the compiler of MK09 (mk09/dev: pas1, inl, cg) built for the PC, its run time (mk09/lib/mk_pasrt.c, mk_pasnew.c)
+# and os/user/pas_main.c (main and the line input).  os/user/<name>.pas (or tests/pas/<name>.pas) -> build/pas/<name>.yxe; every os/user/*.pas goes to /bin/<name> on the SD card
+PASTOOLS = $(addprefix $(BUILD)/pas/host/,pas1 inl cg)
+PASRT    = $(BUILD)/pas/pas_main.o $(BUILD)/pas/libpas.a
+$(BUILD)/pas/host/pas1: mk09/dev/pas1.c
+$(BUILD)/pas/host/inl: mk09/dev/inl9.c
+$(BUILD)/pas/host/cg: mk09/dev/cg9.c
+$(PASTOOLS): $(wildcard mk09/dev/*.h src/common/*.h)
+	@mkdir -p $(BUILD)/pas/host
+	$(CC) -O1 -std=gnu99 -w -I src/common -I mk09/dev -o $@ $(filter %.c,$^)
+$(BUILD)/pas/pas_main.o: os/user/pas_main.c $(YCC) $(YAS) lib/include/*.h
+	@mkdir -p $(BUILD)/pas
+	$(YCC) -c $(OPT) $(CINC) $< -o $@
+$(BUILD)/pas/mk_%.o: mk09/lib/mk_%.c $(YCC) $(YAS) lib/include/*.h
+	@mkdir -p $(BUILD)/pas
+	$(YCC) -c $(OPT) $(CINC) -Dgetchar=pas_getchar $< -o $@
+$(BUILD)/pas/libpas.a: $(BUILD)/pas/mk_pasrt.o $(BUILD)/pas/mk_pasnew.o $(YAR)
+	$(YAR) rc $@ $(BUILD)/pas/mk_pasrt.o $(BUILD)/pas/mk_pasnew.o
+define PASCOMPILE
+	@mkdir -p $(BUILD)/pas
+	$(BUILD)/pas/host/pas1 -o $(BUILD)/pas/$*.ir $<
+	$(BUILD)/pas/host/inl -o $(BUILD)/pas/$*.iro $(BUILD)/pas/$*.ir
+	$(BUILD)/pas/host/cg -o $(BUILD)/pas/$*.s $(BUILD)/pas/$*.iro
+	$(YAS) -o $@ $(BUILD)/pas/$*.s
+endef
+$(BUILD)/pas/%.o: os/user/%.pas $(PASTOOLS) $(YAS)
+	$(PASCOMPILE)
+$(BUILD)/pas/%.o: tests/pas/%.pas $(PASTOOLS) $(YAS)
+	$(PASCOMPILE)
+$(BUILD)/pas/%.yxe: $(BUILD)/pas/%.o $(PASRT) libs os/ld/user.ld $(YLD)
+	$(YLD) -T os/ld/user.ld -f yxe -o $@ -m $(BUILD)/pas/$*.map $(BUILD)/lib/crt0_os.o $< $(PASRT) $(BUILD)/lib/libos.a $(BUILD)/lib/libc.a
+PASPROGS = $(basename $(notdir $(wildcard os/user/*.pas)))
+PASFILES = $(foreach p,$(PASPROGS),-a /bin/$(p)=$(BUILD)/pas/$(p).yxe)
+PASDEPS  = $(foreach p,$(PASPROGS),$(BUILD)/pas/$(p).yxe)
 # files on the SD card (YFS volume): applications that start from the card, a text file, a data file with a known pattern
 $(BUILD)/pat3k.bin: $(YMKDISK)
 	@mkdir -p $(BUILD)
 	$(YMKDISK) -o $@ -p 6
-SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) $(BASICFILES) \
+SDFILES = -a /bin/sdhello=$(BUILD)/uc/sdhello.yxe -a /bin/sdnop=$(BUILD)/uc/sdnop.yxe -a /bin/sdexit=$(BUILD)/uc/sdexit.yxe -a /bin/memuse=$(BUILD)/uc/memuse.yxe -a /bin/memhog=$(BUILD)/uc/memhog.yxe -a /bin/memwild=$(BUILD)/uc/memwild.yxe -a /bin/memtrim=$(BUILD)/uc/memtrim.yxe -a /bin/shmchild=$(BUILD)/uc/shmchild.yxe -a /bin/shmro=$(BUILD)/uc/shmro.yxe -a /bin/sdspin=$(BUILD)/uc/sdspin.yxe -a /bin/sdpriv=$(BUILD)/uc/sdpriv.yxe -a /bin/bad=tests/sd/motd.txt -a /bin/sieve=$(BUILD)/uc/sieve.yxe -a /bin/hello=$(BUILD)/uc/hello.yxe -a /bin/fswtest=$(BUILD)/uc/fswtest.yxe -a /bin/ipcbench=$(BUILD)/uc/ipcbench.yxe $(JWPFILES) $(BASICFILES) $(PASFILES) \
           -a /bin/digits=$(BUILD)/uc/digits.yxe -a /data/digits.bin=$(BUILD)/demo/digits.bin -a /bin/lm=$(BUILD)/uc/lm.yxe -a /data/lm.bin=$(BUILD)/demo/lm.bin -a /bin/ask=$(BUILD)/uc/ask.yxe -a /data/ask.bin=$(BUILD)/demo/ask.bin -a /bin/seiyuu=$(BUILD)/uc/seiyuu.yxe -a /data/seiyuu.bin=$(BUILD)/demo/seiyuu.bin -a /bin/cube=$(BUILD)/uc/cube.yxe -a /bin/fsbench=$(BUILD)/uc/fsbench.yxe -a /bin/osbench=$(BUILD)/uc/osbench.yxe -a /bin/osbsrv=$(BUILD)/uc/osbsrv.yxe -a /bin/osbnop=$(BUILD)/uc/osbnop.yxe -a /bin/xcptest=$(BUILD)/uc/xcptest.yxe -a /bin/xcpsrv=$(BUILD)/uc/xcpsrv.yxe \
           -a /etc/motd=tests/sd/motd.txt -a /data/pat.bin=$(BUILD)/pat3k.bin -d /empty
-SDDEPS  = $(BUILD)/uc/xcptest.yxe $(BUILD)/uc/xcpsrv.yxe $(BUILD)/uc/osbench.yxe $(BUILD)/uc/osbsrv.yxe $(BUILD)/uc/osbnop.yxe $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(BUILD)/demo/lm.bin $(BUILD)/uc/ask.yxe $(BUILD)/demo/ask.bin $(BUILD)/uc/seiyuu.yxe $(BUILD)/demo/seiyuu.bin $(BUILD)/uc/cube.yxe $(BUILD)/uc/fsbench.yxe $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
+SDDEPS  = $(BUILD)/uc/xcptest.yxe $(BUILD)/uc/xcpsrv.yxe $(BUILD)/uc/osbench.yxe $(BUILD)/uc/osbsrv.yxe $(BUILD)/uc/osbnop.yxe $(BUILD)/uc/digits.yxe $(BUILD)/demo/digits.bin $(BUILD)/uc/lm.yxe $(BUILD)/demo/lm.bin $(BUILD)/uc/ask.yxe $(BUILD)/demo/ask.bin $(BUILD)/uc/seiyuu.yxe $(BUILD)/demo/seiyuu.bin $(BUILD)/uc/cube.yxe $(BUILD)/uc/fsbench.yxe $(BUILD)/uc/fswtest.yxe $(BUILD)/uc/ipcbench.yxe $(JWPDEPS) $(BASICDEPS) $(PASDEPS) $(BUILD)/uc/sdhello.yxe $(BUILD)/uc/memtrim.yxe $(BUILD)/uc/shmchild.yxe $(BUILD)/uc/shmro.yxe $(BUILD)/uc/memuse.yxe $(BUILD)/uc/memhog.yxe $(BUILD)/uc/memwild.yxe $(BUILD)/uc/sdexit.yxe $(BUILD)/uc/sdspin.yxe $(BUILD)/uc/sdnop.yxe $(BUILD)/uc/sdpriv.yxe $(BUILD)/uc/sieve.yxe $(BUILD)/uc/hello.yxe tests/sd/motd.txt $(BUILD)/pat3k.bin
 # the NPU digit demo (os/user/digits.c): the weights are trained on the PC (numpy; about 40 s)
 $(BUILD)/demo/digits.bin: tools/npu_digits.py
 	@mkdir -p $(BUILD)/demo
@@ -222,6 +257,10 @@ $(BUILD)/data.img: $(YMKDISK) $(SDDEPS)
 # (kernel.hex: its rule also writes kernel.map, which holds the entry address that ysd-mkdisk puts on the card)
 $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/os/kernel.hex $(BUILD)/rom_dos.bin $(SDDEPS)
 	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) -n "SORA $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
+# the same card with the Pascal programs of tests/pas in /bin (the regression suite and the check on the board)
+PASTESTS = t_basic t_nest t_proc t_read
+$(BUILD)/pas/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/os/kernel.hex $(BUILD)/rom_dos.bin $(SDDEPS) $(foreach p,$(PASTESTS),$(BUILD)/pas/$(p).yxe)
+	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) $(foreach p,$(PASTESTS),-a /bin/$(p)=$(BUILD)/pas/$(p).yxe) -n "SORA $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
 run-dos: $(BUILD)/os/kernel.hex $(BUILD)/disk.img $(YSIM)
 	$(YSIM) -sd 8003a -S $(BUILD)/disk.img $(BUILD)/os/kernel.hex      # (-sd 8003a: the card can be written; add -sdw to keep the changes in the image file)
 run-os: $(BUILD)/os/kernel.hex $(BUILD)/rom.bin $(YSIM)

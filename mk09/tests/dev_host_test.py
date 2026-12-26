@@ -5,7 +5,7 @@ ysd-ld, ysd-ar).  The objects are compared as text (yofnorm.py: sections, symbol
 free), the archives, the images and the maps byte by byte.      Run `make` in the top directory and in mk09/ first.      Run:  tests/dev_host_test.py [-v]
 
 The same programs, built for MK09, are tested on the simulator in tests/mk09_test.py (a few files and the same comparisons)."""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MK = os.path.dirname(HERE)
@@ -121,9 +121,13 @@ run(os.path.join(BIN, 'ysd-ld'), '-T', os.path.join(B, 'mod.ld'), '-f', 'bin', '
 run(sys.executable, os.path.join(MK, 'tools', 'mkmx.py'), os.path.join(work, 'ref.bin'), os.path.join(work, 'ref.map'), os.path.join(work, 'ref.mx'), '--stack', '2000')
 check(ra.returncode == 0 and open(mx, 'rb').read() == open(os.path.join(work, 'ref.mx'), 'rb').read(), 'ld -f mx writes the MX file that tools/mkmx.py makes from the bin file and the map', ra.stderr)
 # errors: undefined symbol, multiple definition, missing entry
+# (the files are copied to the short work directory: ld9 cuts a message at 200 bytes, so a long path of the project would make it differ from ysd-ld)
 errs = []
-for args in (['-T', os.path.join(TOP, 'os', 'ld', 'bare.ld'), os.path.join(B, 'basic.o')], ['-T', os.path.join(B, 'mod.ld'), os.path.join(B, 'crt0app.o'), os.path.join(B, 'crt0app.o')],
-             ['-T', os.path.join(B, 'mod.ld'), '-e', 'nosuch', os.path.join(B, 'crt0app.o')], ['-T', os.path.join(work, 'nosuch.ld'), os.path.join(B, 'crt0app.o')]):
+short = {}
+for f in (os.path.join(TOP, 'os', 'ld', 'bare.ld'), os.path.join(B, 'mod.ld'), os.path.join(B, 'basic.o'), os.path.join(B, 'crt0app.o')):
+    short[os.path.basename(f)] = shutil.copy(f, work)
+bare_ld, mod_ld, basic_o, crt0_o = (short[n] for n in ('bare.ld', 'mod.ld', 'basic.o', 'crt0app.o'))
+for args in (['-T', bare_ld, basic_o], ['-T', mod_ld, crt0_o, crt0_o], ['-T', mod_ld, '-e', 'nosuch', crt0_o], ['-T', os.path.join(work, 'nosuch.ld'), crt0_o]):
     ra = run(os.path.join(BIN, 'ysd-ld'), '-o', os.path.join(work, 'e1'), *args)
     rb = run(tools['ld'], '-o', os.path.join(work, 'e2'), *args)
     if ra.returncode != rb.returncode or ra.stderr.replace(work, '') != rb.stderr.replace(work, ''):
