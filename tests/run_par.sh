@@ -5,6 +5,8 @@
 # Date    : 2026-11-28
 # History :
 #   0.1.0  2026-11-28  Initial release.
+#   0.1.0  2026-12-26  build/fpga/kanji.hex is made by the preparing piece (jNN_0): with an empty build/ a piece read it before it was written.
+#   0.1.0  2026-12-26  Sections that use the kernel or the card image wait for the SD section (with an empty build/ they ran before it was made).
 # ============================================================
 # The regression suite of tests/run_tests.sh, run in parallel.  Run from the project root:  bash tests/run_par.sh   (or: make test-par)
 #   JOBS=8 bash tests/run_par.sh      the number of parallel jobs (default: the number of CPUs)
@@ -40,7 +42,7 @@ function out(k) { return sprintf("%s_%d.sh", pre, k) }
 NR == FNR { if ($0 ~ /^    rv\(\) \{/) rvl = $0; if ($0 ~ /^    rs\(\) \{/) rsl = $0; if ($0 ~ /^    outsi=/) outsil = "    outsi=$(bin/ysd-sim -q build/p8007i.hex 2>&1 | grep \"^p8007i hash\")"; if ($0 ~ /^    outs=\$\(bin\/ysd-sim -q build\/p8007r.hex/) outl = $0; next }
 FNR == 1 { k = 1; f = out(1) }
 FNR == 1 || /^if command -v verilator/ { gsub(/make -C fpga\/sim all/, "make -j8 -C fpga/sim all"); print >> (pre "_0.sh"); next }
-/^    mkdir -p build\/periph$/ || /^    for t in p8001 p8002 / { print >> (pre "_0.sh"); next }
+/^    mkdir -p build\/periph$/ || /^    for t in p8001 p8002 / || /^    python3 -c .*kanji\.hex/ { print >> (pre "_0.sh"); next }
 /^(else|fi)$/ || /SKIP  FPGA tests/ { next }
 /# the RAM path of the Tang Nano 20K|# the HDMI screen on the SDRAM path|soc_sdh\/Vysd_soc|# the board test of the Tang Nano 20K|# the NPU tests as kernels|make build\/p8005.hex|if \[ -n "\$FPGA_LONG" \]/ { k++; f = out(k) }
 { if (!(f in seen)) { seen[f] = 1; print "if :; then" > f; print rvl > f; print rsl > f; if (k > 1) { print outl > f; print outsil > f } }   # (rvl, rsl, outl are defined by then: they come before the first cut)
@@ -80,7 +82,7 @@ for f in $order; do
     if [ "$f" = MK ]; then chain_mk &
     elif [ "$f" = FP ]; then chain_fp &
     elif [ "$f" = "$sdjob" ]; then ( while ! grep -aq '^@@ ' ${prevjob%.sh}.log 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses the files that the section before it makes in build/, e.g. os_in.txt)
-    elif grep -q 'build/sd/' $f; then ( while ! grep -aq '^@@ ' $sdlog 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses files that the SD section makes in build/sd/, e.g. rate1.txt)
+    elif [ "$f" != "$prevjob" ] && grep -q 'build/sd/\|build/os/kernel\|build/disk\.img' $f; then ( while ! grep -aq '^@@ ' $sdlog 2>/dev/null; do sleep 1; done; wrap $f ) &    # (it uses files that the SD section makes: build/sd/ e.g. rate1.txt, the kernel, the card image)
     else wrap $f & fi
 done
 wait
