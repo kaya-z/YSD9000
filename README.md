@@ -1,20 +1,20 @@
 # YSD9000_poc
 
-16bit データ / 20bit アドレス / 16bit 外部バス / 4 MHz の CPU **YSD9000_poc**、周辺 YSD8001(UART)・YSD8002(タイマ)・YSD8003/8003A(SD カード)・YSD8004(割込みコントローラ)・YSD8005(HDMI テキストディスプレイ)、
-ツールチェーン一式、OS 3 種(マイクロカーネル SORA — Stack-Oriented Resource Arbiter、FUZIX の移植、MK09 の移植)、Tang Nano 9K の FPGA 版の一括実装です。シミュレータと実機(FPGA ボード)で同じソフトが動きます。
+16bit データ / 20bit アドレス / 16bit 外部バス / 4 MHz の CPU **YSD9000_poc**、周辺 YSD8001(UART)・YSD8002(タイマ)・YSD8003/8003A(SD カード)・YSD8004(割込みコントローラ)・YSD8005(HDMI テキストディスプレイ)・YSD8007(NPU)・YSD8008(GPU)・YSD8009(SPI 液晶)、
+ツールチェーン一式、OS 3 種(マイクロカーネル SORA — Stack-Oriented Resource Arbiter、FUZIX の移植、MK09 の移植)、FPGA 版(Tang Nano 9K / 20K)の一括実装です。シミュレータと実機(FPGA ボード)で同じソフトが動きます。
 シミュレータまでは全てこのリポジトリ内で完結します(外部依存は C コンパイラと make のみ)。FUZIX のソースは `make fuzix-src` で取得し、FPGA の合成には Gowin IDE が要ります。
 
 | ディレクトリ | 内容 |
 |---|---|
-| `docs/` | ISA.md(命令セット仕様・正本) / TOOLCHAIN.md / ABI.md / OS.md / PERIPHERALS.md / FPGA.md / FUZIX.md / MK09.md / YSD8003A.md / YSD8005.md / FS.md / PM.md / MM.md / FPGA_MAPPING.md(シミュレータの FPGA 写像可能性の監査) / PERFORMANCE.md(性能の検討、Dhrystone) / MEMTIMING.md(メモリサイクルのシミュレーション) / CACHE.md(キャッシュの検討) / PIPELINE.md(パイプライン化の検討) / STRINSN.md(文字列処理命令の検討) / PROGRESS.md |
+| `docs/` | 文書。版と一覧は [文書管理台帳](文書管理台帳.md)。命令セット仕様の正本は [ISA.md](docs/ISA.md) |
 | `ref/` | 元の周辺仕様(YSD8001/8002 RTL, YSD8004 設計書) |
 | `src/as` `src/ld` `src/sim` `src/cc` `src/forth` `src/tools` | アセンブラ、リンカ、シミュレータ、C コンパイラ、Forth コンパイラ、ar/objdump/mkromfs/mkdisk(全て C) |
 | `lib/` | libc 一式(string/stdio/stdlib/ctype/long 演算ランタイム)、crt0(ベアメタル/OS) |
 | `forth/` | Forth ランタイム(DTC 内部インタプリタ、コアワード、常駐外部インタプリタ) |
-| `os/` | SORA: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth)・C ユーザプログラム、SD ブートローダ(`os/hal/sdboot.s`) |
+| `os/` | SORA: HAL(asm)・カーネル(Forth)・サーバ/シェル(Forth と C)・ユーザプログラム(C、Pascal)、SD ブートローダ(`os/hal/sdboot.s`) |
 | `fuzix/` | FUZIX の移植(カーネルの CPU/プラットフォーム部、libc、アプリ、ルートファイルシステム。`docs/FUZIX.md`) |
 | `mk09/` | MK09 マイクロカーネルの移植(カーネル、TTY/DISK/FS/PM サーバ、シェルとコマンド、ツール、テスト。`docs/MK09.md`) |
-| `fpga/` | Tang Nano 9K 版: CPU と SoC の RTL(`rtl/`)、ピンとタイミングの制約、ビルドと書き込みのスクリプト、Verilator のモデル(`sim/`)。`docs/FPGA.md` |
+| `fpga/` | FPGA 版(Tang Nano 9K / 20K): CPU と SoC の RTL(`rtl/`)、ピンとタイミングの制約、ビルドと書き込みのスクリプト、Verilator のモデル(`sim/`)、シミュレータ用の時間定義(`timing/`)、実機の試験(`hwtest/`) |
 | `bench/dhrystone.c` | Dhrystone 2.1 |
 | `tests/` | 回帰テスト(`make test`)。周辺の適合確認(`tests/periph/`)、シミュレータと RTL の比較、3 つの OS |
 
@@ -22,7 +22,7 @@
 
 ```sh
 make            # 全ツール + ライブラリ
-make test       # 回帰テスト一式(並列版は bash tests/run_par.sh、約 7 分) (296 pass。FPGA_LONG=1 make test では、Verilator の RTL による UART ブートと MK09・SORA の書込み・貼り付けも含む)
+make test       # 回帰テスト一式(並列版は bash tests/run_par.sh、約 7 分。406 件。FPGA_LONG=1 で Verilator の長い試験も)
 make run-dos    # SD カードイメージから SORA を読み込んで起動(DOS モード。UART=標準入出力)
 make run-os     # SORA を ROMFS モードで起動 (シェルで: ps / progs / run hello / run sieve / run dhry)
 make fuzix-src && make run-fuzix   # FUZIX(ソースを取得して、イメージを作って起動)
@@ -30,8 +30,29 @@ make run-mk09   # MK09
 bin/ysd-cc -O2 -I lib/include foo.c -o foo.s     # -O0 / -O1 / -O2 (docs/TOOLCHAIN.md). The system (libraries, SORA, FUZIX, MK09) is built with -O2; OPT=-O1 make ... for -O1
 ```
 
-ベアメタルの Dhrystone(`build/dhrystone.hex`)はシミュレータで `bin/ysd-sim -D 2000 build/dhrystone.hex`。
-結果(4 MHz): `-O2`(既定)で 約 1496 Dhrystones/s ≈ 0.85 DMIPS(DMIPS/MHz 0.21)、`-O1` では 約 1249 Dhrystones/s ≈ 0.71 DMIPS(`strcpy` / `strcmp` を手書きアセンブラにする前は 1277 と 966。`docs/PERFORMANCE.md`)。SORA ユーザモード上では 約 766 D/s(`-O1`)。これはシミュレータの見積りサイクルモデル上の値で、RTL 実測値ではありません(docs/ISA.md §9.0)。
+## 性能(Dhrystone 2.1、4 MHz、`-O2`)
+
+ベアメタル版は `bin/ysd-sim -D 2000 build/dhrystone.hex`。`-mem fpga/timing/tn20k.tim`(または `tn9k.tim`)を付けると実装のメモリサイクルで動きます([MEMTIMING.md](docs/MEMTIMING.md))。
+
+| 実行のしかた | Dhrystones/s | 出どころ |
+|---|--:|---|
+| ベアメタル、`-mem` なし(ISA の見積り。実装より速い) | 1,611 | シミュレータ |
+| ベアメタル、Tang Nano 20K | 1,023 | シミュレータ(`tn20k.tim`) |
+| ベアメタル、Tang Nano 9K | 876 | シミュレータ(`tn9k.tim`) |
+| SORA の上、Tang Nano 20K | 681〜682 | 実機(シミュレータは 686) |
+| MK09 の上、Tang Nano 20K | 684 | 実機(シミュレータは 689) |
+
+## 実機(Tang Nano 20K)
+
+SDRAM(RAM 704 KB)に、HDMI テキスト画面、SD カード、GPU(YSD8008)、NPU(YSD8007)を載せた版です([FPGA20K.md](docs/FPGA20K.md))。HDMI の代わりに SPI 液晶(ILI9341)を使う版もあります([YSD8009.md](docs/YSD8009.md))。CPU は 4 MHz、UART は 9600 baud です。
+
+```sh
+make fpga20-bit          # HDMI 版のビットストリーム(Gowin IDE)。build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs
+openFPGALoader -c ft2232 build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs      # SRAM に書く(-f でフラッシュ)
+LCD=1 sh fpga/scripts/build20k.sh      # 液晶版(HDMI と排他)
+```
+
+SD カードは `build/disk.img`(SORA)か `mk09/build/mk09.img`(MK09)を `dd` で書きます。2026-12-27 に HDMI 版で SORA の起動と画面表示を確認しました。
 
 ## 実機(Tang Nano 9K)
 
@@ -62,11 +83,13 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 
 - 「Forceコンパイラ」は **Forth コンパイラ**(`ysd-forth`)と解釈して実装しました。
 - 当初 Python でプロトタイプ→最終 C の指示でしたが、設計が固まっていたため最初から C で実装しています。
-- C コンパイラの未対応: float/double、long long、構造体の値渡し/返却、ビットフィールド。`-O2` は IR 上に拡張点のみ予約。
+- C コンパイラの未対応: float/double、long long、構造体の値渡し/返却、ビットフィールド。
+
+SORA の SD カードの `/bin` には、アセンブラ `as`([ASM.md](docs/ASM.md))、Pascal コンパイラ `pc`([PASC.md](docs/PASC.md))、日本語ワープロ `jwp`、BASIC、GPU のデモ `cube`、NPU を使う `digits` `lm` `ask` などが入っています。
 
 プロセス管理(起動・待機・終了・一覧)は pm サーバ(`docs/PM.md`)、メモリ管理(遅延ヒープ・割当上限・統計)は mm サーバ(`docs/MM.md`)。SD カードのアプリは、シェルで `ls /bin` → `run sdhello`。自分のアプリをカードに入れる手順は `docs/FS.md`(「手順: 自分のアプリを SD カードに入れて実行する」)。
 
-詳細: [FPGA 版(Tang Nano 9K)](docs/FPGA.md) / [FUZIX の移植](docs/FUZIX.md) / [MK09 の移植](docs/MK09.md) / [MK09 と SORA の Pascal 使い方](docs/PASCAL.md) / [YSD8003A(書込み付き SD コントローラ)](docs/YSD8003A.md) / [YSD8005(HDMI テキストディスプレイ)](docs/YSD8005.md) / [TOOLCHAIN](docs/TOOLCHAIN.md) / [ABI](docs/ABI.md) / [OS](docs/OS.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [FPGA写像監査](docs/FPGA_MAPPING.md) / [ISA](docs/ISA.md)
+詳細: [FPGA 9K](docs/FPGA.md) / [FPGA 20K](docs/FPGA20K.md) / [TOOLCHAIN](docs/TOOLCHAIN.md)([使い方マニュアル](docs/TOOLCHAIN_MANUAL_v1.1.md)) / [ABI](docs/ABI.md) / [ISA](docs/ISA.md) / [OS](docs/OS.md) / [FUZIX](docs/FUZIX.md) / [MK09](docs/MK09.md) / [Pascal](docs/PASCAL.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [YSD8003A](docs/YSD8003A.md) / [YSD8005](docs/YSD8005.md) / [YSD8007 NPU](docs/YSD8007.md) / [YSD8008 GPU](docs/YSD8008.md) / [YSD8009 液晶](docs/YSD8009.md) / [共通ベンチマーク](docs/OSBENCH.md) / [時間のモデル](docs/MEMTIMING.md)
 
 ## 変更履歴
 
@@ -147,3 +170,4 @@ HDMI には、UART に出る文字が 80 × 25 の文字画面として出ます
 | 0.5.29 | 2026-11-29 | 本家 MK09 2.x の移植の見積りを文書に(`docs/MK09_V2_PORT.md` 0.1.0: 差分の大きさ、機能ごとの作業と規模、先に決めること。移植は未決定。`docs/MK09_UPSTREAM.md` 0.5.0) |
 | 0.5.30 | 2026-12-02 | YSD8003A に**ワードポート `SD_DATAW`**(FCB6 / FCB7。16 ビットの 1 回のアクセスでセクタバッファの 2 バイト、`SD_ID` bit2)。ブートローダと SORA の `sdrv` が使う。シミュレータで 1 セクタ 31,188 → 19,166 クロック、起動 17.3 M → 13.1 M クロック(`docs/YSD8003A.md` 0.8、`ysd8003.v` 0.3.0)。Tang Nano 9K は論理 93% なのでワードポートなし(`WORD_PORT = 0`)、20K はあり。シミュレータの `-nowp` は 9K 相当 |
 | 0.5.31 | 2026-12-26 | SORA で Pascal のプログラムを動かす: PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`。`docs/PASCAL.md` 0.2.0) |
+| 0.6.0 | 2026-12-27 | 全体を現状に合わせて見直し: Tang Nano 20K、NPU、GPU、液晶、`as` / `pc`、性能の表を今の値に。古い `-O1` の値と「`-O2` は予約のみ」を削除 |

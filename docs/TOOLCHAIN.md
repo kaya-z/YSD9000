@@ -33,7 +33,7 @@
 - `-m` のマップはシミュレータのプロファイル(`-p`)で使います。
 
 ## ysd-sim — シミュレータ
-`ysd-sim [opts] image.hex`(`-mem FILE` でメモリサイクルのパラメータを読み、実装のメモリサイクルのレベルで動く: `docs/MEMTIMING.md`)— CPU + MMU + YSD8001/8002/8004(`ref/` の RTL と同一の振る舞い)をクロック精度(命令ごとの `2×バスサイクル+E`)で実行。
+`ysd-sim [opts] image.hex`(`-mem FILE` でメモリサイクルのパラメータを読み、実装のメモリサイクルのレベルで動く。Tang Nano 9K は `fpga/timing/tn9k.tim`、20K は `tn20k.tim`: `docs/MEMTIMING.md`)— CPU + MMU + YSD8001/8002/8004(`ref/` の RTL と同一の振る舞い)をクロック精度(命令ごとの `2×バスサイクル+E`)で実行。
 主なオプション: `-q` 統計なし、`-c N` 打切り、`-t/-T` トレース、`-b ADDR` ブレーク、`-r` レジスタ、`-i FILE` UART 入力、`-P CLK` 受信文字間隔、
 `-L ADDR:FILE` 物理 ROM 読込、`-S FILE` SD カードイメージ(YSD8003)、`-fifo both|rx|tx|none` UART の FIFO(既定 both = RX・TX とも 16 段。`none` = v0.4 の 1 バイトバッファ)、`-F` UART 入力のテストベンチ側フロー制御(FIFO なしでは `RX_READY=0`、FIFO ありでは満杯でなくなるのを待ってから次の文字を送る。既定は RTL どおり、未読の間に来た文字は捨てる)、`-I BYTE` 電源投入時の RAM・レジスタ・ページマップを 0 ではなく BYTE で埋める(リセット状態への依存を検出)、`-m map -p/-pk/-pu` シンボル別プロファイル(全体/カーネル/ユーザ)、`-D RUNS` Dhrystone 回数。
 終了時に総クロック・命令数・カーネルモード占有率・Dhrystone 結果(YSD8002 `SW_START/STOP/SW_RUNS/SCORE`)を stderr へ。シミュレータ制御ポート FFF00(終了)/FFF02(デバッグ文字)。
@@ -119,3 +119,4 @@ float(ソフト浮動小数)/ long long / 構造体値渡し / ビットフィ�
 | 0.4.0 | 2026-12-25 | `ysd-forth` の最適化(`-O0` `-O1` `-O2`): 定数の畳み込み、複合語、短い語の展開。SORA 0.2.0 のカーネルにかけると `sys.self` が 20%、ファイル操作が 13〜15%、`proc.run` が 14% 速く、1.6 KB 小さい(シミュレータ) |
 | 0.4.1 | 2026-12-26 | `ysd-cc -O2`(`src/cc/cg.c`、2026-12-24 の変更): 不要になった引数領域を取らない。乗除算は出力先レジスタで計算 |
 | 0.4.2 | 2026-12-26 | `ysd-mkromfs`: アーカイブが入らないときはエラー(プログラム ROM は `0xEFFFF`、RAM 置きは `0xAFFFF` まで) |
+| 0.4.3 | 2026-12-27 | `ysd-sim -mem` に 9K / 20K の定義ファイル名を追記 |

@@ -1,6 +1,6 @@
-# Tang Nano 20K への移植 v0.12
+# Tang Nano 20K への移植 v0.13
 
-<!-- 状態: v0.5 実機(Tang Nano 20K)でマシン全体を確認済み: SDRAM、ブート ROM、SD、SORA、NPU(p8007 / p8007r)、HDMI 画面と漢字。未確認: NPU の DMA、SDRAM の高速化 -->
+<!-- 状態: 実機(Tang Nano 20K)で SDRAM、ブート ROM、SD、SORA、MK09、NPU(p8007 / p8007r / p8007d)、HDMI 画面と漢字、GPU、SPI 液晶を確認済み -->
 
 YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的は YSD8007 NPU(`docs/YSD8007.md`)を実機で動かすこと。Tang Nano 9K では BSRAM が 26/26 で NPU の 16 個が入らない。20K は BSRAM が 46 個ある。
 
@@ -92,10 +92,10 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
   ビットストリームは約 907 KB で、フラッシュの 0x100000(1 MB)の漢字画像とは重ならない。
 
 ## 4. 実機での確認(手順書)
-**実機では何も確かめていない。** 下の順に、前の段階が通ってから次に進む。各段階の結果(LED、UART の行、モニタ)を書き留める。
+下の順は 2026-11-28 に実機で通した(経過は変更履歴)。作り直したボードや配線を確かめるときは、前の段階が通ってから次に進む。各段階の結果(LED、UART の行、モニタ)を書き留める。
 
 ### 4.1 準備
-- **書き込みツール**: この環境の openFPGALoader は v0.10.0 で、`-b tangnano20k` が無い(`GW2A(R)-18(C)` の ID は知っている)。次の順に試す(どれも**未確認**): ① `openFPGALoader -c ft2232 --detect`(BL616 は FT2232 に見えるはず)、② 新しい openFPGALoader(`-b tangnano20k`)、③ Gowin Programmer。SRAM への書き込み(電源を切ると消える。試験向き)は `openFPGALoader -c ft2232 FILE.fs`、外付けフラッシュへは `-f` を足す(GW2A には内蔵フラッシュがなく、ビットストリームは外付けの SPI フラッシュの先頭に入る)。`make fpga20-load` は `OFL20`(既定 `-c ft2232`。新しい版なら `make fpga20-load OFL20='-b tangnano20k'`)を使う。
+- **書き込みツール**: この環境の openFPGALoader v0.10.0 には `-b tangnano20k` が無いが、`-c ft2232` で書ける(実機で確認。BL616 が FT2232 に見える)。`openFPGALoader -c ft2232 FILE.fs` は SRAM(電源を切ると消える)、`-f` を足すと外付けの SPI フラッシュ(GW2A には内蔵フラッシュが無い)。`make fpga20-load` は `OFL20`(既定 `-c ft2232`)を使う。
 - **シリアルポート**: ボードを USB につないで `ls /dev/ttyUSB* /dev/ttyACM*`(増えたものがボードの UART)。`fpga/hwtest/runimg.py` は `YSD_PORT=/dev/ttyXXX`、`uartboot.py` は `-p /dev/ttyXXX` で指定する。端末は 9600 8N1(`stty -F /dev/ttyXXX 9600 raw -echo`、`cat /dev/ttyXXX`)。
 - **ピン番号の出典**(`fpga/constraints/tn20k*.cst`):
 
@@ -105,8 +105,8 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
   | UART TX(FPGA の出力)/ RX | 69 / 70 | Sipeed の `uart` サンプルと nestang が一致 ✔ |
   | HDMI のクロックとデータ 0〜2 | 33/34、35/36、37/38、39/40(P,N) | Sipeed の `hdmi` サンプルと nestang が一致。TRUE LVDS の対(デバイスのデータ) ✔ |
   | LED | 15〜20 | Sipeed の wiki と `blink_led` で LED0 = ピン 15。`hdmi` サンプルは 19〜15 を `O_led[0..4]`、20 を `running` と逆順に使う。**ボードの LED と番号の対応は回路図で確かめる**(§4.2 の LED 試験でも分かる) |
-  | SD カード CLK / CMD / DAT0 / DAT3(CS) | 83 / 82 / 84 / 81 | nestang の .cst だけ(その中でコメントアウトされていた)。Sipeed のサンプルに SD は無い。**未確認**。回路図で確かめる |
-  | SPI フラッシュ(漢字画像) MCS_N / MCLK / MO / MI | 60 / 59 / 61 / 62 | デバイスの設定ピン(デバイスのデータ)。ボードの配線は未確認(ビットストリームをフラッシュから読むので、つながっているはず) |
+  | SD カード CLK / CMD / DAT0 / DAT3(CS) | 83 / 82 / 84 / 81 | nestang の .cst(その中でコメントアウトされていた)。実機で SD からの起動を確認 ✔ |
+  | SPI フラッシュ(漢字画像) MCS_N / MCLK / MO / MI | 60 / 59 / 61 / 62 | デバイスの設定ピン(デバイスのデータ)。実機で漢字画像の読み込みを確認 ✔ |
   | SDRAM | (パッケージ内) | LOC なし。ポート名は Gowin のツールの文字列で確認 ✔ |
   回路図は https://dl.sipeed.com/shareURL/TANG/Nano_20K/2_Schematic(Sipeed の wiki のリンク)。
 
@@ -144,7 +144,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 3. **OS**: SD カード(SORA か MK09 のイメージ)を入れて電源を入れる。LED2 が点灯し、OS が起動してシェルが出る。
 
 ### 4.4 段階 5: HDMI 画面
-`make fpga20-bit` → `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs`。漢字の画像は SPI フラッシュの 0x100000 に書く(9K と同じ。ビットストリームを先に `-f` で書いてから `openFPGALoader -c ft2232 --external-flash -f --verify -o 1048576 fpga/data/kanji.bin`。**未確認**: 20K でのフラッシュ書き込みの `-o` と `--external-flash`)。モニタを HDMI につなぐ。ブート ROM の表示、メモリ検査(`>` が緑)、OS の画面が出る。漢字が箱になるときは、画像のフラッシュへの書き込みを確かめる(STATUS の KANJI ビット)。
+`make fpga20-bit` → `build/fpga/tn20k/impl/pnr/ysd9000_tn20k.fs`。漢字の画像は SPI フラッシュの 0x100000 に書く(9K と同じ。ビットストリームを先に `-f` で書いてから `openFPGALoader -c ft2232 --external-flash -f --verify -o 1048576 fpga/data/kanji.bin`。実機で漢字の表示を確認)。モニタを HDMI につなぐ。ブート ROM の表示、メモリ検査(`>` が緑)、OS の画面が出る。漢字が箱になるときは、画像のフラッシュへの書き込みを確かめる(STATUS の KANJI ビット)。
 - **画面が出ない**: まず `TLVDS=1 make fpga20-bit`(`build/fpga/tn20k_tl`)を試す。Sipeed の 20K の HDMI サンプルは、TRUE LVDS の出力(`TLVDS_OBUF`、`IO_TYPE=LVDS25`)を使っていて、9K 用の擬似差動(`ELVDS_OBUF`)をそのまま持ってきたのが既定のこちら。それでも出なければ、モニタが 640 × 480 @ 60 Hz を受けるか、ケーブルを確かめる。
 
 ### 4.5 結果を知らせてほしいこと
@@ -152,7 +152,6 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 
 ## 5. 次の段階
 - SDRAM の読み先読み(`psram_if` の `SEQ`。NPU の DMA の書込みが先読みの語を古くするので、DMA の書込みで捨てる配線が要る)、調停器の段数を減らす(9K と共有の `ysd_psram_arb.v`)。行を開いたままにするのは v0.6 で実装済み。
-- NPU の DMA(SDRAM から重みを流す)。調停器に 5 番目のマスタを足す形になる。
 
 ## 変更履歴
 | 版 | 日付 | 内容 |
@@ -169,3 +168,4 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 | 0.10 | 2026-12-08 | SPI 液晶出力(YSD8009、`LCD=1`)を追加: `tn20k_top.v` 0.4.0(`TN20K_LCD`)、`build20k.sh` 0.4.0、`tn20k_lcd.cst`。HDMI とは排他(既定は HDMI)。詳細は `docs/YSD8009.md` |
 | 0.11 | 2026-12-25 | 「現状の資源」の節を追加(HDMI ビルドと LCD ビルドを現在のソースで合成し直した) |
 | 0.12 | 2026-12-27 | ブート ROM 1.2.0: タイトル行に表示の種類(`(HDMI)` `(LCD)` `(no screen)`)。`ysd_soc.v` 0.6.0 の FFF08 |
+| 0.13 | 2026-12-27 | 「未確認」のまま残っていた記述を、実機で確認済みの内容に直した(書き込みツール、SD とフラッシュのピン、手順書の前書き、NPU の DMA) |

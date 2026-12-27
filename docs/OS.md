@@ -1,4 +1,4 @@
-# SORA — YSD9000 マイクロカーネル (v0.18.1)
+# SORA — YSD9000 マイクロカーネル (v0.18.2)
 
 名称「**SORA — Stack-Oriented Resource Arbiter**  
 A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
@@ -14,7 +14,7 @@ A microkernel written in direct-threaded Forth, for YSD9000-POC.」
 ```
 os/hal/     hal.fs boot.s          ベクタ表、トラップ/IRQ エントリ、コンテキスト保存/復帰、MMU 操作
 os/kernel/  defs mem pager task ipc syscall loader kernel
-os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ hello sieve dhrystone ipc* ほかの試験(C)/ デモ digits lm(NPU)cube(GPU)/ jwp basic(SD カード)/ hip(Pascal。`os/user/*.pas`、`docs/PASCAL.md` 8 節)
+os/user/    init console shell (Forth) / mm pm fs sdrv (C のサーバ)/ as pc(SD カードで動くアセンブラと Pascal コンパイラ。`docs/ASM.md`、`docs/PASC.md`)/ hello sieve dhrystone ipc* ほかの試験(C)/ デモ digits lm(NPU)cube(GPU)/ jwp basic(SD カード)/ hip(Pascal。`os/user/*.pas`、`docs/PASCAL.md` 8 節)
 ```
 - **メモリ**: 論理 64KB は 4KB×16 ページ。カーネルは KMAP、タスクごとに UMAP(TCB 内 16 エントリ)。
   ユーザ配置: text 0x1000(ROM を XIP、X のみ)、data/bss は私有 RAM ページ(4KB 境界)、stack ページ D/E(USP=0xF000)、page F は I/O(F_IO 権限のドライバのみ)。
@@ -136,7 +136,7 @@ YSD9000_poc boot ROM 1.2.0
   YSD9000_poc: 16-bit CPU, 20-bit address space, 4 MHz
 
   boot mode : DOS  (OS and programs loaded from the SD card)
-  memory    : 704 KB RAM, 420 KB free
+  memory    : 704 KB RAM, 424 KB free
 
   [ ok ] memory server (pager)
   [ ok ] console server
@@ -149,15 +149,15 @@ SORA shell  --  Forth in user mode.  Type 'help' for the commands.
 ```
 (UART は 9600 baud なので、この表示に約 0.4 秒かかる。init の表示はコンソールサーバが起動してから UART に出す。)
 
-**有効な OS の条件**(ブートブロック `YOS1`、`src/tools/mkdisk.c`): マジック `YOS1`、ヘッダ 256 ワードの和が 0、版数 1、カーネル 1〜120 セクタ(ブートローダは論理 0000-6FFF の 7 フレームだけをマップする。それ以上のカーネルは自分で残りをマップする。FUZIX が使用)、プログラムアーカイブ 1 セクタ以上、フレームが RAM(物理 00000-7FFFF)に収まり重ならないこと。さらに読み込み後にカーネルとプログラムそれぞれの **16bit ワード和**がヘッダの値と一致すること(YSD8003 はデータ CRC16 を検査しないので、ここで整合性を確認する)。どれかが違えば ROMFS モードにフォールバックする。
+**有効な OS の条件**(ブートブロック `YOS1`、`src/tools/mkdisk.c`): マジック `YOS1`、ヘッダ 256 ワードの和が 0、版数 1、カーネル 1〜120 セクタ(ブートローダは論理 0000-6FFF の 7 フレームだけをマップする。それ以上のカーネルは自分で残りをマップする。FUZIX が使用)、プログラムアーカイブ 1 セクタ以上、フレームが RAM(物理 00000-AFFFF)に収まり重ならないこと。さらに読み込み後にカーネルとプログラムそれぞれの **16bit ワード和**がヘッダの値と一致すること(YSD8003 はデータ CRC16 を検査しないので、ここで整合性を確認する)。どれかが違えば ROMFS モードにフォールバックする。
 
 **SD カードの構成**(`ysd-mkdisk`): LBA 0 ブートブロック(512B: マジック、版数、カーネルの LBA/セクタ数/ワード和/読込フレーム/エントリ、プログラムの LBA/セクタ数/ワード和/読込フレーム、名前、ヘッダ和)/ LBA 1- カーネルイメージ(論理アドレス 0 からのバイト列)/ 続けてプログラムアーカイブ(`ysd-mkromfs -b` でフレーム番号を焼き込んだ ROMFS)。
 
-**ブートローダの動作**: ① LBA 0 を PIO で読む(MMU オフ)② 有効なら MMU をオンにし、ブートローダ用のマップ(ページ 0-7 ブート ROM、8-B ブート RAM、F I/O)を作る ③ ウィンドウ(ページ D)に RAM フレームを順にマップしてセクタを書き込み、ワード和を検証 ④ カーネルのフレームを論理 0000- にマップ(ページ 7 はブート ROM のまま)⑤ `__kstart` へジャンプ。レジスタ渡し: r0=モード(0/1)、r1=カーネル先頭フレーム、r2=カーネルフレーム数、r3=プログラム先頭フレーム、r4=プログラムフレーム数。ROMFS モードでは MMU をオフにして r1=F0、r2=8、r3=80、r4=70 で `__kstart` へ。
+**ブートローダの動作**: ① LBA 0 を PIO で読む(MMU オフ)② 有効なら MMU をオンにし、ブートローダ用のマップ(ページ 0-7 ブート ROM、8-B ブート RAM、F I/O)を作る ③ ウィンドウ(ページ D)に RAM フレームを順にマップしてセクタを書き込み、ワード和を検証 ④ カーネルのフレームを論理 0000- にマップ(ページ 7 はブート ROM のまま)⑤ `__kstart` へジャンプ。レジスタ渡し: r0=モード(0/1)、r1=カーネル先頭フレーム、r2=カーネルフレーム数、r3=プログラム先頭フレーム、r4=プログラムフレーム数。ROMFS モードでは MMU をオフにして r1=F0、r2=8、r3=B0、r4=40 で `__kstart` へ。
 
 カーネル(`boot.s` → Forth 変数 `boot_mode`/`kbase_ppn`/`kframes`/`prog_ppn`/`prog_frames`)は、受け取った値で KMAP(論理 0000-7FFF)を作り、カーネルとプログラムのフレームをフリープールから除外し、ローダ(`loader.fs`)はプログラムアーカイブの場所として `prog_ppn` を使う。以降は ROMFS モードと同じ: HAL init → kernel 初期化 → init(prog 0)→ console(prog 1)→ shell(prog 2)。
 
-**DOS モードの RAM 配置**(既定): カーネル = フレーム 00-05(物理 00000-05FFF。20.9 KB、41 セクタ)、プログラムアーカイブ = フレーム 30-6F(物理 30000-6FFFF。256 KB、512 セクタ)、残りがユーザのデータ/スタック用のフリープール(RAM 704 KB のうち、起動直後に約 420 KB)。ブート時間は SD からの読込みが支配的で、約 557 セクタ(カーネル 45 + アーカイブ 512。以前の測定の 270 セクタで約 680 万クロックから、4 MHz で約 3.5 秒と見積もれる)。
+**DOS モードの RAM 配置**(既定): カーネル = フレーム 00-05(物理 00000-05FFF。20.9 KB、41 セクタ)、プログラムアーカイブ = フレーム 30-6F(物理 30000-6FFFF。256 KB、512 セクタ)、残りがユーザのデータ/スタック用のフリープール(RAM 704 KB のうち、起動直後に約 424 KB)。ブート時間は SD からの読込みが支配的で、約 557 セクタ(カーネル 45 + アーカイブ 512。以前の測定の 270 セクタで約 680 万クロックから、4 MHz で約 3.5 秒と見積もれる)。
 **ROM のプログラム一覧**は fs サーバの `/rom`(`progs` = `ls /rom`)。カーネルはアーカイブの生バイトを渡し(`SYS_ROMREAD`)、id からの起動(`SYS_SPAWN`)だけを持つ。
 **サーバ**: **mm(メモリサーバ。遅延ヒープのページャ、割当上限、`free`。`docs/MM.md`)**、console(UART)、sdrv(SD ブロック)、fs(YFS)、pm(プロセスサーバ。名前・権限・wait・kill・ps。`docs/PM.md`)。シェルは SPAWN/KILL の権限を持たず、pm に依頼する。
 **SD カードの扱い(実行時)**: ブート後は、`sdrv`(ブロックドライバ)と `fs`(YFS ファイルシステムサーバ)が SD カードを読み、**カード上のアプリケーションを `run` で起動できる**(`docs/FS.md`。アプリをカードに入れる手順もここ)。DOS モードのカードには、OS・プログラムアーカイブの後ろに YFS ボリュームを置く(ブートブロックの +64 に位置を記録)。ROMFS モードでも、データカード(YFS が LBA 0)があれば同じように使える。
@@ -275,3 +275,4 @@ OS 上の Dhrystone は 1,589 D/s(0.90 DMIPS)、ベアメタルは 1,597 D/s(202
 | 0.17.0 | 2026-12-25 | **SORA 0.3.1**: システムコールの表、`GETTID`、`GETDATA` / `PUTDATA` を Forth に戻した(「性能」の節)。`ysd-forth` の最適化を使う |
 | 0.18.0 | 2026-12-26 | **Pascal のプログラム**を PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`、`build/pas/*.yxe`、`docs/PASCAL.md` 8 節)。コンパイラと実行時ルーチンは MK09 のもの(`mk09/dev`、`mk09/lib`)。SORA の版は 0.3.1 のまま(カーネルは変えていない)。見出しの版が 0.16.0 のままだったのを直した |
 | 0.18.1 | 2026-12-27 | ブート ROM 1.2.0: FPGA 版のタイトル行に表示の種類を出す |
+| 0.18.2 | 2026-12-27 | 起動シーケンスの RAM の範囲と ROMFS モードの値を 704 KB の今の値に、構成に `as` `pc` を追加 |
