@@ -620,6 +620,18 @@ cmp -s tests/pas/t_read.out $B/t_read.got && ok "sora: Pascal t_read (input with
 pasrun t_read 2 | grep -q '^15$' && [ "$(pasrun t_read 3 | tail -1)" != "sum 0" ] && pasrun t_read 3 | grep -q '^3$' && [ "$(pasrun t_read 4 | tail -1)" = "sum 0" ] && [ "$(grep -c ' t_read$' $B/out.txt)" = 4 ] && grep -q "SORA: system halted" $B/out.txt && ok "sora: Pascal line input: backspace, ^C ends the program, ^D is the end of the input" || bad "sora: Pascal line input" "$(tail -40 $B/out.txt)"
 make -s $B/t_err1.yxe >$B/err1.txt 2>&1; [ $? -ne 0 ] && grep -q "j is not declared" $B/err1.txt && [ ! -e $B/t_err1.yxe ] && ok "pascal: a program with errors stops make, the messages name them" || bad "pascal: t_err1" "$(cat $B/err1.txt)"
 
+# the compiler on SORA itself (os/user/pc.c, docs/PASC.md): the sources are on the card in /c
+PCT="hip t_basic t_nest t_proc t_more"
+{ for t in $PCT t_read t_err1; do printf 'run pc\n/c/%s.pas\n' $t; done; for t in $PCT t_read; do printf 'run /c/%s\n' $t; done; cat tests/pas/t_read.in; printf 'run /c/t_err1\nshutdown\n'; } | tr '\n' '\r' > $B/pc.in
+bin/ysd-sim -q -F -R 12000000 -P 20000 -sd 8003a -S $B/disk.img -i $B/pc.in -c 4000000000 build/os/kernel.hex 2>&1 | tr -d '\r\000' > $B/pc.txt
+pcrun() { awk -v p="sora> run /c/$1" '/^sora> /{ on = ($0 == p); next } on && $0 != " ok"' $B/pc.txt; }
+pcrun hip | cmp -s - $B/hip.got && ok "sora: pc compiles hip.pas on SORA, it runs" || bad "sora: pc hip" "$(cat $B/pc.txt | head -40)"
+for t in t_basic t_nest t_proc t_more; do
+    pcrun $t > $B/pc_$t.got; cmp -s tests/pas/$t.out $B/pc_$t.got && ok "sora: pc $t writes tests/pas/$t.out" || bad "sora: pc $t" "$(diff tests/pas/$t.out $B/pc_$t.got)"
+done
+pcrun t_read | awk 'NR == FNR { q[++n] = $0; next } h < n && $0 == q[h + 1] { h++; next } { print }' tests/pas/t_read.in - | cmp -s tests/pas/t_read.out - && ok "sora: pc t_read writes tests/pas/t_read.out" || bad "sora: pc t_read" "$(pcrun t_read)"
+grep -q "^/c/t_err1.pas:4: error: j is not declared" $B/pc.txt && ! grep -q "^/c/t_err1: " $B/pc.txt && grep -q "SORA: system halted" $B/pc.txt && ok "sora: pc names the errors of t_err1 and writes no program" || bad "sora: pc t_err1" "$(grep -a error $B/pc.txt)"
+
 echo "== NPU digit demo (os/user/digits.c: the NPU window F_NPU, weights /data/digits.bin from tools/npu_digits.py)"
 B=build/digits; mkdir -p $B
 printf 'run /bin/digits\nn\n\nq\nshutdown\n' > $B/in.txt
