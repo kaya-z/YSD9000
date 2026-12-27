@@ -1,8 +1,9 @@
 // ============================================================
 // YSD9000_poc  fpga/rtl/ysd_soc.v
-// Version : 0.5.2
-// Date    : 2026-12-13
+// Version : 0.6.0
+// Date    : 2026-12-27
 // History :
+//   0.6.0  2026-12-27  FFF08 (read): the display of the build (0 none, 1 HDMI, 2 SPI LCD); the boot ROM shows it in its title line.
 //   0.5.2  2026-12-13  LCD builds: the kanji of the text screen (the decoder's look-ups on SDRAM master 1, the glyph lines on master 2, kanji_ok from the loader of the top module).
 //   0.5.1  2026-12-13  LCD builds: the text screen of the panel (ysd8009_txt.v, 40 x 15 characters) follows the UART's bytes while the GPU is off; its busy flag is the UART's hold.
 //   0.5.0  2026-12-08  Parameter LCD (with HDMI = 0): the GPU picture goes to an SPI panel (ysd8009_lcd.v, docs/YSD8009.md) instead of the HDMI screen: no text screen, the GPU and its picture read are there (the panel is master s).  Pins lcd_*.
@@ -325,7 +326,7 @@ module ysd_soc #(
         else if (sel_hdmi) d_rdata = h_rd;
         else if (sel_npu) d_rdata = n_rd;
         else if (sel_gpu) d_rdata = p_rd;
-        else if (sel_sim) d_rdata = 8'd0;
+        else if (sel_sim) d_rdata = (d_a[3:0] == 4'd8) ? (LCD ? 8'd2 : HDMI ? 8'd1 : 8'd0) : 8'd0;   // FFF08: the display of the build
         else begin d_rdata = 8'd0; d_err = 1'b1; end
     end
 
