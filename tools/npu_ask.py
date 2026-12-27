@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # ============================================================
 # YSD9000_poc  tools/npu_ask.py
-# Version : 0.4.0
-# Date    : 2026-12-01
+# Version : 0.5.0
+# Date    : 2026-12-03
 # History :
+#   0.5.0  2026-12-03  Fixed evaluation set tools/chat_eval.txt (question TAB answer, --make-eval writes it, --evalfile reads it: the questions are removed from every row, never trained); --dedup (a question that is in rows of different answers stays in the first row only); --misses (prints the wrong answers).
 #   0.4.0  2026-12-03  --only NAME / --exclude NAME: the answers of a part of the topics (the questions of the other topics become "out of scope" examples): /bin/ask without the voice actors, /bin/seiyuu with them only.
 #   0.3.0  2026-12-01  ASK4: every answer is stored as "title NUL answer NUL" (the title = the first question of the answer: the program shows the three nearest titles when it is not sure).
 #   0.2.0  2026-12-01  --flat: one head for all the answers (the "out of scope" is one more answer); --export writes ASK3 for /bin/ask 0.2.0 (the weights are streamed from RAM frames to the NPU by DMA).
@@ -235,19 +236,49 @@ def main_flat(a):
     rng = np.random.RandomState(a.seed)
     topics = load_topics(not a.nohold)
     topics, extra_neg, held_other = split_topics(topics, a.only.split(',') if a.only else [], a.exclude.split(',') if a.exclude else [])
-    rows, X, Y, held, off = flat_data(topics, a.F, rng, a.per, not a.nohold, not a.noaug, extra_neg)
+    if a.make_eval:                                              # fix the evaluation set: question TAB answer, the held-out wordings (and the hand questions of npu_intent) of this moment
+        rows, X, Y, held, off = flat_data(topics, a.F, rng, a.per, True, not a.noaug, extra_neg)
+        pairs, _ = C.load(os.path.join(HERE, 'chat_corpus.txt')); q2a = dict(pairs)
+        ev = [(qq, rows[ai][0]) for qq, ai in held] + [(qq, q2a[ref]) for qq, ref in I.UNSEEN]
+        seen = set()
+        with open(a.make_eval, 'w', encoding='utf-8') as f:
+            f.write('# Fixed evaluation set of tools/npu_ask.py (question TAB answer): these questions are never trained.\n')
+            for qq, an in ev:
+                if qq not in seen: seen.add(qq); f.write('%s\t%s\n' % (qq, an))
+        print('%d evaluation questions written to %s' % (len(seen), a.make_eval)); return
+    fixed = None
+    if os.path.exists(a.evalfile) and not a.nohold:               # fixed evaluation set: no question is held out of the files, the evaluation questions are removed from every row instead
+        fixed = [l.rstrip('\n').split('\t', 1) for l in open(a.evalfile, encoding='utf-8') if l.strip() and not l.startswith('#') and '\t' in l]
+        ev_q = {q for q, _ in fixed}
+        topics = [(n, [(an, [x for x in qs if x not in ev_q], 0) for an, qs, no in r]) for n, r in topics]
+    if a.dedup:                                                   # the same question in rows of different answers: it stays in the first row only (the order: core, then the topic files)
+        owner = {}; nt = []
+        for n, r in topics:
+            nr = []
+            for an, qs, no in r:
+                k = []
+                for x in qs:
+                    if owner.setdefault(x, an) == an: k.append(x)
+                nr.append((an, k, no))
+            nt.append((n, nr))
+        topics = nt
+    rows, X, Y, held, off = flat_data(topics, a.F, rng, a.per, fixed is None and not a.nohold, not a.noaug, extra_neg)
     N = len(rows) + 1
     print('flat: %d answers (+ out of scope); %d training questions (%d questions of other topics as out of scope); %d held out; F %d, H %d: W1 %d KB, W2 %d KB' % (len(rows), len(X), len(extra_neg), len(held), a.F, a.H, a.H * a.F // 1024, N * a.H // 1024))
     net = FlatNet(a.F, a.H, N, rng); flat_train(net, X, Y, a.epochs, rng)
     q = FlatQuant(net, X, a.thr)
     pairs, _ = C.load(os.path.join(HERE, 'chat_corpus.txt'))
     tests = list(held)
-    if topics and topics[0][0] == 'core':
+    if fixed is not None:
+        aidx = {r[0]: i for i, r in enumerate(rows)}
+        tests = [(qq, aidx[an]) for qq, an in fixed if an in aidx]
+    elif topics and topics[0][0] == 'core':
         aid = {r[0]: i for i, r in enumerate(topics[0][1])}; q2a = dict(pairs)
         tests += [(qq, aid[q2a[ref]]) for qq, ref in I.UNSEEN]
     ok = rej = 0
     for qq, ai in tests:
         k = q.answer(I.feats(qq, a.F)); ok += (k == ai); rej += (k == -1)
+        if a.misses and k != ai and k != -1: print('  wrong: %s -> %s   (expected: %s)' % (qq, rows[k][0][:30], rows[ai][0][:30]))
     print('integers of the NPU, threshold %.1f: held-out wording (%d questions): answer right %.0f%%, refused %d' % (a.thr, len(tests), 100.0 * ok / max(1, len(tests)), rej))
     oos = sum(q.answer(I.feats(x, a.F)) == -1 for x in I.OUT_OF_SCOPE)
     print('questions out of scope refused: %d / %d' % (oos, len(I.OUT_OF_SCOPE)))
@@ -263,6 +294,7 @@ def main():
     ap.add_argument('--F', type=int, default=480); ap.add_argument('--H', type=int, default=48); ap.add_argument('--epochs', type=int, default=120)
     ap.add_argument('--per', type=int, default=6); ap.add_argument('--seed', type=int, default=1); ap.add_argument('--thr', type=float, default=4.0)
     ap.add_argument('--export', default=None); ap.add_argument('--flat', action='store_true'); ap.add_argument('--only', default=''); ap.add_argument('--exclude', default=''); ap.add_argument('--nohold', action='store_true'); ap.add_argument('--noaug', action='store_true')
+    ap.add_argument('--make-eval', default=None); ap.add_argument('--evalfile', default=os.path.join(HERE, 'chat_eval.txt')); ap.add_argument('--dedup', action='store_true'); ap.add_argument('--misses', action='store_true')
     a = ap.parse_args()
     if a.flat: return main_flat(a)
     rng = np.random.RandomState(a.seed)
