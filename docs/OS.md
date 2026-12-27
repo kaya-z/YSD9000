@@ -1,4 +1,4 @@
-# SORA — YSD9000 マイクロカーネル (v0.18.0)
+# SORA — YSD9000 マイクロカーネル (v0.18.1)
 
 名称「**SORA — Stack-Oriented Resource Arbiter**  
 A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
@@ -121,10 +121,10 @@ shell ─→ pm ──→ fs ──→ sdrv ──→ (YSD8003 SD)
 | **ROMFS モード** | カード無し/OS 無し/ヘッダ不正/イメージ破損 | ブート ROM のカーネル | プログラム ROM(物理 B0000-)のアーカイブ |
 
 (「DOS モード」は「ディスクから OS を読み込んで動く」モードと解釈した。)
-ブートローダはまず `YSD9000_poc boot ROM 1.1.0`(ブート ROM のバージョン。初版は 1.0.0)を出し、SD カードの判定結果を 1 行で表示する: `SD card : OS found, loading (DOS mode)` / `SD card : not present, ROMFS mode` / `SD card : no OS found, ROMFS mode` / `SD card : invalid OS header, ROMFS mode` / `SD card : OS image corrupt, ROMFS mode`。続いてカーネルがロゴとバージョン(`src/common/version.h` から生成)、起動モード、メモリ量を表示し、init が各サーバの起動状況(`[ ok ] …`)を表示してシェルのバナーが出る。DOS モードの例:
+ブートローダはまず `YSD9000_poc boot ROM 1.2.0`(ブート ROM のバージョン。初版は 1.0.0。FPGA 版は後ろに表示の種類 `(HDMI)` `(LCD)` `(no screen)` が付く)を出し、SD カードの判定結果を 1 行で表示する: `SD card : OS found, loading (DOS mode)` / `SD card : not present, ROMFS mode` / `SD card : no OS found, ROMFS mode` / `SD card : invalid OS header, ROMFS mode` / `SD card : OS image corrupt, ROMFS mode`。続いてカーネルがロゴとバージョン(`src/common/version.h` から生成)、起動モード、メモリ量を表示し、init が各サーバの起動状況(`[ ok ] …`)を表示してシェルのバナーが出る。DOS モードの例:
 
 ```
-YSD9000_poc boot ROM 1.1.0
+YSD9000_poc boot ROM 1.2.0
   SD card : OS found, loading (DOS mode)
 
    ____    ___   ____      _    
@@ -274,3 +274,4 @@ OS 上の Dhrystone は 1,589 D/s(0.90 DMIPS)、ベアメタルは 1,597 D/s(202
 | 0.16.0 | 2026-12-25 | **SORA 0.3.0**: システムコールの表引き、`TRAP #0` の直接の経路、`GETDATA` / `PUTDATA` のアセンブラ化、ページ表の書き込みのループを開く(「性能」の節)。試験 `xcptest` / `xcpsrv`。`make build/disk.img` だけで作ると古い `kernel.map` の入口番地を使うことがあった Makefile の依存を直した |
 | 0.17.0 | 2026-12-25 | **SORA 0.3.1**: システムコールの表、`GETTID`、`GETDATA` / `PUTDATA` を Forth に戻した(「性能」の節)。`ysd-forth` の最適化を使う |
 | 0.18.0 | 2026-12-26 | **Pascal のプログラム**を PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`、`build/pas/*.yxe`、`docs/PASCAL.md` 8 節)。コンパイラと実行時ルーチンは MK09 のもの(`mk09/dev`、`mk09/lib`)。SORA の版は 0.3.1 のまま(カーネルは変えていない)。見出しの版が 0.16.0 のままだったのを直した |
+| 0.18.1 | 2026-12-27 | ブート ROM 1.2.0: FPGA 版のタイトル行に表示の種類を出す |

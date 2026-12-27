@@ -1,4 +1,4 @@
-# Tang Nano 20K への移植 v0.11
+# Tang Nano 20K への移植 v0.12
 
 <!-- 状態: v0.5 実機(Tang Nano 20K)でマシン全体を確認済み: SDRAM、ブート ROM、SD、SORA、NPU(p8007 / p8007r)、HDMI 画面と漢字。未確認: NPU の DMA、SDRAM の高速化 -->
 
@@ -139,7 +139,7 @@ YSD9000_poc を Sipeed Tang Nano 20K(GW2AR-LV18QN88C8/I7)に載せる。目的�
 
 ### 4.3 段階 2〜4: マシン全体(画面なし)
 `SDRAM_PSDA=<段階 1 で選んだ位相> HDMI=0 make fpga20-bit` → `build/fpga/tn20k_nh/impl/pnr/ysd9000_tn20k_nh.fs`(`make` のターゲットは位相の変数を渡さないので、`sh fpga/scripts/build20k.sh` を直接使ってもよい)。SRAM に書いて UART を見る。
-1. **ブート ROM**: `YSD9000_poc boot ROM 1.1.0`、`MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K`(RAM 704 KB の検査。CPU が SDRAM 全体を読み書きする)。LED1(SYSTEM READY)が点灯。`NG @xxxxx` は SDRAM のアドレスの食い違い。
+1. **ブート ROM**: `YSD9000_poc boot ROM 1.2.0 (HDMI)`(液晶版は `(LCD)`、`HDMI=0` は `(no screen)`)、`MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K`(RAM 704 KB の検査。CPU が SDRAM 全体を読み書きする)。LED1(SYSTEM READY)が点灯。`NG @xxxxx` は SDRAM のアドレスの食い違い。
 2. **NPU の試験**(SD カードを抜く): `sh fpga/hwtest/npu.sh`(UART から試験の「カーネル」を起動する。`YSD_PORT`、`YSD_RESET` はこのスクリプトの先頭と `runimg.py` を見る。リセットの方法が分からなければ `YSD_RESET=` と空にして、スクリプトを先に起動してからボードの電源を入れ直す)。答えは `p8007: PASS` と `p8007r hash 23781 runs 468 errors 0`。SD カードに書いて起動することもできる(`npu.sh` の先頭の `dd`)。
 3. **OS**: SD カード(SORA か MK09 のイメージ)を入れて電源を入れる。LED2 が点灯し、OS が起動してシェルが出る。
 
@@ -168,3 +168,4 @@ LED の順、位相ごとの結果(`err`、`exp`、`got`)、UART の行、メモ
 | 0.9 | 2026-11-29 | RAM を 512 KB から 704 KB に(`sdram_if.v`: アドレス 20 ビット、行 `a[17:10]`)。ブート ROM のメモリ検査は `OK 704K`(`>` が 33 個) |
 | 0.10 | 2026-12-08 | SPI 液晶出力(YSD8009、`LCD=1`)を追加: `tn20k_top.v` 0.4.0(`TN20K_LCD`)、`build20k.sh` 0.4.0、`tn20k_lcd.cst`。HDMI とは排他(既定は HDMI)。詳細は `docs/YSD8009.md` |
 | 0.11 | 2026-12-25 | 「現状の資源」の節を追加(HDMI ビルドと LCD ビルドを現在のソースで合成し直した) |
+| 0.12 | 2026-12-27 | ブート ROM 1.2.0: タイトル行に表示の種類(`(HDMI)` `(LCD)` `(no screen)`)。`ysd_soc.v` 0.6.0 の FFF08 |

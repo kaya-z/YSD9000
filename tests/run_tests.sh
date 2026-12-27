@@ -760,7 +760,7 @@ t = open(sys.argv[1]).read().split('\n')
 row = lambda r: ''.join(chr(int(t[r][i:i+4], 16)) for i in range(0, 320, 4)).rstrip()
 at = lambda r, c: int(t[25 + r][2 * c:2 * c + 2], 16)
 r0 = 0 if row(0).startswith('YSD9000_poc') else 1                      # (the screen scrolls by a line when the boot output fills all 25 rows)
-ok = row(r0) == 'YSD9000_poc boot ROM 1.1.0' and row(r0 + 1) == 'MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K' and row(r0 + 2) == '' and row(r0 + 3).startswith('  SD card')
+ok = row(r0) == 'YSD9000_poc boot ROM 1.2.0 (HDMI)' and row(r0 + 1) == 'MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> OK 704K' and row(r0 + 2) == '' and row(r0 + 3).startswith('  SD card')
 ok = ok and all(at(r0 + 1, c) == 2 for c in range(13, 46)) and all(at(r0 + 1, c) == 7 for c in list(range(0, 13)) + list(range(46, 54)))
 sys.exit(0 if ok else 1)
 PY

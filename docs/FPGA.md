@@ -144,7 +144,7 @@ openFPGALoader -b tangnano9k build/fpga/tn9k/impl/pnr/ysd9000_tn9k.fs
 ### メモリ検査(ブート ROM 1.1.0)
 FPGA 版のブート ROM(`fpga/boot/fboot.s`、`os/hal/sdboot.s` の `MEMTEST`)は、タイトルのあとに RAM(物理 00000〜AFFFF、704 KB)を検査する。sim09 の FPGA 版の `Memory >>>> OK 2048K` に合わせたもので、sim09 は CPU が動く前に RTL が行うが、こちらはブート ROM(ソフト)が行う。
 ```
-YSD9000_poc boot ROM 1.1.0
+YSD9000_poc boot ROM 1.2.0 (HDMI)
 MEMORY CHECK >>>>>>>>>>>>>>>>>>>>>>>> OK 512K
 
   SD card : OS found, loading (DOS mode)
@@ -210,3 +210,4 @@ openFPGALoader -b tangnano9k -r         # 再起動(フラッシュから読み�
 | 0.2.9 | 2026-10-25 | **ブート RAM の修正**(`ysd_soc.v` 0.3.3): 書込み用と読み出し用に別々のアドレスを使っていたため、ツールが 2 ポートの RAM に合成し、実機で 1 ビットだけ違う値が格納された(SORA が起動直後に panic した。SORA だけがブート RAM をスタックと変数に使う。シミュレータでは起きない)。読み書きに同じアドレス(`a_m`)を使う 1 ポートの形にして直した。`fpga/hwtest/`: 実機のブート RAM 試験(`bramtest.s`)、UART で画像を送って結果を読む `runimg.py` `runymk.py`、`run.sh`(SD カードを抜いて使う)。`build.sh` の `NOFEAT=1`(先読みと書込みの先渡しを外したビットストリーム)。Verilator: `soc_psf`(折りたたみ ROM)、`tb_ps` の SD カード、`psram_model` の `+jit=N`(応答のゆらぎ) |
 | 0.3.0 | 2026-11-29 | RAM を 704 KB(00000-AFFFF)に拡張(`psram_if.v` と `ysd_soc.v` の RAM アドレスを 20 ビットに。プログラム ROM の窓は B0000-EFFFF)。ブート ROM のメモリ検査は `OK 704K` |
 | 0.4.0 | 2026-12-25 | 資源と Fmax を現在のソースの値に(論理 94%、CLS 97%、BSRAM 26/26、PSRAM 側 72.66 MHz)。`lutreport.py` が `gh.hdmi` を見つけられなかったのを直した |
+| 0.4.1 | 2026-12-27 | ブート ROM 1.2.0: タイトル行に表示の種類(`(HDMI)` など) |

@@ -1,8 +1,9 @@
 ; ============================================================
 ; YSD9000_poc  os/hal/sdboot.s
 ; Version : 0.1.0
-; Date    : 2026-10-19
+; Date    : 2026-12-27
 ; History :
+;   0.1.0  2026-12-27  Boot ROM 1.2.0: the title line of the FPGA build names the display of the bitstream: (HDMI), (LCD) or (no screen), read from YSD8F00 FFF08.
 ;   0.1.0  2026-10-03  Initial release.
 ;   0.1.0  2026-10-03  Boot ROM title and SD card status lines.
 ;   0.1.0  2026-10-12  UARTBOOT (FPGA build): an image can be loaded over the UART when the card has no OS.
@@ -42,6 +43,19 @@
 __reset:
         mov   sp,#0xBFFE
         mov   r6,#msg_title
+        call  puts
+        .ifdef UARTBOOT                 ; the FPGA build: which bitstream is this (FFF08: 0 none, 1 HDMI, 2 LCD)
+        ldb   r0,[0xFF08]
+        mov   r6,#msg_noscr
+        cmp   r0,#1
+        jne   3f
+        mov   r6,#msg_hdmi
+3:      cmp   r0,#2
+        jne   4f
+        mov   r6,#msg_lcd
+4:      call  puts
+        .endif
+        mov   r6,#msg_nl
         call  puts
         .ifdef MEMTEST
         call  setup_map                 ; the RAM is above the 64 KB that are visible without the MMU
@@ -578,7 +592,13 @@ puts:   ldb   r0,[r6]+
         bra   puts
 2:      ret
 
-msg_title:  .asciz "\nYSD9000_poc boot ROM 1.1.0\n"   ; the boot ROM version (not the version of this file)
+msg_title:  .asciz "\nYSD9000_poc boot ROM 1.2.0"   ; the boot ROM version (not the version of this file)
+msg_nl:     .asciz "\n"
+        .ifdef UARTBOOT
+msg_noscr:  .asciz " (no screen)"
+msg_hdmi:   .asciz " (HDMI)"
+msg_lcd:    .asciz " (LCD)"
+        .endif
 msg_sd:     .asciz "  SD card : OS found, loading (DOS mode)\n"
 msg_nocard: .asciz "  SD card : not present, ROMFS mode\n"
 msg_noos:   .asciz "  SD card : no OS found, ROMFS mode\n"
