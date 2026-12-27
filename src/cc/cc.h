@@ -172,6 +172,7 @@ void parse_program(token_t *tok);
 int new_label_id(void);
 obj_t *find_tentative_flush(void);
 void finish_globals(void);
+void for_each_global(void (*f)(obj_t *));
 extern int opt_verbose;
 
 /* strings */
