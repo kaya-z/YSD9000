@@ -18,6 +18,7 @@
 #   0.1.0  2026-10-04  UART FIFO tests; legacy tests use -fifo none.
 #   0.1.0  2026-12-24  FPGA tests: make kanji.hex and p8005k.mem before the SDRAM screen tests use them.
 #   0.1.0  2026-12-26  Pascal programs on SORA.
+#   0.1.0  2026-12-26  ysd-mkromfs: archive size check (fits, too large).
 # ============================================================
 # YSD9000_poc regression suite.  Run from the project root:  sh tests/run_tests.sh   (or: make test)
 SIM="bin/ysd-sim -q"
@@ -140,6 +141,14 @@ $out"
 
 echo "== SORA microkernel (Forth) + user mode C/Forth programs"
 make -s build/os/kernel.hex build/rom.bin >/dev/null 2>build/make.err || { bad "OS build" "$(cat build/make.err)"; }
+# ysd-mkromfs: an archive that does not fit is an error (program ROM: 256 KB; -b 0x30: RAM up to 0xAFFFF, 512 KB)
+mkdir -p build/romchk
+python3 -c "for n in (0xF000, 0xE000): open('build/romchk/t%X.yxe' % n, 'wb').write(b'YX' + bytes(4) + n.to_bytes(2, 'little') + bytes(8) + bytes(n))"
+F=build/romchk/tF000.yxe; E=build/romchk/tE000.yxe; rm -f build/romchk/*.bin
+bin/ysd-mkromfs -o build/romchk/fit.bin a=$F b=$F c=$F d=$E 2>/dev/null && [ "$(wc -c < build/romchk/fit.bin)" = "262144" ] && ok "mkromfs: a 256 KB program ROM fits" || bad "mkromfs exact fit" ""
+out=$(bin/ysd-mkromfs -o build/romchk/over.bin a=$F b=$F c=$F d=$F 2>&1); [ $? -ne 0 ] && [ ! -e build/romchk/over.bin ] && echo "$out" | grep -q 'too large' && ok "mkromfs: over 256 KB is an error" || bad "mkromfs overflow" "$out"
+bin/ysd-mkromfs -b 0x30 -o build/romchk/ram.bin a=$F b=$F c=$F d=$F 2>/dev/null && ok "mkromfs -b 0x30: a RAM archive may be larger than 256 KB" || bad "mkromfs RAM archive" ""
+out=$(bin/ysd-mkromfs -b 0x90 -o build/romchk/ramover.bin a=$F b=$F 2>&1); [ $? -ne 0 ] && ok "mkromfs -b 0x90: past the end of RAM is an error" || bad "mkromfs RAM overflow" "$out"
 cat > build/os_in.txt <<'EOT'
 1 2 + .
 : sq dup * ;
