@@ -1855,11 +1855,12 @@ void parse_program(token_t *tok)
     }
 }
 
-void finish_globals(void)
+void for_each_global(void (*f)(obj_t *))               /* the variables that this unit defines */
 {
     for (obj_t *v = globals_head; v; v = v->next) {
         if (v->is_function) continue;
         if (!v->is_definition && !v->is_tentative) continue;
-        on_global(v);
+        f(v);
     }
 }
+void finish_globals(void) { for_each_global(on_global); }
