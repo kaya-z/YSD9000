@@ -4,6 +4,7 @@
  * Date    : 2026-10-26
  * History :
  *   0.1.0  2026-10-26  Initial release.
+ *   0.1.0  2026-12-26  abs of a longint: the call has one argument, not two (the compiler stopped with "the expression is too big").
  * ============================================================ */
 /* pas1 : the Pascal front end of MK09 (it writes the intermediate language of cdef.h, like cc1).   pas1 [-o out.ir] file.pas
  *
@@ -488,7 +489,7 @@ static ex_t std_function(const char *nm)
     if (!strcmp(nm, "abs")) {
         if (!is_intlike(a->t)) { err("abs needs an integer"); return a; }
         if (a->cst) return mk_const(a->cv < 0 ? (a->cv < -32768 ? &ty_long : &ty_int) : a->t, a->cv < 0 ? -a->cv : a->cv);
-        if (is_long(a->t)) return mk_val(&ty_long, fmt_("Cl 2 G _pr_absl 0 %s", a->s));
+        if (is_long(a->t)) return mk_val(&ty_long, fmt_("Cl 1 G _pr_absl 0 %s", a->s));
         return mk_val(&ty_int, fmt_("Ci 1 G _pr_abs 0 %s", a->s));
     }
     if (!strcmp(nm, "sqr")) {
