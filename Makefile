@@ -237,8 +237,15 @@ $(BUILD)/pas/host/pc: os/user/pc.c src/common/ysd_isa.h
 $(BUILD)/uc/pc.o: os/user/pc.c src/common/ysd_isa.h $(YCC) $(YAS) lib/include/*.h os/include/*.h
 	@mkdir -p $(BUILD)/uc
 	$(YCC) -c $(OPT) $(CINC) -I os/include -I src/common $< -o $@
-PCFILES = -a /bin/pc=$(BUILD)/uc/pc.yxe -d /lib -a /lib/pasrt.bin=$(BUILD)/pas/pasrt.bin
-PCDEPS  = $(BUILD)/uc/pc.yxe $(BUILD)/pas/pasrt.bin
+# as, the assembler on SORA (os/user/as.c, docs/ASM.md); build/pas/host/as: the same source for the PC (tests)
+$(BUILD)/pas/host/as: os/user/as.c src/common/ysd_isa.h
+	@mkdir -p $(BUILD)/pas/host
+	$(CC) $(CFLAGS) -DPC_HOST -I src/common -o $@ $<
+$(BUILD)/uc/as.o: os/user/as.c src/common/ysd_isa.h $(YCC) $(YAS) lib/include/*.h os/include/*.h
+	@mkdir -p $(BUILD)/uc
+	$(YCC) -c $(OPT) $(CINC) -I os/include -I src/common $< -o $@
+PCFILES = -a /bin/as=$(BUILD)/uc/as.yxe -a /bin/pc=$(BUILD)/uc/pc.yxe -d /lib -a /lib/pasrt.bin=$(BUILD)/pas/pasrt.bin
+PCDEPS  = $(BUILD)/uc/as.yxe $(BUILD)/uc/pc.yxe $(BUILD)/pas/pasrt.bin
 PASPROGS = $(basename $(notdir $(wildcard os/user/*.pas)))
 PASFILES = $(foreach p,$(PASPROGS),-a /bin/$(p)=$(BUILD)/pas/$(p).yxe)
 PASDEPS  = $(foreach p,$(PASPROGS),$(BUILD)/pas/$(p).yxe)
@@ -275,7 +282,7 @@ $(BUILD)/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/os/kernel.hex $(BU
 	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) -n "SORA $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
 # the same card with the Pascal programs of tests/pas in /bin (the regression suite and the check on the board)
 PASTESTS = t_basic t_nest t_proc t_read t_more
-PASSRC = os/user/hip.pas $(foreach p,$(PASTESTS) t_err1,tests/pas/$(p).pas)
+PASSRC = os/user/hip.pas $(foreach p,$(PASTESTS) t_err1,tests/pas/$(p).pas) tests/asm/hello_sora.s tests/asm/all.s tests/asm/err.s
 $(BUILD)/pas/disk.img: $(YMKDISK) $(BUILD)/os/kernel.bin $(BUILD)/os/kernel.hex $(BUILD)/rom_dos.bin $(SDDEPS) $(foreach p,$(PASTESTS),$(BUILD)/pas/$(p).yxe) $(PASSRC)
 	$(YMKDISK) -o $@ -k $(BUILD)/os/kernel.bin -m $(BUILD)/os/kernel.map -r $(BUILD)/rom_dos.bin -b $(DOS_PPN) $(SDFILES) $(foreach p,$(PASTESTS),-a /bin/$(p)=$(BUILD)/pas/$(p).yxe) -d /c $(foreach f,$(PASSRC),-a /c/$(notdir $(f))=$(f)) -n "SORA $(shell sed -n 's/.*YSD_VERSION  *"\(.*\)".*/\1/p' src/common/version.h | head -1)"
 run-dos: $(BUILD)/os/kernel.hex $(BUILD)/disk.img $(YSIM)

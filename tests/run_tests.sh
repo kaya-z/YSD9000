@@ -633,6 +633,18 @@ done
 pcrun t_read | awk 'NR == FNR { q[++n] = $0; next } h < n && $0 == q[h + 1] { h++; next } { print }' tests/pas/t_read.in - | cmp -s tests/pas/t_read.out - && ok "sora: pc t_read writes tests/pas/t_read.out" || bad "sora: pc t_read" "$(pcrun t_read)"
 grep -q "^/c/t_err1.pas:4: error: j is not declared" $B/pc.txt && ! grep -q "^/c/t_err1: " $B/pc.txt && grep -q "SORA: system halted" $B/pc.txt && ok "sora: pc names the errors of t_err1 and writes no program" || bad "sora: pc t_err1" "$(grep -a error $B/pc.txt)"
 
+# as, the assembler on SORA (os/user/as.c, docs/ASM.md): the same bytes as ysd-as + ysd-ld
+make -s build/pas/host/as >/dev/null 2>>$B/make.err || bad "as: build" "$(cat $B/make.err)"
+for t in hello_sora all; do
+    cp tests/asm/$t.s $B/$t.s; build/pas/host/as $B/$t.s >/dev/null && bin/ysd-as -o $B/$t.o tests/asm/$t.s && bin/ysd-ld -T os/ld/user.ld -f yxe -o $B/$t.ref $B/$t.o && cmp -s $B/$t $B/$t.ref && ok "as (on the PC): $t.s is byte for byte what ysd-as and ysd-ld make" || bad "as: $t.s differs from ysd-as"
+done
+printf 'run as\n/c/hello_sora.s\nrun /c/hello_sora\nrun as\n/c/all.s\nrun as\n/c/err.s\nshutdown\n' | tr '\n' '\r' > $B/as.in
+cp $B/disk.img $B/as.img
+bin/ysd-sim -q -F -R 12000000 -P 20000 -sd 8003a -sdw -S $B/as.img -i $B/as.in -c 4000000000 build/os/kernel.hex 2>&1 | tr -d '\r\000' > $B/as.txt
+grep -q "^Hello from as$" $B/as.txt && ok "sora: as assembles hello_sora.s on SORA, it runs" || bad "sora: as hello" "$(tail -30 $B/as.txt)"
+python3 -c "import sys;i=open('$B/as.img','rb').read();r=open('$B/all.ref','rb').read();sys.exit(not all(r[k:k+512] in i for k in range(0,len(r),512)))" && grep -q "^/c/all: " $B/as.txt && ok "sora: all.s assembled on SORA is what ysd-as makes (every instruction and operand form)" || bad "sora: as all.s" "$(tail -30 $B/as.txt)"
+grep -q "^/c/err.s:3: error: unknown instruction movx" $B/as.txt && ! grep -q "^/c/err: " $B/as.txt && grep -q "SORA: system halted" $B/as.txt && ok "sora: as names the error of err.s and writes no program" || bad "sora: as err.s" "$(grep -a error $B/as.txt)"
+
 echo "== NPU digit demo (os/user/digits.c: the NPU window F_NPU, weights /data/digits.bin from tools/npu_digits.py)"
 B=build/digits; mkdir -p $B
 printf 'run /bin/digits\nn\n\nq\nshutdown\n' > $B/in.txt
