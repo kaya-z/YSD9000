@@ -1,4 +1,4 @@
-# SORA — YSD9000 マイクロカーネル (v0.16.0)
+# SORA — YSD9000 マイクロカーネル (v0.18.0)
 
 名称「**SORA — Stack-Oriented Resource Arbiter**  
 A microkernel written in direct-threaded Forth, for YSD9000-POC.」  
@@ -8,7 +8,7 @@ A microkernel written in direct-threaded Forth, for YSD9000-POC.」
 - 正式名は **SORA — Stack-Oriented Resource Arbiter**(スタック指向の資源調停器)。Forth(スタック指向)で書かれ、資源(メモリ、タスク、割込み)の調停だけをカーネルが受け持つ、という設計を表す。
 - **名前の由来は、声優の雨宮天(あまみやそら)さん**。Stack-Oriented Resource Arbiter は、あとから付けた表向きの説明(頭字語)。
 
-方針: **機械依存部は HAL(asm、`os/hal/hal.fs` + `boot.s`、約 200 行)に隔離**し、カーネル本体(`os/kernel/*.fs`)は Forth(機械非依存)。ユーザランドは C または Forth。
+方針: カーネルは Forth で書き、**機械依存部は HAL(`os/hal/hal.fs` + `boot.s`)に置く**。ただし速さのため、IPC とスケジューラはカーネル本体(`os/kernel/ipc.fs` / `task.fs`)の中にアセンブラで書いてある(「性能」の節)。残りのカーネル本体は Forth。カーネルと HAL のソースは Forth 805 行、アセンブラ 685 行(46%、SORA 0.3.1)。ユーザランドは C または Forth。
 
 ## 構成
 ```
@@ -164,9 +164,10 @@ SORA shell  --  Forth in user mode.  Type 'help' for the commands.
 **制限**: ① 書込みは YSD8003A のカードだけ(YSD8003 は読出し専用)② カーネルは 120 セクタ(60 KB)まで(ブートローダが論理 0000-6FFF の 7 フレームだけをマップする。今のカーネルは 20.9 KB)③ タスクは最大 15(`NTASKS`=16、tid 0 は予約)④ ユーザの論理アドレス空間は 64 KB(16 ビットのポインタ)。
 
 ## ポーティング
-1. HAL(`hal.fs`/`boot.s`)のプリミティブ(トラップ/IRQ エントリスタブ、`hal-resume`、`hal-load-umap`、`hal-kmap`、`hal-mmu-on`、`hal-wait`、`hal-halt`、`hal-timer-ack`、`hal-irqmask`、`hal-cycles`、`hal-faddr/fcause`)を新アーキテクチャで再実装。
+1. HAL(`hal.fs`/`boot.s`)のプリミティブ(IRQ0 / IRQ1 の高速経路、`TRAP #0` の入口、トラップ/IRQ エントリスタブ、`hal-resume`、`hal-load-umap`、`hal-kmap`、`hal-mmu-on`、`hal-wait`、`hal-halt`、`hal-timer-ack`、`hal-irqmask`、`hal-cycles`、`hal-faddr/fcause`)を新アーキテクチャで再実装。
 2. `defs.fs` の定数(TCB レイアウト、ページ数)を調整。
-3. カーネル本体(task/ipc/syscall/loader)は変更不要(Forth で記述され、レジスタ操作は `reg!`/`reg@` 経由)。
+3. カーネル本体のアセンブラは書き直す: `ipc.fs` の `SEND` `RECV` `CALL` `REPLY` `REPLYRECV` `YIELD` と `irq-dev`、`task.fs` の `enq` `schedule` とその下請け(`y_enq` `y_pick`)。
+4. Forth で書いた部分(`syscall` `mem` `loader` `pager` `kernel` と、`task` / `ipc` の残り)は、そのまま使える見込み(レジスタ操作は `reg!`/`reg@` 経由)。別のアーキテクチャへの移植は試していない。内側のインタプリタ(`forth/`)とコンパイラ(`ysd-forth`)の移植も必要。
 
 ## UART 受信(9600 baud の連続受信に追従する仕組み)
 > **16 段 FIFO(既定)について**: YSD8001 の RX・TX は 16 段の FIFO になった(`PERIPHERALS.md`)。受信の猶予は 1 文字 4170 クロックから **66,720 クロック**(約 16.7 ms)に広がるが、以下の高速経路は**そのまま残してある**(FIFO は 1 割込み 1 バイトでの取り出しでも動く。1 バイトバッファの YSD8001 `-fifo none` でも追従できることを回帰テストで確認している)。以下の説明は、猶予の短い 1 バイトバッファを前提にした設計の記述。
@@ -273,3 +274,4 @@ OS 上の Dhrystone は 1,589 D/s(0.90 DMIPS)、ベアメタルは 1,597 D/s(202
 | 0.15.0 | 2026-12-02 | **改版**: 「名称」の節を追加(正式名と由来)。起動表示の例を現在のもの(新しいロゴ、SORA 0.2.0、`process server`、704 KB)に。ROMFS の位置(B0000)、sdrv / fs の書込み、DOS モードの RAM 配置(カーネル 00-05、アーカイブ 30-6F)、制限、性能、権限フラグ(F_MEM / F_NPU / F_GPU と `sd_policy`)を現状に合わせた。ロゴの `A` の 4 行目が 1 桁ずれていたのを直した(`kernel.fs`) |
 | 0.16.0 | 2026-12-25 | **SORA 0.3.0**: システムコールの表引き、`TRAP #0` の直接の経路、`GETDATA` / `PUTDATA` のアセンブラ化、ページ表の書き込みのループを開く(「性能」の節)。試験 `xcptest` / `xcpsrv`。`make build/disk.img` だけで作ると古い `kernel.map` の入口番地を使うことがあった Makefile の依存を直した |
 | 0.17.0 | 2026-12-25 | **SORA 0.3.1**: システムコールの表、`GETTID`、`GETDATA` / `PUTDATA` を Forth に戻した(「性能」の節)。`ysd-forth` の最適化を使う |
+| 0.18.0 | 2026-12-29 | 冒頭の方針と「ポーティング」の節を現状に合わせた(HAL の行数の古い記述を削除。IPC とスケジューラはアセンブラであることを明記)。見出しの版が 0.16.0 のままだったのも直した |
