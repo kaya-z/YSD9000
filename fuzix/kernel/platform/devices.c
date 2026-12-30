@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* ============================================================
  * YSD9000_poc  fuzix/kernel/platform/devices.c
  * Version : 0.1.0

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef __DEVSD_DOT_H__
 #define __DEVSD_DOT_H__
 /* YSD9000_poc  fuzix/kernel/platform/devsd.h  0.1.0 2026-10-17 */

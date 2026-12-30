@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* YSD9000_poc  fuzix/apps/forktest.c  0.1.0 2026-10-09 -- several CPU-bound children (pre-emption), exit codes, pipe, sbrk */
 #include <unistd.h>
 #include <stdio.h>

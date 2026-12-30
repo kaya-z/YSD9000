@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* ============================================================
  * YSD9000_poc  fuzix/apps/umount.c
  * Version : 0.1.0

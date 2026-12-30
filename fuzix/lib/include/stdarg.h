@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* YSD9000_poc  fuzix/lib/include/stdarg.h  0.1.0 2026-10-09 */
 #ifndef _STDARG_H
 #define _STDARG_H

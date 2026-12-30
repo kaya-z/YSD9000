@@ -91,6 +91,14 @@ SORA の SD カードの `/bin` には、アセンブラ `as`([ASM.md](docs/ASM.
 
 詳細: [FPGA 9K](docs/FPGA.md) / [FPGA 20K](docs/FPGA20K.md) / [TOOLCHAIN](docs/TOOLCHAIN.md)([使い方マニュアル](docs/TOOLCHAIN_MANUAL_v1.1.md)) / [ABI](docs/ABI.md) / [ISA](docs/ISA.md) / [OS](docs/OS.md) / [FUZIX](docs/FUZIX.md) / [MK09](docs/MK09.md) / [Pascal](docs/PASCAL.md) / [PERIPHERALS](docs/PERIPHERALS.md) / [YSD8003A](docs/YSD8003A.md) / [YSD8005](docs/YSD8005.md) / [YSD8007 NPU](docs/YSD8007.md) / [YSD8008 GPU](docs/YSD8008.md) / [YSD8009 液晶](docs/YSD8009.md) / [共通ベンチマーク](docs/OSBENCH.md) / [時間のモデル](docs/MEMTIMING.md)
 
+## ライセンス
+
+このリポジトリは**単一のライセンスではありません**。自作の部分は MIT([LICENSE](LICENSE))ですが、次の部分は違います。詳しくは [LICENSES.md](LICENSES.md) を見てください。
+
+- `fuzix/kernel/`(FUZIX の移植)は GPL v2、`fuzix/lib/include/` の一部は LGPL 2.1
+- PSRAM コントローラは Apache 2.0、東雲フォントはパブリックドメイン、HDMI 表示の RTL は sim09(MIT)
+- Dhrystone は原作者の著作物で、**MIT の対象外**
+
 ## 変更履歴
 
 | 版 | 日付 | 内容 |
@@ -171,3 +179,4 @@ SORA の SD カードの `/bin` には、アセンブラ `as`([ASM.md](docs/ASM.
 | 0.5.30 | 2026-12-02 | YSD8003A に**ワードポート `SD_DATAW`**(FCB6 / FCB7。16 ビットの 1 回のアクセスでセクタバッファの 2 バイト、`SD_ID` bit2)。ブートローダと SORA の `sdrv` が使う。シミュレータで 1 セクタ 31,188 → 19,166 クロック、起動 17.3 M → 13.1 M クロック(`docs/YSD8003A.md` 0.8、`ysd8003.v` 0.3.0)。Tang Nano 9K は論理 93% なのでワードポートなし(`WORD_PORT = 0`)、20K はあり。シミュレータの `-nowp` は 9K 相当 |
 | 0.5.31 | 2026-12-26 | SORA で Pascal のプログラムを動かす: PC でコンパイルして SD カードの `/bin` に入れる(`os/user/*.pas`。`docs/PASCAL.md` 0.2.0) |
 | 0.6.0 | 2026-12-27 | 全体を現状に合わせて見直し: Tang Nano 20K、NPU、GPU、液晶、`as` / `pc`、性能の表を今の値に。古い `-O1` の値と「`-O2` は予約のみ」を削除 |
+| 0.6.1 | 2026-12-30 | 「ライセンス」の節と `LICENSES.md` を追加 |

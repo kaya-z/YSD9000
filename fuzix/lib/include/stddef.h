@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* ============================================================
  * YSD9000_poc  lib/include/stddef.h
  * Version : 0.1.0

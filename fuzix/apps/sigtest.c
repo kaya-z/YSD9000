@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* YSD9000_poc  fuzix/apps/sigtest.c  0.1.0 2026-10-09 -- signal handler delivery, kill, alarm, SIGINT default action */
 #include <unistd.h>
 #include <stdio.h>

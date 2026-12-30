@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LicenseRef-Weicker-Dhrystone AND MIT */
 /* ============================================================
  * YSD9000_poc  bench/dhrystone.c
  * Version : 0.1.0

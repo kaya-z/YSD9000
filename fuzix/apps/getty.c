@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* ============================================================
  * YSD9000_poc  fuzix/apps/getty.c
  * Version : 0.2.0

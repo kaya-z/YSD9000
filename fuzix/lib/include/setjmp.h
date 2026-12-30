@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: LGPL-2.1-only */
 /* YSD9000_poc  fuzix/lib/include/setjmp.h  0.1.0 2026-10-09 */
 #ifndef __SETJMP_H
 #define __SETJMP_H
